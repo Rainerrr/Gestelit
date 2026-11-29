@@ -25,7 +25,12 @@ type Procurement = {
   forecast: Row[];
   quartersTruncated: boolean;
   forecastTruncated: boolean;
-  coverage: { unknownUnitLines: number; unknownCurrencyLines: number; excludedNonFinancialLines?: number; matchedInvoiceLines?: number };
+  coverage: {
+    unknownUnitLines: number;
+    unknownCurrencyLines: number;
+    excludedNonFinancialLines?: number;
+    matchedInvoiceLines?: number;
+  };
 };
 const states: Record<string, string> = {
   open: "פתוח",
@@ -40,7 +45,11 @@ const categories: Record<string, string> = {
   sales: "מכירות",
 };
 const selectClass = "h-10 w-full rounded-md border bg-background px-3 text-sm";
-export default function OperationsPage() {
+export default function OperationsPage({
+  purchasingOnly = false,
+}: {
+  purchasingOnly?: boolean;
+}) {
   useAdminGuard();
   const [tab, setTab] = useState("procurement"),
     [data, setData] = useState<Workspace>({
@@ -195,7 +204,7 @@ export default function OperationsPage() {
       header={
         <AdminPageHeader
           icon={Briefcase}
-          title="רכש ומשימות הנהלה"
+          title={purchasingOnly ? "רכש" : "רכש ומשימות הנהלה"}
           actions={
             <Button
               variant="outline"
@@ -207,7 +216,17 @@ export default function OperationsPage() {
           }
         />
       }
-      aiContext={{ screen: "רכש ומשימות הנהלה", activeTab: ({procurement:"ניתוח רכש",capabilities:"ספקי משנה ומחירונים",tasks:"משימות הנהלה"} as Record<string,string>)[tab], search }}
+      aiContext={{
+        screen: purchasingOnly ? "רכש" : "רכש ומשימות הנהלה",
+        activeTab: (
+          {
+            procurement: "ניתוח רכש",
+            capabilities: "ספקי משנה ומחירונים",
+            tasks: "משימות הנהלה",
+          } as Record<string, string>
+        )[tab],
+        search,
+      }}
     >
       <section dir="rtl" className="min-w-0 max-w-full space-y-6">
         <div className="flex flex-wrap gap-2">
@@ -215,21 +234,25 @@ export default function OperationsPage() {
             ["procurement", "ניתוח רכש"],
             ["capabilities", "ספקי משנה ומחירונים"],
             ["tasks", "משימות הנהלה"],
-          ].map(([key, label]) => (
-            <Button
-              key={key}
-              variant={tab === key ? "default" : "outline"}
-              onClick={() => {
-                setTab(key);
-                setMessage("");
-              }}
-            >
-              {label}
+          ]
+            .filter(([key]) => !purchasingOnly || key === "procurement")
+            .map(([key, label]) => (
+              <Button
+                key={key}
+                variant={tab === key ? "default" : "outline"}
+                onClick={() => {
+                  setTab(key);
+                  setMessage("");
+                }}
+              >
+                {label}
+              </Button>
+            ))}
+          {!purchasingOnly && (
+            <Button asChild variant="outline">
+              <Link href="/admin/maintenance">טיפולי מכונות וקומפרסורים</Link>
             </Button>
-          ))}
-          <Button asChild variant="outline">
-            <Link href="/admin/maintenance">טיפולי מכונות וקומפרסורים</Link>
-          </Button>
+          )}
         </div>
         {message && <p role="status">{message}</p>}
         {busy && <p role="status">טוען…</p>}
@@ -271,10 +294,7 @@ export default function OperationsPage() {
             {report && !busy && (
               <>
                 <div className="grid gap-4 sm:grid-cols-3">
-                  <Metric
-                    title="שורות רכש בטווח"
-                    value={report.sourceRows}
-                  />
+                  <Metric title="שורות רכש בטווח" value={report.sourceRows} />
                   <Metric
                     title="שורות ללא יחידת מידה"
                     value={report.coverage.unknownUnitLines}
@@ -286,8 +306,11 @@ export default function OperationsPage() {
                 </div>
                 {!!report.coverage.excludedNonFinancialLines && (
                   <p className="rounded-lg border bg-muted/30 p-3 text-sm text-muted-foreground">
-                    {report.coverage.excludedNonFinancialLines.toLocaleString("he-IL")} שורות ללא קוד פריט ממשי, כמות או ערך כספי אינן נכללות בניתוח הרכש
-                    (למשל הערות והוראות בחשבונית). הן נשמרות בנתוני המקור.
+                    {report.coverage.excludedNonFinancialLines.toLocaleString(
+                      "he-IL",
+                    )}{" "}
+                    שורות ללא קוד פריט ממשי, כמות או ערך כספי אינן נכללות בניתוח
+                    הרכש (למשל הערות והוראות בחשבונית). הן נשמרות בנתוני המקור.
                   </p>
                 )}
                 <div>

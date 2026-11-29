@@ -18,6 +18,17 @@ export async function GET(
     .maybeSingle();
   if (error) return new Response("Unavailable", { status: 503 });
   if (!subscription) return new Response("Not found", { status: 404 });
+  const account = await db
+    .from("sales_users")
+    .select("is_active,portal_role")
+    .eq("id", subscription.sales_user_id)
+    .maybeSingle();
+  if (account.error) return new Response("Unavailable", { status: 503 });
+  if (
+    !account.data?.is_active ||
+    !["admin", "sales"].includes(account.data.portal_role)
+  )
+    return new Response("Not found", { status: 404 });
   const { data: allowed, error: scopeError } = await db.rpc(
     "sales_user_has_scope",
     {

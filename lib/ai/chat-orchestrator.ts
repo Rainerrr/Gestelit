@@ -1,12 +1,30 @@
+import {
+  canUseAiTool,
+  PURCHASING_AI_TOOLS,
+  type PortalRole,
+} from "@/lib/auth/portal-policy";
 import { aiReasoning } from "@/lib/ai/model";
 import { sanitizeScreenContext } from "@/lib/ai/screen-context";
 import OpenAI from "openai";
-import { createAiSession, getAiConversationHistory, logAiMessage, logAiSecurityEvent, logAiToolCall, logAiUsage } from "@/lib/ai/audit";
+import {
+  createAiSession,
+  getAiConversationHistory,
+  logAiMessage,
+  logAiSecurityEvent,
+  logAiToolCall,
+  logAiUsage,
+} from "@/lib/ai/audit";
 import { checkAiPromptSafety } from "@/lib/ai/safety";
-import { aiToolDefinitions, runAiTool, type AiToolCitation } from "@/lib/ai/tools/bina-tools";
+import {
+  aiToolDefinitions,
+  runAiTool,
+  type AiToolCitation,
+} from "@/lib/ai/tools/bina-tools";
 
 export type AiChatRequest = {
   message: string;
+  identity: string;
+  role: PortalRole;
   sessionId?: string | null;
   context?: Record<string, unknown>;
   signal?: AbortSignal;
@@ -33,11 +51,17 @@ function getOpenAiConfig() {
   return { apiKey, model };
 }
 
-function openAiTools() {
+function openAiTools(role: PortalRole) {
   // Keep tool schemas permissive because many tools support broad, optional
   // exploration parameters. Server-side validation and fixed data access paths
   // still enforce the safety boundary.
-  return aiToolDefinitions.map((tool) => ({ ...tool, strict: false })) as OpenAI.Responses.Tool[];
+  return aiToolDefinitions
+    .filter(
+      (tool) =>
+        role === "admin" ||
+        (role === "purchasing" && PURCHASING_AI_TOOLS.has(tool.name)),
+    )
+    .map((tool) => ({ ...tool, strict: false })) as OpenAI.Responses.Tool[];
 }
 
 const AI_RESPONSE_FORMAT: OpenAI.Responses.ResponseTextConfig["format"] = {
@@ -51,7 +75,10 @@ const AI_RESPONSE_FORMAT: OpenAI.Responses.ResponseTextConfig["format"] = {
       answer: { type: "string" },
       sources: { type: "array", items: { type: "string" } },
       freshness: { type: ["string", "null"] },
-      confidence: { type: "string", enum: ["exact", "inferred", "missing_data"] },
+      confidence: {
+        type: "string",
+        enum: ["exact", "inferred", "missing_data"],
+      },
       filtersUsed: {
         type: "object",
         additionalProperties: false,
@@ -79,11 +106,15 @@ const AI_RESPONSE_FORMAT: OpenAI.Responses.ResponseTextConfig["format"] = {
   },
 };
 
-function parseToolArgs(raw: string | null | undefined): Record<string, unknown> {
+function parseToolArgs(
+  raw: string | null | undefined,
+): Record<string, unknown> {
   if (!raw) return {};
   try {
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? parsed
+      : {};
   } catch {
     return {};
   }
@@ -93,8 +124,15 @@ function extractText(response: OpenAI.Responses.Response): string {
   if (response.status !== "completed") throw new Error("AI_INCOMPLETE");
   const messages = response.output.filter((item) => item.type === "message");
   // A tool-loop commentary preamble is never the final structured answer.
-  if (messages.length) return messages.filter((item) => item.phase !== "commentary")
-    .flatMap((item) => item.content.flatMap((part) => part.type === "output_text" ? [part.text] : [])).join("\n");
+  if (messages.length)
+    return messages
+      .filter((item) => item.phase !== "commentary")
+      .flatMap((item) =>
+        item.content.flatMap((part) =>
+          part.type === "output_text" ? [part.text] : [],
+        ),
+      )
+      .join("\n");
   return response.output_text ?? "";
 }
 
@@ -103,53 +141,99 @@ function getFunctionCalls(response: OpenAI.Responses.Response) {
 }
 
 function screenContextText(context?: Record<string, unknown>) {
-  if (!context || Object.keys(context).length === 0) return "No screen context supplied.";
+  if (!context || Object.keys(context).length === 0)
+    return "No screen context supplied.";
   return JSON.stringify(sanitizeScreenContext(context)).slice(0, 4000);
 }
 
-function normalizeAnswer(text: string, fallbackSources: string[], freshness: string | null): Omit<AiChatResponse, "sessionId" | "toolCalls" | "citations"> {
+function normalizeAnswer(
+  text: string,
+  fallbackSources: string[],
+  freshness: string | null,
+): Omit<AiChatResponse, "sessionId" | "toolCalls" | "citations"> {
   try {
     const parsed = JSON.parse(text) as Partial<AiChatResponse>;
     return {
       answer: parsed.answer || text,
       sources: fallbackSources,
       freshness,
-      confidence: parsed.confidence === "exact" || parsed.confidence === "missing_data" ? parsed.confidence : "inferred",
-      filtersUsed: parsed.filtersUsed && typeof parsed.filtersUsed === "object" ? parsed.filtersUsed : {},
-      suggestedNextAction: typeof parsed.suggestedNextAction === "string" ? parsed.suggestedNextAction : null,
-      couldNotVerify: Array.isArray(parsed.couldNotVerify) ? parsed.couldNotVerify : [],
+      confidence:
+        parsed.confidence === "exact" || parsed.confidence === "missing_data"
+          ? parsed.confidence
+          : "inferred",
+      filtersUsed:
+        parsed.filtersUsed && typeof parsed.filtersUsed === "object"
+          ? parsed.filtersUsed
+          : {},
+      suggestedNextAction:
+        typeof parsed.suggestedNextAction === "string"
+          ? parsed.suggestedNextAction
+          : null,
+      couldNotVerify: Array.isArray(parsed.couldNotVerify)
+        ? parsed.couldNotVerify
+        : [],
     };
   } catch {
     return {
-      answer: "לא הצלחתי להחזיר תשובה במבנה המאושר. נסה לצמצם את השאלה או לשאול על תחום אחד.",
+      answer:
+        "לא הצלחתי להחזיר תשובה במבנה המאושר. נסה לצמצם את השאלה או לשאול על תחום אחד.",
       sources: fallbackSources,
       freshness,
       confidence: "missing_data",
       filtersUsed: {},
       suggestedNextAction: null,
-      couldNotVerify: ["תשובת ה-AI לא עמדה בסכמת Structured Outputs ולכן לא הוצגה כטקסט חופשי."],
+      couldNotVerify: [
+        "תשובת ה-AI לא עמדה בסכמת Structured Outputs ולכן לא הוצגה כטקסט חופשי.",
+      ],
     };
   }
 }
 
-function withToolDeadline<T>(execute: () => Promise<T>, signal: AbortSignal): Promise<T> {
+function withToolDeadline<T>(
+  execute: () => Promise<T>,
+  signal: AbortSignal,
+): Promise<T> {
   return new Promise((resolve, reject) => {
-    const abort = () => { clearTimeout(timer); reject(new Error("AI_QUERY_CANCELLED")); };
-    const timer = setTimeout(() => { signal.removeEventListener("abort", abort); reject(new Error("AI_QUERY_TIMEOUT")); }, 15000);
+    const abort = () => {
+      clearTimeout(timer);
+      reject(new Error("AI_QUERY_CANCELLED"));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", abort);
+      reject(new Error("AI_QUERY_TIMEOUT"));
+    }, 15000);
     signal.addEventListener("abort", abort, { once: true });
-    if (signal.aborted) { abort(); return; }
-    execute().then(resolve, reject).finally(() => { clearTimeout(timer); signal.removeEventListener("abort", abort); });
+    if (signal.aborted) {
+      abort();
+      return;
+    }
+    execute()
+      .then(resolve, reject)
+      .finally(() => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", abort);
+      });
   });
 }
 
-export async function runBinaAiChat(request: AiChatRequest): Promise<AiChatResponse> {
-  request = { ...request, signal: AbortSignal.any([...(request.signal ? [request.signal] : []), AbortSignal.timeout(65000)]) };
+export async function runBinaAiChat(
+  request: AiChatRequest,
+): Promise<AiChatResponse> {
+  request = {
+    ...request,
+    signal: AbortSignal.any([
+      ...(request.signal ? [request.signal] : []),
+      AbortSignal.timeout(65000),
+    ]),
+  };
   const { apiKey, model } = getOpenAiConfig();
   const maxToolCalls = Number(process.env.AI_MAX_TOOL_CALLS ?? 5);
   const client = new OpenAI({ apiKey, timeout: 60000, maxRetries: 0 });
   const sessionId = await createAiSession({
     sessionId: request.sessionId,
     model,
+    adminIdentity: request.identity,
+    metadataRole: request.role,
     initialMessage: request.message,
     metadata: { context: sanitizeScreenContext(request.context) },
   });
@@ -176,15 +260,25 @@ export async function runBinaAiChat(request: AiChatRequest): Promise<AiChatRespo
     };
   }
 
-  const history = request.sessionId ? await getAiConversationHistory(sessionId) : [];
-  const userMessageId = await logAiMessage({ sessionId, role: "user", content: request.message });
+  const history = request.sessionId
+    ? await getAiConversationHistory(sessionId)
+    : [];
+  const userMessageId = await logAiMessage({
+    sessionId,
+    role: "user",
+    content: request.message,
+  });
 
   const system = [
     "You are Gestelit's Hebrew operational data analyst.",
+    request.role === "purchasing"
+      ? "This account has purchasing access ONLY. Refuse sales/customer/finance/production questions outside purchasing. Only approved purchasing tools and purchasing query plans can run. Do not suggest cross-domain questions."
+      : "This account has full admin access.",
     `Current date in Asia/Jerusalem: ${new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jerusalem", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())}. Use this date to distinguish past-due, due-today, and future tasks.`,
     "Be proactive and opinionated: after every answer, suggest the most useful next question, comparison, or operational check.",
     "Look for cross-domain conclusions across BINA ERP and Gestelit floor data, especially production risk, purchasing blockers, supplier delays, finance/sales context, delivery status, and sync freshness.",
     "For questions about Gestelit manufacturing overview, open local jobs, station routes or the screen queue, call get_gestelit_manufacturing_overview FIRST. It reads the actual application data, unlike BINA ERP tools. Keep saved Gestelit job counts distinct from BINA cache coverage. Do not infer stoppage from absence of active sessions.",
+    "The purchasing workspace /purchasing and procurement tab in /admin/operations display SUPPLIER INVOICE LINES from mart_procurement_invoice_lines. For their totals, prices, quantities, or the ambiguous phrase שורות רכש, call get_procurement_analysis FIRST with the current date/search filters (or the explicitly requested dates). Its sourceRows is the screen count. query_analytics dataset purchasing is a DIFFERENT grain: purchase requests and goods receipts, not invoice lines; never substitute its count for invoice or screen totals. Use that dataset only for explicit questions about בקשות רכש or תעודות קליטה and clearly label that grain. If meaning is unclear, explain the distinction or ask.",
     "Use the supplied screen context to tailor the answer to the user's current tab, filters, and selected entity.",
     "Resolve 'this job', 'this customer', 'this station' and the current date range from selectedEntity and filters; verify IDs with tools. Explicit user requests override screen defaults. If the entity is ambiguous, ask a focused question rather than running a company-wide query.",
     "Prefer the narrowest relevant tool and indexed entity/date filters. Do not fetch every domain for a screen-specific question or repeat identical successful tool calls. Screen summaries are hints, not verified database facts. Distinguish BINA planned orders/materials from Gestelit actual floor progress.",
@@ -228,15 +322,18 @@ export async function runBinaAiChat(request: AiChatRequest): Promise<AiChatRespo
     request.message,
   ].join("\n");
 
-  let currentResponse = await client.responses.create({
-    model,
-    reasoning: aiReasoning(model),
-    instructions: system,
-    input: [...history, { role: "user", content: initialInput }],
-    tools: openAiTools(),
-    tool_choice: "auto",
-    text: { format: AI_RESPONSE_FORMAT, verbosity: "medium" },
-  }, { signal: request.signal });
+  let currentResponse = await client.responses.create(
+    {
+      model,
+      reasoning: aiReasoning(model),
+      instructions: system,
+      input: [...history, { role: "user", content: initialInput }],
+      tools: openAiTools(request.role),
+      tool_choice: "auto",
+      text: { format: AI_RESPONSE_FORMAT, verbosity: "medium" },
+    },
+    { signal: request.signal },
+  );
 
   await logAiUsage({
     sessionId,
@@ -273,16 +370,39 @@ export async function runBinaAiChat(request: AiChatRequest): Promise<AiChatRespo
       usedToolCalls += 1;
       const started = Date.now();
       try {
-        const result = await withToolDeadline(() => runAiTool(call.name, args), request.signal!);
-        if (call.name === "query_analytics" && result.data && typeof result.data === "object" && "sourceTruncated" in result.data && result.data.sourceTruncated === true) {
-          queryWarnings.add("הדירוג או הרשומות האחרונות מתייחסים למדגם מוגבל שאינו מדורג מראש; אי אפשר להסיק ממנו דירוג או עדכניות בכלל הנתונים.");
+        if (!canUseAiTool(request.role, call.name, args))
+          throw new Error("AI_TOOL_FORBIDDEN");
+        const result = await withToolDeadline(
+          () => runAiTool(call.name, args),
+          request.signal!,
+        );
+        if (
+          call.name === "query_analytics" &&
+          result.data &&
+          typeof result.data === "object" &&
+          "sourceTruncated" in result.data &&
+          result.data.sourceTruncated === true
+        ) {
+          queryWarnings.add(
+            "הדירוג או הרשומות האחרונות מתייחסים למדגם מוגבל שאינו מדורג מראש; אי אפשר להסיק ממנו דירוג או עדכניות בכלל הנתונים.",
+          );
         }
-        if (call.name === "get_bina_weekly_snapshot") queryWarnings.add("הנתונים אומתו בעותק המסונכרן בלבד; הכיסוי מול BINA חלקי. רשומות ללא תאריך עסקי אינן משויכות לשבוע.");
+        if (call.name === "get_bina_weekly_snapshot")
+          queryWarnings.add(
+            "הנתונים אומתו בעותק המסונכרן בלבד; הכיסוי מול BINA חלקי. רשומות ללא תאריך עסקי אינן משויכות לשבוע.",
+          );
         result.sources.forEach((source) => sources.add(source));
-        result.citations?.forEach((citation) => sources.add(citation.source_view));
+        result.citations?.forEach((citation) =>
+          sources.add(citation.source_view),
+        );
         citations.push(...(result.citations ?? []));
-        if (result.freshness && (!freshness || result.freshness > freshness)) freshness = result.freshness;
-        toolCalls.push({ name: call.name, rowCount: result.rowCount, sources: result.sources });
+        if (result.freshness && (!freshness || result.freshness > freshness))
+          freshness = result.freshness;
+        toolCalls.push({
+          name: call.name,
+          rowCount: result.rowCount,
+          sources: result.sources,
+        });
         await logAiToolCall({
           sessionId,
           messageId: userMessageId,
@@ -313,16 +433,20 @@ export async function runBinaAiChat(request: AiChatRequest): Promise<AiChatRespo
       }
     }
 
-    currentResponse = await client.responses.create({
-      model,
-      reasoning: aiReasoning(model),
-      instructions: system,
-      previous_response_id: currentResponse.id,
-      input: toolOutputs,
-      tools: usedToolCalls >= maxToolCalls ? undefined : openAiTools(),
-      tool_choice: usedToolCalls >= maxToolCalls ? undefined : "auto",
-      text: { format: AI_RESPONSE_FORMAT, verbosity: "medium" },
-    }, { signal: request.signal });
+    currentResponse = await client.responses.create(
+      {
+        model,
+        reasoning: aiReasoning(model),
+        instructions: system,
+        previous_response_id: currentResponse.id,
+        input: toolOutputs,
+        tools:
+          usedToolCalls >= maxToolCalls ? undefined : openAiTools(request.role),
+        tool_choice: usedToolCalls >= maxToolCalls ? undefined : "auto",
+        text: { format: AI_RESPONSE_FORMAT, verbosity: "medium" },
+      },
+      { signal: request.signal },
+    );
     await logAiUsage({
       sessionId,
       model,
@@ -332,14 +456,25 @@ export async function runBinaAiChat(request: AiChatRequest): Promise<AiChatRespo
   }
 
   if (getFunctionCalls(currentResponse).length > 0) {
-    currentResponse = await client.responses.create({
-      model,
-      reasoning: aiReasoning(model),
-      instructions: system,
-      previous_response_id: currentResponse.id,
-      input: getFunctionCalls(currentResponse).map((call) => ({ type: "function_call_output" as const, call_id: call.call_id, output: JSON.stringify({ error: "TOOL_CALL_LIMIT_REACHED", instruction: "Produce the final answer using verified results already available." }) })),
-      text: { format: AI_RESPONSE_FORMAT, verbosity: "medium" },
-    }, { signal: request.signal });
+    currentResponse = await client.responses.create(
+      {
+        model,
+        reasoning: aiReasoning(model),
+        instructions: system,
+        previous_response_id: currentResponse.id,
+        input: getFunctionCalls(currentResponse).map((call) => ({
+          type: "function_call_output" as const,
+          call_id: call.call_id,
+          output: JSON.stringify({
+            error: "TOOL_CALL_LIMIT_REACHED",
+            instruction:
+              "Produce the final answer using verified results already available.",
+          }),
+        })),
+        text: { format: AI_RESPONSE_FORMAT, verbosity: "medium" },
+      },
+      { signal: request.signal },
+    );
     await logAiUsage({
       sessionId,
       model,
@@ -348,12 +483,20 @@ export async function runBinaAiChat(request: AiChatRequest): Promise<AiChatRespo
     });
   }
 
-  const normalized = normalizeAnswer(extractText(currentResponse), Array.from(sources), freshness);
-  normalized.couldNotVerify = [...new Set([...normalized.couldNotVerify, ...queryWarnings])];
-  if (queryWarnings.size && normalized.confidence === "exact") normalized.confidence = "inferred";
+  const normalized = normalizeAnswer(
+    extractText(currentResponse),
+    Array.from(sources),
+    freshness,
+  );
+  normalized.couldNotVerify = [
+    ...new Set([...normalized.couldNotVerify, ...queryWarnings]),
+  ];
+  if (queryWarnings.size && normalized.confidence === "exact")
+    normalized.confidence = "inferred";
   // The model may correctly say "no information" but still label it exact.
   // No returned evidence must never carry an exact/inferred fact badge.
-  if (!toolCalls.some((call) => call.rowCount > 0)) normalized.confidence = "missing_data";
+  if (!toolCalls.some((call) => call.rowCount > 0))
+    normalized.confidence = "missing_data";
   await logAiMessage({
     sessionId,
     role: "assistant",
@@ -370,5 +513,10 @@ export async function runBinaAiChat(request: AiChatRequest): Promise<AiChatRespo
     },
   });
 
-  return { sessionId, ...normalized, citations: citations.slice(0, 30), toolCalls };
+  return {
+    sessionId,
+    ...normalized,
+    citations: citations.slice(0, 30),
+    toolCalls,
+  };
 }

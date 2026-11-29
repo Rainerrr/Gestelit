@@ -7,11 +7,15 @@ export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   try {
-    await requireAdminPassword(request, { allowQueryPassword: false });
+    const { user } = await requireAdminPassword(request, {
+      allowQueryPassword: false,
+    });
     const supabase = createServiceSupabase();
     const { data, error } = await supabase
       .from("ai_chat_sessions")
       .select("id, model, started_at, updated_at, metadata")
+      .eq("admin_identity", user.id)
+      .eq("metadata->>accessRole", user.portal_role)
       .order("updated_at", { ascending: false })
       .limit(30);
 
