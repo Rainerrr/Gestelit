@@ -180,6 +180,9 @@ export function SalesPortal() {
   const [activities, setActivities] = useState<SalesActivityLog[]>([]);
   const [ownClients, setOwnClients] = useState<OwnClient[]>([]);
   const [suggestedClients, setSuggestedClients] = useState<SalesClientActivity[]>([]);
+  const [clientSearchError, setClientSearchError] = useState<string | null>(null);
+  const [isSearchingClients, setIsSearchingClients] = useState(true);
+  const [clientSearchRetry, setClientSearchRetry] = useState(0);
   const [summary, setSummary] = useState({
     todayCount: 0,
     weekCount: 0,
@@ -300,7 +303,7 @@ export function SalesPortal() {
       if (dataRequestRef.current !== requestId) return;
       const code = loadError instanceof Error ? loadError.message : "SALES_LOAD_FAILED";
       if (code === "SALES_UNAUTHORIZED") {
-        router.push("/sales/login");
+        router.replace("/sales/login");
       } else {
         setError(manual ? "לא הצלחנו לרענן כרגע. הנתונים שכבר נטענו נשארו על המסך." : "לא הצלחנו לטעון את הדיווחים. נסו לרענן.");
       }
@@ -318,30 +321,51 @@ export function SalesPortal() {
     clientSearch: string,
     requestId = ++clientSearchRequestRef.current,
   ) => {
-    const result = await fetchSalesPortalClientsApi({
-      search: clientSearch,
-      limit: 12,
-    }) as {
-      ownClients: OwnClient[];
-      suggestedClients: SalesClientActivity[];
-    };
-    if (clientSearchRequestRef.current !== requestId) return;
-    setOwnClients(result.ownClients);
-    setSuggestedClients(result.suggestedClients);
-  }, []);
+    setClientSearchError(null);
+    setIsSearchingClients(true);
+    try {
+      const result = await fetchSalesPortalClientsApi({
+        search: clientSearch,
+        limit: 12,
+      }) as {
+        ownClients: OwnClient[];
+        suggestedClients: SalesClientActivity[];
+      };
+      if (clientSearchRequestRef.current !== requestId) return;
+      setOwnClients(result.ownClients);
+      setSuggestedClients(result.suggestedClients);
+    } catch (searchError) {
+      if (clientSearchRequestRef.current !== requestId) return;
+      setOwnClients([]);
+      setSuggestedClients([]);
+      const code = searchError instanceof Error ? searchError.message : "REQUEST_FAILED";
+      if (code === "SALES_UNAUTHORIZED") {
+        router.replace("/sales/login");
+      } else {
+        setClientSearchError(code === "SALES_FORBIDDEN"
+          ? "אין לחשבון הרשאה לחיפוש לקוחות. פנו למנהל המערכת."
+          : "לא הצלחנו לטעון לקוחות כרגע. נסו שוב.");
+      }
+    } finally {
+      if (clientSearchRequestRef.current === requestId) setIsSearchingClients(false);
+    }
+  }, [router]);
 
   useEffect(() => {
     const requestId = ++clientSearchRequestRef.current;
+    setOwnClients([]);
+    setSuggestedClients([]);
+    setClientSearchError(null);
+    setIsSearchingClients(true);
     const timeout = window.setTimeout(async () => {
-      try {
-        await refreshClientSuggestions(form.customer_name, requestId);
-      } catch {
-        if (clientSearchRequestRef.current === requestId) { setOwnClients([]); setSuggestedClients([]); }
-      }
+      await refreshClientSuggestions(form.customer_name, requestId);
     }, 250);
 
-    return () => window.clearTimeout(timeout);
-  }, [form.customer_name, refreshClientSuggestions]);
+    return () => {
+      window.clearTimeout(timeout);
+      ++clientSearchRequestRef.current;
+    };
+  }, [form.customer_name, refreshClientSuggestions, clientSearchRetry]);
 
   const clientSuggestions = useMemo<PortalClientSuggestion[]>(() => {
     const manual = ownClients.map((client) => ({
@@ -783,6 +807,16 @@ export function SalesPortal() {
                   className="h-12 min-w-0 rounded-xl text-base lg:h-10 lg:text-sm"
                 />
             {!form.customer_code && !form.local_client_id && <p className="mt-3 text-sm text-muted-foreground">בחרו לקוח קיים מתוך הלקוחות המשויכים אליכם. אם חסר לקוח, בקשו מהמנהל לשייך אותו.</p>}
+            {isSearchingClients && <p role="status" className="mt-2 text-sm text-muted-foreground">מחפשים לקוחות…</p>}
+            {clientSearchError && (
+              <div role="alert" className="mt-2 rounded-xl border border-destructive/30 p-3 text-sm text-destructive">
+                <p>{clientSearchError}</p>
+                <Button type="button" variant="outline" size="sm" className="mt-2" onClick={() => setClientSearchRetry((value) => value + 1)}>נסו לחפש שוב</Button>
+              </div>
+            )}
+            {!isSearchingClients && !clientSearchError && form.customer_name.trim() && clientSuggestions.length === 0 && (
+              <p role="status" className="mt-2 text-sm text-muted-foreground">לא נמצאו לקוחות משויכים התואמים לחיפוש. נסו שם אחר או קוד לקוח. אם הלקוח חסר, בקשו מהמנהל לבדוק את השיוך.</p>
+            )}
             {clientSuggestions.length > 0 && (
               <div className="mt-2 grid max-h-64 gap-1 overflow-y-auto rounded-xl border bg-background p-1" role="group" aria-label="לקוחות משויכים התואמים לחיפוש">
                 {clientSuggestions.map((client) => (

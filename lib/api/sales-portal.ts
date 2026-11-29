@@ -4,7 +4,11 @@ import type { PendingBinaClientInput } from "@/lib/data/bina-client-onboarding";
 async function handleResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}));
-    throw new Error(typeof payload.error === "string" ? payload.error : "REQUEST_FAILED");
+    // Older session endpoints return { user: null }. HTTP status must still
+    // identify an expired session, regardless of which parallel request fails first.
+    throw new Error(typeof payload.error === "string" ? payload.error
+      : response.status === 401 ? "SALES_UNAUTHORIZED"
+      : response.status === 403 ? "SALES_FORBIDDEN" : "REQUEST_FAILED");
   }
   return response.json();
 }

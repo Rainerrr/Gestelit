@@ -76,8 +76,15 @@ export async function GET(request: Request) {
       fetchSalesUserSummary(user.id),
     ]);
     return NextResponse.json({ user, ...activities, summary });
-  } catch {
-    return NextResponse.json({ error: "SALES_UNAUTHORIZED" }, { status: 401 });
+  } catch (error) {
+    if (error instanceof Error && error.message === "SALES_UNAUTHORIZED") {
+      return NextResponse.json({ error: "SALES_UNAUTHORIZED" }, { status: 401 });
+    }
+    if (error instanceof Error && error.message === "SALES_FORBIDDEN") {
+      return NextResponse.json({ error: "SALES_FORBIDDEN" }, { status: 403 });
+    }
+    console.error("SALES_ACTIVITIES_FAILED", error);
+    return NextResponse.json({ error: "SALES_ACTIVITIES_FAILED" }, { status: 503 });
   }
 }
 

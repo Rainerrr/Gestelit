@@ -189,7 +189,8 @@ export async function getSalesSessionUser(): Promise<SalesUser | null> {
     .eq("id", session.sub)
     .maybeSingle();
 
-  if (error || !data || data.is_active !== true) return null;
+  if (error) throw new Error("SALES_AUTHORIZATION_UNAVAILABLE");
+  if (!data || data.is_active !== true) return null;
   const { roles, scopes } = await loadSalesAuthorization(data.id, supabase);
   return {
     ...data,
