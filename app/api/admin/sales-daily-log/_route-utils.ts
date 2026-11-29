@@ -1,9 +1,7 @@
 import { NextResponse } from "next/server";
-import { createHash } from "node:crypto";
 import {
   createErrorResponse,
   ForbiddenError,
-  generateSecureToken,
   NotFoundError,
   requireAdminPassword,
   UnauthorizedError,
@@ -31,12 +29,6 @@ export function salesRouteError(error: unknown, fallback = "SALES_REQUEST_FAILED
   return createErrorResponse(error, fallback);
 }
 
-export async function salesRateLimitKey(request: Request, sessionToken?: string) {
-  if (sessionToken) return `sales-session:${sessionToken}`;
-  const headerPassword = request.headers.get("X-Admin-Password");
-  if (headerPassword) return `sales-header:${createHash("sha256").update(headerPassword).digest("hex")}`;
-  return `sales-anon:${generateSecureToken(8)}`;
-}
 
 export function salesListParams(request: Request) {
   const url = new URL(request.url);

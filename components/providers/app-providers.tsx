@@ -1,5 +1,6 @@
 "use client";
 
+import { PortalProvider } from "@/contexts/PortalContext";
 import { ThemeProvider } from "@/components/providers/theme-provider";
 import { LanguageProvider } from "@/contexts/LanguageContext";
 import { WorkerSessionProvider } from "@/contexts/WorkerSessionContext";
@@ -21,10 +22,11 @@ export function AppProviders({ children }: AppProvidersProps) {
     >
       <LanguageProvider>
         <WorkerSessionProvider>
-          <ToastProvider>{children}</ToastProvider>
+          <ToastProvider>
+            <PortalProvider>{children}</PortalProvider>
+          </ToastProvider>
         </WorkerSessionProvider>
       </LanguageProvider>
     </ThemeProvider>
   );
 }
-

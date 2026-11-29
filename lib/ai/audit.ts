@@ -6,13 +6,22 @@ export async function createAiSession(params: {
   model: string;
   initialMessage?: string;
   adminIdentity?: string | null;
+  metadataRole?: string;
   metadata?: Record<string, unknown>;
 }) {
   if (params.sessionId) {
-    const { data, error } = await createServiceSupabase().from("ai_chat_sessions")
-      .select("id").eq("id", params.sessionId).maybeSingle();
+    const { data, error } = await createServiceSupabase()
+      .from("ai_chat_sessions")
+      .select("id,admin_identity,metadata")
+      .eq("id", params.sessionId)
+      .maybeSingle();
     if (error) throw new Error("AI_SESSION_READ_FAILED");
-    if (!data) throw new NotFoundError("AI session not found");
+    if (
+      !data ||
+      (data.admin_identity ?? null) !== (params.adminIdentity ?? null) ||
+      (params.metadataRole && data.metadata?.accessRole !== params.metadataRole)
+    )
+      throw new NotFoundError("AI session not found");
     return params.sessionId;
   }
 
@@ -24,7 +33,15 @@ export async function createAiSession(params: {
       admin_identity: params.adminIdentity ?? null,
       metadata: {
         ...params.metadata,
-        ...(params.initialMessage?.trim() ? { title: params.initialMessage.trim().replace(/\s+/g, " ").slice(0, 60) } : {}),
+        accessRole: params.metadataRole ?? "admin",
+        ...(params.initialMessage?.trim()
+          ? {
+              title: params.initialMessage
+                .trim()
+                .replace(/\s+/g, " ")
+                .slice(0, 60),
+            }
+          : {}),
       },
     })
     .select("id")
@@ -35,9 +52,13 @@ export async function createAiSession(params: {
 }
 
 export async function getAiConversationHistory(sessionId: string) {
-  const { data, error } = await createServiceSupabase().from("ai_chat_messages")
-    .select("role,content").eq("session_id", sessionId)
-    .in("role", ["user", "assistant"]).order("created_at", { ascending: false }).limit(8);
+  const { data, error } = await createServiceSupabase()
+    .from("ai_chat_messages")
+    .select("role,content")
+    .eq("session_id", sessionId)
+    .in("role", ["user", "assistant"])
+    .order("created_at", { ascending: false })
+    .limit(8);
   if (error) throw new Error("AI_HISTORY_READ_FAILED");
   return (data ?? []).reverse().map((row) => ({
     role: row.role as "user" | "assistant",
@@ -64,7 +85,10 @@ export async function logAiMessage(params: {
     .single();
 
   if (error) throw new Error(`AI_MESSAGE_LOG_FAILED: ${error.message}`);
-  await supabase.from("ai_chat_sessions").update({ updated_at: new Date().toISOString() }).eq("id", params.sessionId);
+  await supabase
+    .from("ai_chat_sessions")
+    .update({ updated_at: new Date().toISOString() })
+    .eq("id", params.sessionId);
   return String(data.id);
 }
 

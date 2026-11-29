@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
 import crypto from "node:crypto";
 import { getWorkerFromRequest as getWorkerFromRequestContext } from "@/lib/auth/request-context";
-import { verifyAdminSessionToken } from "@/lib/auth/admin-session";
+import { getPortalSessionUser } from "./portal-session";
+import { canUseAdminApi } from "./portal-policy";
 import { createServiceSupabase } from "@/lib/supabase/client";
 import type { Worker } from "@/lib/types";
 
@@ -39,7 +39,7 @@ export async function requireWorker(
   expectedWorkerId?: string,
 ): Promise<Worker> {
   const worker = await getWorkerFromRequestContext(request);
-  
+
   if (!worker) {
     throw new UnauthorizedError("Worker authentication required");
   }
@@ -57,71 +57,22 @@ export async function requireWorker(
 }
 
 /**
- * Require admin authentication via session cookie or password
- * First checks for valid session cookie, then falls back to password validation
- * Returns whether the session was refreshed (for response cookie setting)
+ * Enforce named-account permissions on existing admin API routes.
+ * The legacy function name remains for callers; no shared password is accepted.
  */
 export async function requireAdminPassword(
   request: Request,
-  options?: { refreshSession?: boolean; allowQueryPassword?: boolean }
-): Promise<{ sessionToken?: string }> {
-  const shouldRefresh = options?.refreshSession ?? true;
-  const allowQueryPassword = options?.allowQueryPassword ?? true;
-
-  // First, check for session cookie (preferred method)
-  try {
-    const cookieStore = await cookies();
-    const sessionToken = cookieStore.get(ADMIN_SESSION_COOKIE)?.value;
-
-    if (verifyAdminSessionToken(sessionToken)) {
-      // Valid session cookie found - return token for refresh
-      return { sessionToken: shouldRefresh ? sessionToken : undefined };
-    }
-  } catch {
-    // cookies() might fail in some contexts, continue to password check
-  }
-
-  // Fall back to password validation
-  const adminPassword = process.env.ADMIN_PASSWORD;
-
-  if (!adminPassword) {
-    throw new Error("ADMIN_PASSWORD environment variable not configured");
-  }
-
-  // Try to get password from header
-  const passwordFromHeader = request.headers.get("X-Admin-Password");
-
-  if (passwordFromHeader === adminPassword) {
-    return {};
-  }
-
-  if (allowQueryPassword) {
-    // Try to get password from query params (used for SSE where headers aren't available)
-    try {
-      const passwordFromQuery =
-        new URL(request.url).searchParams.get("password") ??
-        new URL(request.url).searchParams.get("adminPassword");
-      if (passwordFromQuery === adminPassword) {
-        return {};
-      }
-    } catch {
-      // Ignore URL parsing errors and continue to other strategies
-    }
-  }
-
-  // Try to get password from request body
-  try {
-    const body = await request.clone().json().catch(() => null);
-    const passwordFromBody = body?.adminPassword as string | undefined;
-
-    if (passwordFromBody === adminPassword) {
-      return {};
-    }
-  } catch {
-    // Request body might not be JSON or already consumed
-  }
-
-  throw new UnauthorizedError("Invalid admin password");
+  options?: { refreshSession?: boolean; allowQueryPassword?: boolean },
+): Promise<{
+  sessionToken?: string;
+  user: NonNullable<Awaited<ReturnType<typeof getPortalSessionUser>>>;
+}> {
+  void options; // Retained for existing callers; shared passwords are no longer accepted.
+  const user = await getPortalSessionUser();
+  if (!user) throw new UnauthorizedError("Sign in required");
+  if (!canUseAdminApi(user.portal_role, request))
+    throw new ForbiddenError("Module access denied");
+  return { user };
 }
 
 export function generateSecureToken(bytes = 32): string {
@@ -133,7 +84,7 @@ export function generateSecureToken(bytes = 32): string {
  */
 export function refreshAdminSessionCookie(
   response: NextResponse,
-  sessionToken: string
+  sessionToken: string,
 ): NextResponse {
   response.cookies.set(ADMIN_SESSION_COOKIE, sessionToken, {
     httpOnly: true,
@@ -153,7 +104,7 @@ export async function requireSessionOwnership(
   sessionId: string,
 ): Promise<void> {
   const worker = await requireWorker(request);
-  
+
   const supabase = createServiceSupabase();
   const { data: session, error } = await supabase
     .from("sessions")
@@ -182,7 +133,7 @@ export async function requireWorkerOwnership(
   workerId: string,
 ): Promise<void> {
   const worker = await requireWorker(request);
-  
+
   if (worker.id !== workerId) {
     throw new ForbiddenError("Worker ID does not match authenticated worker");
   }

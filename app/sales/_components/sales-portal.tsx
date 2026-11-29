@@ -83,10 +83,6 @@ type OwnClient = {
   customer_code: number | null;
   customer_name: string;
   contact_person: string | null;
-  activity_count: number;
-  estimated_pipeline: number;
-  actual_revenue: number;
-  last_activity_at: string | null;
   owner_name: string | null;
 };
 
@@ -184,6 +180,9 @@ export function SalesPortal() {
   const [activities, setActivities] = useState<SalesActivityLog[]>([]);
   const [ownClients, setOwnClients] = useState<OwnClient[]>([]);
   const [suggestedClients, setSuggestedClients] = useState<SalesClientActivity[]>([]);
+  const [clientSearchError, setClientSearchError] = useState<string | null>(null);
+  const [isSearchingClients, setIsSearchingClients] = useState(true);
+  const [clientSearchRetry, setClientSearchRetry] = useState(0);
   const [summary, setSummary] = useState({
     todayCount: 0,
     weekCount: 0,
@@ -304,7 +303,7 @@ export function SalesPortal() {
       if (dataRequestRef.current !== requestId) return;
       const code = loadError instanceof Error ? loadError.message : "SALES_LOAD_FAILED";
       if (code === "SALES_UNAUTHORIZED") {
-        router.push("/sales/login");
+        router.replace("/sales/login");
       } else {
         setError(manual ? "לא הצלחנו לרענן כרגע. הנתונים שכבר נטענו נשארו על המסך." : "לא הצלחנו לטעון את הדיווחים. נסו לרענן.");
       }
@@ -322,30 +321,51 @@ export function SalesPortal() {
     clientSearch: string,
     requestId = ++clientSearchRequestRef.current,
   ) => {
-    const result = await fetchSalesPortalClientsApi({
-      search: clientSearch,
-      limit: 12,
-    }) as {
-      ownClients: OwnClient[];
-      suggestedClients: SalesClientActivity[];
-    };
-    if (clientSearchRequestRef.current !== requestId) return;
-    setOwnClients(result.ownClients);
-    setSuggestedClients(result.suggestedClients);
-  }, []);
+    setClientSearchError(null);
+    setIsSearchingClients(true);
+    try {
+      const result = await fetchSalesPortalClientsApi({
+        search: clientSearch,
+        limit: 12,
+      }) as {
+        ownClients: OwnClient[];
+        suggestedClients: SalesClientActivity[];
+      };
+      if (clientSearchRequestRef.current !== requestId) return;
+      setOwnClients(result.ownClients);
+      setSuggestedClients(result.suggestedClients);
+    } catch (searchError) {
+      if (clientSearchRequestRef.current !== requestId) return;
+      setOwnClients([]);
+      setSuggestedClients([]);
+      const code = searchError instanceof Error ? searchError.message : "REQUEST_FAILED";
+      if (code === "SALES_UNAUTHORIZED") {
+        router.replace("/sales/login");
+      } else {
+        setClientSearchError(code === "SALES_FORBIDDEN"
+          ? "אין לחשבון הרשאה לחיפוש לקוחות. פנו למנהל המערכת."
+          : "לא הצלחנו לטעון לקוחות כרגע. נסו שוב.");
+      }
+    } finally {
+      if (clientSearchRequestRef.current === requestId) setIsSearchingClients(false);
+    }
+  }, [router]);
 
   useEffect(() => {
     const requestId = ++clientSearchRequestRef.current;
+    setOwnClients([]);
+    setSuggestedClients([]);
+    setClientSearchError(null);
+    setIsSearchingClients(true);
     const timeout = window.setTimeout(async () => {
-      try {
-        await refreshClientSuggestions(form.customer_name, requestId);
-      } catch {
-        // Keep the last usable suggestions; the main session loader owns auth errors.
-      }
+      await refreshClientSuggestions(form.customer_name, requestId);
     }, 250);
 
-    return () => window.clearTimeout(timeout);
-  }, [form.customer_name, refreshClientSuggestions]);
+    return () => {
+      window.clearTimeout(timeout);
+      ++clientSearchRequestRef.current;
+    };
+  }, [form.customer_name, refreshClientSuggestions, clientSearchRetry]);
 
   const clientSuggestions = useMemo<PortalClientSuggestion[]>(() => {
     const manual = ownClients.map((client) => ({
@@ -410,7 +430,7 @@ export function SalesPortal() {
     return Boolean(owner && currentUser && owner !== currentUser);
   }, [effectiveClientOwner, user?.full_name]);
   const canManageClients = user?.scopes.includes("sales_client_manage") ?? false;
-  const isFormReady = isBaseFormReady && !unresolvedKnownClient;
+  const isFormReady = isBaseFormReady && Boolean(form.customer_code != null || form.local_client_id) && !unresolvedKnownClient;
 
   const useCreatedClient = (client: PendingBinaClient) => {
     setSelectedClientOwner(user?.full_name ?? null);
@@ -776,16 +796,51 @@ export function SalesPortal() {
             </div>
 
             <div className="grid min-w-0 gap-3 lg:grid-cols-2">
-              <Field label="לקוח">
+              <Field label="לקוח" className="lg:col-span-2">
                 <Input
                   value={form.customer_name}
                   onChange={(event) => {
                     setSelectedClientOwner(null);
                     setForm((current) => ({ ...current, customer_name: event.target.value, customer_code: null, local_client_id: null }));
                   }}
-                  placeholder="שם לקוח"
+                  placeholder="חיפוש לקוח משויך לפי שם או קוד"
                   className="h-12 min-w-0 rounded-xl text-base lg:h-10 lg:text-sm"
                 />
+            {!form.customer_code && !form.local_client_id && <p className="mt-3 text-sm text-muted-foreground">בחרו לקוח קיים מתוך הלקוחות המשויכים אליכם. אם חסר לקוח, בקשו מהמנהל לשייך אותו.</p>}
+            {isSearchingClients && <p role="status" className="mt-2 text-sm text-muted-foreground">מחפשים לקוחות…</p>}
+            {clientSearchError && (
+              <div role="alert" className="mt-2 rounded-xl border border-destructive/30 p-3 text-sm text-destructive">
+                <p>{clientSearchError}</p>
+                <Button type="button" variant="outline" size="sm" className="mt-2" onClick={() => setClientSearchRetry((value) => value + 1)}>נסו לחפש שוב</Button>
+              </div>
+            )}
+            {!isSearchingClients && !clientSearchError && form.customer_name.trim() && clientSuggestions.length === 0 && (
+              <p role="status" className="mt-2 text-sm text-muted-foreground">לא נמצאו לקוחות משויכים התואמים לחיפוש. נסו שם אחר או קוד לקוח. אם הלקוח חסר, בקשו מהמנהל לבדוק את השיוך.</p>
+            )}
+            {clientSuggestions.length > 0 && (
+              <div className="mt-2 grid max-h-64 gap-1 overflow-y-auto rounded-xl border bg-background p-1" role="group" aria-label="לקוחות משויכים התואמים לחיפוש">
+                {clientSuggestions.map((client) => (
+                  <button
+                    key={`${client.source}-${client.customer_code ?? client.local_client_id ?? "manual"}-${client.customer_name}`}
+                    type="button"
+                    onClick={() => selectClient(client)}
+                    className="w-full min-w-0 rounded-lg border border-border bg-secondary/40 p-3 text-right text-sm transition hover:bg-accent"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="min-w-0 break-words font-semibold">{client.customer_name}</span>
+                      <Badge variant="outline">{client.source === "own" ? "לקוח שלי" : client.source === "pending" ? "עדיין לא ב-BINA" : "רשימת לקוחות"}</Badge>
+                    </div>
+                    <div className="mt-1 text-xs text-muted-foreground">
+                      {client.customer_code != null ? <>קוד לקוח: <bdi dir="ltr">{client.customer_code}</bdi></> : "לקוח חדש במערכת"}
+                    </div>
+                    {client.owner_name ? (
+                      <div className="mt-1 truncate text-xs text-muted-foreground">מנהל/ת לקוח: {client.owner_name}</div>
+                    ) : null}
+                  </button>
+                ))}
+              </div>
+            )}
+
               </Field>
               <Field label="איש קשר">
                 <Input
@@ -857,29 +912,6 @@ export function SalesPortal() {
               </Field>
             </div>
 
-            {clientSuggestions.length > 0 && (
-              <div className="-mx-1 mt-3 flex max-w-full snap-x gap-2 overflow-x-auto px-1 pb-1">
-                {clientSuggestions.map((client) => (
-                  <button
-                    key={`${client.source}-${client.customer_code ?? client.local_client_id ?? "manual"}-${client.customer_name}`}
-                    type="button"
-                    onClick={() => selectClient(client)}
-                    className="w-[min(14rem,82vw)] shrink-0 snap-start rounded-xl border border-border bg-secondary/40 p-3 text-right text-sm transition hover:bg-accent"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate font-semibold">{client.customer_name}</span>
-                      <Badge variant="outline">{client.source === "own" ? "לקוח שלי" : client.source === "pending" ? "עדיין לא ב-BINA" : "רשימת לקוחות"}</Badge>
-                    </div>
-                    <div className="mt-1 text-xs text-muted-foreground">
-                      {client.activity_count} פעילויות · {formatMoney(client.estimated_pipeline || client.actual_revenue)}
-                    </div>
-                    {client.owner_name ? (
-                      <div className="mt-1 truncate text-xs text-muted-foreground">מנהל/ת לקוח: {client.owner_name}</div>
-                    ) : null}
-                  </button>
-                ))}
-              </div>
-            )}
 
             {effectiveClientHasDifferentOwner ? (
               <div className="mt-3">

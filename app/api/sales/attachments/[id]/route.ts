@@ -10,11 +10,18 @@ type RouteContext = {
 };
 
 export async function GET(_request: Request, context: RouteContext) {
-  const [{ id }, user, admin] = await Promise.all([
-    context.params,
-    getSalesSessionUser(),
-    hasAdminSession(),
-  ]);
+  const { id } = await context.params;
+  let user;
+  let admin;
+  try {
+    [user, admin] = await Promise.all([getSalesSessionUser(), hasAdminSession()]);
+  } catch (error) {
+    const forbidden = error instanceof Error && error.message === "SALES_FORBIDDEN";
+    return NextResponse.json(
+      { error: forbidden ? "SALES_FORBIDDEN" : "SALES_AUTHORIZATION_UNAVAILABLE" },
+      { status: forbidden ? 403 : 503 },
+    );
+  }
 
   if (!user && !admin) {
     return NextResponse.json({ error: "SALES_UNAUTHORIZED" }, { status: 401 });

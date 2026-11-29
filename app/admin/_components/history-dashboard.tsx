@@ -505,7 +505,6 @@ export const HistoryDashboard = () => {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "X-Admin-Password": window.localStorage.getItem("adminPassword") || "",
         },
         body: JSON.stringify({ ids: Array.from(selectedIds) }),
       });

@@ -1,3 +1,4 @@
+import { PortalGate } from "@/contexts/PortalContext";
 import type { Metadata } from "next";
 import { AdminProviders } from "./_components/admin-providers";
 
@@ -13,7 +14,9 @@ export default function AdminLayout({
 }) {
   return (
     <div className="fixed inset-0 overflow-auto bg-background overscroll-contain [-webkit-overflow-scrolling:touch] pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)]">
-      <AdminProviders>{children}</AdminProviders>
+      <PortalGate>
+        <AdminProviders>{children}</AdminProviders>
+      </PortalGate>
     </div>
   );
 }

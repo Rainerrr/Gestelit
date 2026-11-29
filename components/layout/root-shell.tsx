@@ -6,7 +6,11 @@ import type { ReactNode } from "react";
 export function RootShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
 
-  if (pathname.startsWith("/sales") || pathname.startsWith("/admin")) {
+  if (
+    pathname.startsWith("/sales") ||
+    pathname.startsWith("/admin") ||
+    ["/purchasing", "/sign-in", "/activate", "/account"].includes(pathname)
+  ) {
     return <>{children}</>;
   }
 

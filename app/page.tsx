@@ -1,6 +1,5 @@
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
-import { AdminAccessDialog } from "@/components/landing/admin-access-dialog";
 import { ThemeToggle } from "@/components/theme/theme-toggle";
 import { GestelitLogo } from "@/components/brand/gestelit-logo";
 import {
@@ -29,8 +28,12 @@ export default function Home() {
           <div className="flex items-center gap-3">
             <GestelitLogo size="md" className="rounded-xl" />
             <div>
-              <div className="text-base font-semibold text-foreground">Gestelit</div>
-              <div className="text-xs text-muted-foreground">{t("app.tagline")}</div>
+              <div className="text-base font-semibold text-foreground">
+                Gestelit
+              </div>
+              <div className="text-xs text-muted-foreground">
+                {t("app.tagline")}
+              </div>
             </div>
           </div>
 
@@ -68,7 +71,9 @@ export default function Home() {
                       <IdCard className="h-6 w-6" />
                     </span>
                     <span className="min-w-0">
-                      <span className="block text-lg font-semibold">{t("home.cta.login")}</span>
+                      <span className="block text-lg font-semibold">
+                        {t("home.cta.login")}
+                      </span>
                       <span className="mt-1 block text-sm font-normal leading-6 text-primary-foreground/80">
                         מספר עובד, בחירת עמדה והמשך עבודה פעילה.
                       </span>
@@ -78,9 +83,7 @@ export default function Home() {
                 </Link>
               </Button>
 
-              <div className="min-h-32">
-                <AdminAccessDialog />
-              </div>
+              <div className="min-h-32"></div>
 
               <Button
                 asChild
@@ -88,15 +91,17 @@ export default function Home() {
                 size="lg"
                 className="h-auto min-h-32 w-full justify-between whitespace-normal rounded-xl px-5 py-5 text-right"
               >
-                <Link href="/sales/login">
+                <Link href="/sign-in">
                   <span className="flex min-w-0 items-start gap-4">
                     <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-primary/10 text-primary">
                       <Handshake className="h-6 w-6" />
                     </span>
                     <span className="min-w-0">
-                      <span className="block text-lg font-semibold">יומן מכירות</span>
+                      <span className="block text-lg font-semibold">
+                        כניסה למערכת
+                      </span>
                       <span className="mt-1 block text-sm font-normal leading-6 text-muted-foreground">
-                        כניסה לאנשי מכירות, דיווח לקוח וקבצים.
+                        מכירות, רכש וניהול לפי ההרשאות שלכם.
                       </span>
                     </span>
                   </span>
@@ -109,8 +114,12 @@ export default function Home() {
           <aside className="rounded-xl border border-border bg-card p-5">
             <div className="mb-4 flex items-center justify-between">
               <div>
-                <h2 className="text-base font-semibold text-foreground">סטטוס מערכת</h2>
-                <p className="text-xs text-muted-foreground">בדיקה מהירה לפני תחילת עבודה</p>
+                <h2 className="text-base font-semibold text-foreground">
+                  סטטוס מערכת
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  בדיקה מהירה לפני תחילת עבודה
+                </p>
               </div>
               <div className="rounded-full border border-emerald-500/25 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-600 dark:text-emerald-400">
                 פעיל
@@ -130,21 +139,27 @@ export default function Home() {
                   <Database className="h-4 w-4 text-primary" />
                   BINA
                 </span>
-                <span className="text-xs text-muted-foreground">רכש, ספקים ומכירות</span>
+                <span className="text-xs text-muted-foreground">
+                  רכש, ספקים ומכירות
+                </span>
               </div>
               <div className="flex items-center justify-between rounded-lg bg-secondary/40 px-4 py-3">
                 <span className="flex items-center gap-2 text-sm text-foreground">
                   <BarChart3 className="h-4 w-4 text-primary" />
                   מנהלים
                 </span>
-                <span className="text-xs text-muted-foreground">דשבורדים ודוחות</span>
+                <span className="text-xs text-muted-foreground">
+                  דשבורדים ודוחות
+                </span>
               </div>
               <div className="flex items-center justify-between rounded-lg bg-secondary/40 px-4 py-3">
                 <span className="flex items-center gap-2 text-sm text-foreground">
                   <ShieldCheck className="h-4 w-4 text-primary" />
                   הרשאות
                 </span>
-                <span className="text-xs text-muted-foreground">גישה מבוקרת</span>
+                <span className="text-xs text-muted-foreground">
+                  גישה מבוקרת
+                </span>
               </div>
             </div>
           </aside>
