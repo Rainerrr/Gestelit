@@ -37,6 +37,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     }
   }, []);
   useEffect(() => {
+    localStorage.removeItem("adminPassword");
     void refresh();
     const timer = setInterval(() => void refresh(), 60000);
     const onFocus = () => void refresh();

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireSalesAdmin, salesRateLimitKey, salesRouteError } from "../_route-utils";
+import { requireSalesAdmin, salesRouteError } from "../_route-utils";
 import { checkInMemoryRateLimit } from "@/lib/ai/rate-limit";
 import { summarizeSalesActivityNote } from "@/lib/data/sales-ai";
 
@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 export async function POST(request: Request) {
   try {
     const auth = await requireSalesAdmin(request);
-    const rate = checkInMemoryRateLimit(await salesRateLimitKey(request, auth.sessionToken));
+    const rate = checkInMemoryRateLimit(`sales-summary:${auth.user.id}`);
     if (!rate.allowed) {
       return NextResponse.json(
         { error: "RATE_LIMITED", resetAt: new Date(rate.resetAt).toISOString() },

@@ -730,7 +730,6 @@ const ActiveSessionsTableComponent = ({
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "X-Admin-Password": window.localStorage.getItem("adminPassword") || "",
         },
       });
       if (!response.ok) {

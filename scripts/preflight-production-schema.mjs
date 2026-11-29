@@ -11,6 +11,8 @@ const required = [
   "/rpc/get_sales_activity_report_summary", "/rpc/get_sales_activity_report_rows",
   "/rpc/get_sales_dormant_accounts", "/rpc/get_filtered_bina_sales_total",
   "/rpc/get_sales_dashboard_filter_options", "/rpc/ai_query_analytics", "/rpc/ai_query_sales_analytics",
+  "/portal_invitations", "/portal_access_audit",
+  "/rpc/manage_portal_user", "/rpc/accept_portal_invitation",
   "/chat_threads", "/chat_messages", "/chat_thread_reads",
 ];
 const response = await fetch(`${url}/rest/v1/`, {
@@ -20,5 +22,8 @@ const response = await fetch(`${url}/rest/v1/`, {
 if (!response.ok) throw new Error(`Schema discovery failed (${response.status}).`);
 const schema = await response.json();
 const missing = required.filter((path) => !schema.paths?.[path]);
+for (const column of ["portal_role", "session_version"]) {
+  if (!schema.definitions?.sales_users?.properties?.[column]) missing.push(`sales_users.${column}`);
+}
 console.log(JSON.stringify({ ready: missing.length === 0, checked: required.length, missing }, null, 2));
 if (missing.length) process.exitCode = 1;
