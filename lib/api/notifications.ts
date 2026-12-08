@@ -1,5 +1,8 @@
 import type { Notification, NotificationType, NotificationActionType } from "@/lib/types";
-import { clearAdminLoggedIn } from "./auth-helpers";
+import {
+  clearAdminLoggedIn,
+  redirectToSignInAfterUnauthorized,
+} from "./auth-helpers";
 
 async function handleResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
@@ -14,9 +17,7 @@ async function handleResponse<T>(response: Response): Promise<T> {
     if (response.status === 401 || payload.error === "UNAUTHORIZED") {
       if (typeof window !== "undefined") {
         clearAdminLoggedIn();
-        if (window.location.pathname.startsWith("/admin")) {
-          window.location.href = "/";
-        }
+        redirectToSignInAfterUnauthorized();
       }
     }
 

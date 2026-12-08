@@ -3,7 +3,9 @@ import { NextResponse } from "next/server";
 import { createServiceSupabase } from "@/lib/supabase/client";
 import {
   createSalesSessionToken,
+  SALES_SESSION_MAX_AGE,
   verifySalesSessionToken,
+  type SalesSessionPayload,
 } from "./session-token";
 import { PORTAL_ROLES, type PortalRole } from "./portal-policy";
 export type PortalUser = {
@@ -16,6 +18,13 @@ export type PortalUser = {
   session_version: number;
 };
 export async function getPortalSessionUser(): Promise<PortalUser | null> {
+  return (await getPortalSession())?.user ?? null;
+}
+/** The signed-in user together with the verified token (for its expiry). */
+export async function getPortalSession(): Promise<{
+  user: PortalUser;
+  token: SalesSessionPayload;
+} | null> {
   const jar = await cookies();
   const token = verifySalesSessionToken(jar.get("sales_session")?.value);
   if (!token) return null;
@@ -31,7 +40,7 @@ export async function getPortalSessionUser(): Promise<PortalUser | null> {
     !PORTAL_ROLES.includes(data.portal_role)
   )
     return null;
-  return data as PortalUser;
+  return { user: data as PortalUser, token };
 }
 export function portalSessionResponse<T>(body: T, user: PortalUser) {
   const response = NextResponse.json(body, {
@@ -41,7 +50,7 @@ export function portalSessionResponse<T>(body: T, user: PortalUser) {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
-    maxAge: 43200,
+    maxAge: SALES_SESSION_MAX_AGE,
     path: "/",
   });
   response.cookies.delete("admin_session");

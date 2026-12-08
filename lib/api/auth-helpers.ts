@@ -7,6 +7,8 @@
  * For worker auth: Uses localStorage for worker code.
  */
 
+import { signInPathFor } from "@/lib/auth/next-path";
+
 const STORAGE_KEYS = {
   isAdmin: "isAdmin",
 } as const;
@@ -170,4 +172,15 @@ export function setAdminPassword(_password: string): void {
  */
 export function clearAdminPassword(): void {
   clearAdminLoggedIn();
+}
+
+/**
+ * After a 401 on a portal page, send the person to sign in and bring them
+ * back to the same page afterwards (`/sign-in?next=<path>`).
+ */
+export function redirectToSignInAfterUnauthorized(): void {
+  if (typeof window === "undefined") return;
+  const { pathname, search } = window.location;
+  if (!pathname.startsWith("/admin")) return;
+  window.location.href = signInPathFor(pathname, search);
 }
