@@ -77,3 +77,6 @@ export const openMemoryTurn = async (input: {
     },
   };
 };
+
+/** The memory tool definitions alone, for a chat that builds its tool list before the turn is opened. */
+export const memoryToolsForChat = () => memoryToolDefinitions.map((tool) => ({ ...tool, strict: false as const }));

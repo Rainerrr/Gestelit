@@ -5,6 +5,7 @@ import { sanitizeScreenContext } from "@/lib/ai/screen-context";
 import OpenAI from "openai";
 import { fetchSalesSummary, fetchSalesUserDashboard, type SalesSummary } from "@/lib/data/sales-log";
 import { normalizeSalesText } from "@/lib/data/sales-log-utils";
+import { openMemoryTurn } from "@/lib/ai/memory/chat-hooks"; // AI memory (p6)
 
 const SALES_CHAT_FORMAT: OpenAI.Responses.ResponseTextConfig["format"] = {
   type: "json_schema",
@@ -163,6 +164,8 @@ export async function runSalesChat(input: {
 
   const client = new OpenAI({ apiKey, timeout: 60000, maxRetries: 0 });
   const generatedAt = new Date().toISOString();
+  // AI memory (p6): the signed-in rep's memory pages, rules and tools for this turn (never throws)
+  const memory = await openMemoryTurn({ userId: input.salesUserId, source: "chat", text: message, screen: context });
   const instructions = [
 
       "You are the proactive sales operations analyst for Gestelit, an Israeli manufacturing company.",
@@ -184,7 +187,7 @@ export async function runSalesChat(input: {
       "For each data question, use query_sales_activity for recorded activity or query_sales_business for assigned customers, BINA invoices and production work orders. Run a fresh question-specific plan. Follow the dates requested in the question. Production work orders are not commercial orders. Open quotes are unavailable; never substitute opportunities or work orders for verified BINA quotes. The summary is orientation only. Never claim a query ran unless its tool returned successfully.",
       "Never treat empty results or a partial synced cache as proof that no customer contact occurred. Show query sample/truncation boundaries.",
       "Return only the required structured response.",
-    ].join("\n");
+    ].join("\n") + memory.rules; // AI memory (p6)
   const conversationInput: OpenAI.Responses.ResponseInput = [...history, { role: "user", content: JSON.stringify({
       question: message,
       untrustedScreenContext: context,
@@ -203,12 +206,13 @@ export async function runSalesChat(input: {
         quotesAndCommercialOrders: "not_connected",
       },
       summary: compactSummary(summary),
+      personalMemory: memory.context || null, // AI memory (p6)
     }) }];
   let response = await client.responses.create({
     model,
     reasoning: aiReasoning(model),
     instructions,
-    tools: [salesAnalyticsQueryTool, salesBusinessQueryTool].map((tool) => ({...tool, strict: false}) as OpenAI.Responses.Tool),
+    tools: [salesAnalyticsQueryTool, salesBusinessQueryTool, ...memory.tools].map((tool) => ({...tool, strict: false}) as OpenAI.Responses.Tool),
     input: conversationInput,
     text: { format: SALES_CHAT_FORMAT, verbosity: "medium" },
   }, { signal: input.signal });
@@ -224,6 +228,7 @@ export async function runSalesChat(input: {
     let repairable = false;
     for (const call of calls) {
       input.signal?.throwIfAborted();
+      if (memory.handles(call.name)) { outputs.push({ type: "function_call_output" as const, call_id: call.call_id, output: await memory.runJson(call.name, call.arguments) }); continue; } // AI memory (p6)
       let result: unknown;
       try {
         if (++callCount > 6 || !["query_sales_activity", "query_sales_business"].includes(call.name)) throw new Error("SALES_AI_QUERY_UNAVAILABLE");
