@@ -6,6 +6,7 @@ import { PortalGate, usePortal } from "@/contexts/PortalContext";
 import { landingForRole, roleLabels } from "@/lib/auth/portal-policy";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { WhatsAppLinkSection } from "./_components/whatsapp-link-section";
 export default function Account() {
   const { user, refresh } = usePortal(),
     router = useRouter();
@@ -69,6 +70,7 @@ export default function Account() {
             {user && roleLabels[user.portal_role]}
           </p>
         </section>
+        <WhatsAppLinkSection />
         <form
           className="space-y-4 rounded-xl border bg-card p-5"
           onSubmit={submit}
