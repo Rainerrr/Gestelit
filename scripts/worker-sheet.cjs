@@ -25,6 +25,11 @@ const decodeCell = (value) => {
     return trimmed;
   }
 
+  // Only Latin-1 range text can be legacy Windows-1255 bytes; keep anything else (₪, €).
+  if (/[^\x00-\xff]/.test(trimmed)) {
+    return trimmed;
+  }
+
   const buffer = Buffer.alloc(trimmed.length);
   for (let i = 0; i < trimmed.length; i += 1) {
     buffer[i] = trimmed.charCodeAt(i);
@@ -34,14 +39,22 @@ const decodeCell = (value) => {
   return decoded || trimmed;
 };
 
-function loadWorkerSheetRows() {
-  const workbook = XLSX.readFile(workbookPath);
-  const sheet = workbook.Sheets[workbook.SheetNames[0]];
-  const rawRows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false });
+// Rows (arrays of cells) of the first sheet of any workbook, with legacy
+// Windows-1255 Hebrew text decoded. Also used by import-landed-costs.mjs.
+function loadSheetRows(filePath, sheetIndex = 0, options = { defval: null }) {
+  const workbook = XLSX.readFile(filePath);
+  const sheet = workbook.Sheets[workbook.SheetNames[sheetIndex]];
+  if (!sheet) throw new Error(`Sheet ${sheetIndex} not found in ${filePath}`);
+  const rawRows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, ...options });
   return rawRows.map((row) => row.map((cell) => decodeCell(cell)));
 }
 
+function loadWorkerSheetRows() {
+  return loadSheetRows(workbookPath, 0, {});
+}
+
 module.exports = {
+  loadSheetRows,
   loadWorkerSheetRows,
 };
 
