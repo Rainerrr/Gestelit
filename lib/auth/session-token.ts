@@ -1,5 +1,19 @@
 import crypto from "node:crypto";
-const SALES_SESSION_MAX_AGE = 60 * 60 * 12;
+/** Lifetime of a freshly issued portal session token and cookie (12 h). */
+export const SALES_SESSION_MAX_AGE = 60 * 60 * 12;
+/**
+ * Sliding session: GET /api/auth/session re-issues the token when less than
+ * this much time remains, so an active person is never cut off mid-day.
+ */
+export const SALES_SESSION_RENEW_BELOW_SECONDS = 60 * 60 * 4;
+
+export function shouldRenewSalesSession(
+  exp: number,
+  nowSeconds = Math.floor(Date.now() / 1000),
+) {
+  const remaining = exp - nowSeconds;
+  return remaining > 0 && remaining < SALES_SESSION_RENEW_BELOW_SECONDS;
+}
 export type SalesSessionPayload = {
   v: 2;
   ver: number;
