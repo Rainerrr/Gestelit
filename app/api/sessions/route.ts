@@ -14,6 +14,7 @@ import {
   createErrorResponse,
 } from "@/lib/auth/permissions";
 import { getProtectedStatusDefinition } from "@/lib/data/status-definitions";
+import { recordAppClockIn } from "@/lib/data/attendance";
 
 export async function POST(request: Request) {
   const body = await request.json().catch(() => null);
@@ -114,6 +115,8 @@ export async function POST(request: Request) {
     }
 
     const session = data as Session;
+    // Fallback clock-in when the worker reached a station without a fresh login today (Q11).
+    await recordAppClockIn(workerId);
     return NextResponse.json({ session });
   } catch (error) {
     return createErrorResponse(error, "SESSION_CREATE_FAILED");
