@@ -325,3 +325,14 @@ describe("filters and rate-limit key", () => {
     expect(complaintRateLimitKey("10.1.2.3", day, "other")).not.toBe(key);
   });
 });
+
+describe("poster URL", () => {
+  it("uses PUBLIC_APP_URL first, Render in production, the host locally", async () => {
+    const { resolveComplaintsOrigin, complaintsFormUrl } = await import("@/lib/complaints/public-url");
+    expect(resolveComplaintsOrigin({ nodeEnv: "production", publicAppUrl: "https://staging.example.test/x" })).toBe("https://staging.example.test");
+    expect(resolveComplaintsOrigin({ nodeEnv: "production", renderExternalUrl: "https://gestelit-staging.onrender.com" })).toBe("https://gestelit-staging.onrender.com");
+    expect(complaintsFormUrl(resolveComplaintsOrigin({ nodeEnv: "production" }))).toBe("https://gestelit.onrender.com/complaints");
+    expect(resolveComplaintsOrigin({ nodeEnv: "development", host: "localhost:3100" })).toBe("http://localhost:3100");
+    expect(resolveComplaintsOrigin({ nodeEnv: "development", host: "evil.test/<x>" })).toBe("http://localhost:3000");
+  });
+});
