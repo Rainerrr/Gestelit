@@ -14,6 +14,7 @@ export function landingForRole(role: PortalRole) {
 }
 export function canOpenPage(role: PortalRole, path: string) {
   if (path === "/account") return true;
+  if (path === "/account/memory") return true; // AI memory (p6): every role has its own memory
   if (path === "/purchasing") return role === "admin" || role === "purchasing";
   if (path === "/sales" || path.startsWith("/sales/"))
     return role === "admin" || role === "sales";
