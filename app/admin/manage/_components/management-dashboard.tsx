@@ -303,6 +303,7 @@ export const ManagementDashboard = () => {
         station_reasons: payload.station_reasons,
         maintenance_enabled: payload.maintenance_enabled,
         maintenance_services: payload.maintenance_services,
+        rated_units_per_hour: payload.rated_units_per_hour,
       });
       await Promise.all([loadStations(), loadStationTypes()]);
     } catch (error) {
@@ -321,6 +322,7 @@ export const ManagementDashboard = () => {
         station_reasons: payload.station_reasons,
         maintenance_enabled: payload.maintenance_enabled,
         maintenance_services: payload.maintenance_services,
+        rated_units_per_hour: payload.rated_units_per_hour,
       });
       // Don't refresh immediately - let the dialog show success message
       // Refresh will happen when dialog closes

@@ -17,6 +17,7 @@ type StationPayload = {
   end_checklist?: StationChecklistItem[] | null;
   maintenance_enabled?: boolean;
   maintenance_services?: unknown[];
+  rated_units_per_hour?: number | null;
 };
 
 const respondWithError = (error: unknown) => {
@@ -66,6 +67,7 @@ export async function PUT(
       end_checklist: body.end_checklist,
       maintenance_enabled: body.maintenance_enabled,
       maintenance_services: body.maintenance_services,
+      rated_units_per_hour: body.rated_units_per_hour,
     });
 
     await invalidateStationsCache();

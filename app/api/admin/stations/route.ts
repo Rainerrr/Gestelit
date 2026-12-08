@@ -20,6 +20,7 @@ type StationPayload = {
   station_reasons?: StationReason[] | null;
   maintenance_enabled?: boolean;
   maintenance_services?: unknown[];
+  rated_units_per_hour?: number | null;
 };
 
 const respondWithError = (error: unknown) => {
@@ -79,6 +80,7 @@ export async function POST(request: Request) {
       station_reasons: body.station_reasons ?? [],
       maintenance_enabled: body.maintenance_enabled ?? false,
       maintenance_services: body.maintenance_services ?? [],
+      rated_units_per_hour: body.rated_units_per_hour ?? null,
     });
 
     await invalidateStationsCache();

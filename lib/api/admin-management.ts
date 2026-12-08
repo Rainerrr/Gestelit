@@ -28,6 +28,7 @@ type StationPayload = {
   end_checklist?: Station["end_checklist"];
   maintenance_enabled?: boolean;
   maintenance_services?: unknown[];
+  rated_units_per_hour?: number | null;
 };
 
 type WorkerUpdatePayload = Partial<WorkerPayload>;
