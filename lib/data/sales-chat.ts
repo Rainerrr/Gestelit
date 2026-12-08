@@ -7,7 +7,7 @@ import { fetchSalesSummary, fetchSalesUserDashboard, type SalesSummary } from "@
 import { normalizeSalesText } from "@/lib/data/sales-log-utils";
 import { fetchOpenSalesFollowUps, type OpenFollowUp } from "@/lib/data/sales-followups";
 import { fetchSalesQuotesForUser, fetchTeamQuotes, type SalesQuoteView } from "@/lib/data/sales-quotes";
-import { openMemoryTurn } from "@/lib/ai/memory/chat-hooks"; // AI memory (p6)
+import { openMemoryTurn, MEMORY_SOURCE } from "@/lib/ai/memory/chat-hooks"; // AI memory (p6)
 import type { MemorySource } from "@/lib/ai/memory/core";
 
 const SALES_CHAT_FORMAT: OpenAI.Responses.ResponseTextConfig["format"] = {
@@ -231,7 +231,7 @@ export async function runSalesChat(input: {
       "Cite mart_sales_activity_scoped for activity analytics and label confidence inferred where contact completeness matters.",
       "For each data question, use query_sales_activity for recorded activity or query_sales_business for assigned customers, BINA invoices and production work orders. Run a fresh question-specific plan. Follow the dates requested in the question. Production work orders are not commercial orders. BINA quotes are not connected; never substitute opportunities or work orders for BINA quotes. The summary is orientation only. Never claim a query ran unless its tool returned successfully.",
       "Follow-up questions (פולואפים, למי לחזור, באיחור): answer from openFollowUps, which lists every open follow-up by its follow-up date with no limit on when it was logged. state overdue means the follow-up date has passed, today means due today. Give the customer, the follow-up date and the next step. If listed is smaller than total, say how many more exist.",
-      "Job status questions (איפה העבודה, מתי X יוצאת): query sales_orders by customer_name contains or work_order_id, select due_at, status_text, floor_state, floor_station, completed_good, planned_quantity, is_late. Say the due date, the BINA stage (status_text) and the floor state in Hebrew: not_released = טרם שוחרר לרצפה, released = שוחרר וממתין, in_production = בייצור בתחנה floor_station (completed_good מתוך planned_quantity), completed = הושלם בייצור, shipped = נשלח, cancelled = בוטל. Mention when is_late is true. Never tell the user to contact the customer about it automatically; nothing is sent to customers.",
+      "Job status questions (איפה העבודה, מתי X יוצאת): query sales_orders by customer_name contains or work_order_id, select due_at, status_text, floor_state, floor_station, completed_good, planned_quantity, is_late. Say the due date, the BINA stage (status_text) and the floor state in Hebrew: not_released = טרם שוחרר לרצפה, scheduled = מתוכנן לשחרור בתאריך מאוחר יותר (העובדים עוד לא רואים אותו), released = שוחרר וממתין, in_production = בייצור בתחנה floor_station (completed_good מתוך planned_quantity), completed = הושלם בייצור, shipped = נשלח, cancelled = בוטל. Mention when is_late is true. Never tell the user to contact the customer about it automatically; nothing is sent to customers.",
       "staleQuotes lists quotes the reps logged by hand that are still waiting for an answer 2 or more days after sending. They are manual records, not BINA quotes; label them that way.",
       "Never treat empty results or a partial synced cache as proof that no customer contact occurred. Show query sample/truncation boundaries.",
       "When the screen context says WhatsApp, answer briefly in plain lines; never use tables.",
@@ -279,7 +279,6 @@ export async function runSalesChat(input: {
     const calls = response.output?.filter((item) => item.type === "function_call") ?? [];
     if (!calls.length) break;
     const outputs = [];
-    let repairable = false;
     for (const call of calls) {
       input.signal?.throwIfAborted();
       if (memory.handles(call.name)) { outputs.push({ type: "function_call_output" as const, call_id: call.call_id, output: await memory.runJson(call.name, call.arguments) }); continue; } // AI memory (p6)
@@ -294,13 +293,15 @@ export async function runSalesChat(input: {
         const code = ["AI_QUERY_PLAN_INVALID", "AI_QUERY_SCOPE_FORBIDDEN", "SALES_AI_QUERY_TIMEOUT", "SALES_AI_QUERY_FORBIDDEN"].includes(reason) ? reason : "SALES_AI_QUERY_UNAVAILABLE";
         console.warn("SALES_AI_QUERY_FAILED", { code, tool: ["query_sales_activity", "query_sales_business"].includes(call.name) ? call.name : "unapproved", round });
         failedTools.add(call.name);
-        repairable ||= code === "AI_QUERY_PLAN_INVALID";
         result = code === "AI_QUERY_PLAN_INVALID" ? { error: code, hint: "Correct the plan using only the documented fields; select at most 8 columns, and order only by selected output columns. Never add identity or scope arguments." } : { error: "SALES_AI_QUERY_UNAVAILABLE" };
       }
       outputs.push({ type: "function_call_output" as const, call_id: call.call_id, output: JSON.stringify(result) });
     }
     response = await client.responses.create({ model, reasoning: aiReasoning(model), instructions, previous_response_id: response.id, input: outputs,
-      ...(round === 0 && repairable ? {tools: [salesAnalyticsQueryTool, salesBusinessQueryTool].map(tool => ({...tool, strict:false}) as OpenAI.Responses.Tool)} : {}),
+      // Round 0 follow-up keeps every tool (sales queries + memory), so a turn that reads
+      // memory first can still query, and a memory write after a lookup is still possible.
+      // Round 1 sends none: the answer must come now. callCount and the memory cap bound it.
+      ...(round === 0 ? {tools: [salesAnalyticsQueryTool, salesBusinessQueryTool, ...memory.tools].map(tool => ({...tool, strict:false}) as OpenAI.Responses.Tool)} : {}),
       text: { format: SALES_CHAT_FORMAT, verbosity: "medium" } }, { signal: input.signal });
   }
   if (failedTools.size) queryFailures.push("לא ניתן היה לאמת חלק מהשאילתות המותאמות; הניתוח נשען על הסיכום הזמין.");
@@ -314,9 +315,9 @@ export async function runSalesChat(input: {
   const answer = validateAnswer(parsed);
   return {
     ...answer,
-    confidence: summary.analytics.filteredCount === 0 && !queryResults.some((result) => result.scannedRows > 0) && !openFollowUps?.total && !staleQuotes?.length ? "missing_data" as const : answer.confidence,
+    confidence: summary.analytics.filteredCount === 0 && !queryResults.some((result) => result.scannedRows > 0) && !openFollowUps?.total && !staleQuotes?.length && !memory.used() ? "missing_data" as const : answer.confidence,
     couldNotVerify: [...new Set([...answer.couldNotVerify, ...queryFailures, ...(queryResults.some((result) => result.sourceTruncated) ? ["הדירוג או הרשומות האחרונות מתייחסים למדגם מוגבל שאינו מדורג מראש; אי אפשר להסיק ממנו דירוג או עדכניות בכלל הנתונים."] : []), ...(queryResults.some((result) => result.sourceTruncated || result.outputTruncated) ? ["השאילתה המותאמת מוגבלת במדגם או במספר שורות התוצאה."] : []), "היסטוריית קשר מלאה מ-BINA אינה מחוברת; היעדר דיווח בגסטליט אינו הוכחה שלא התקיים קשר.", ...(summary.analytics.isTruncated ? ["חלק מהניתוח מבוסס על מדגם מוגבל של פעילויות."] : [])])],
-    evidence: [{ source: "mart_sales_activity_scoped", label: scope === "team" ? "פעילויות המכירה של הצוות לפי ההרשאה הנוכחית" : "פעילויות המכירה של המשתמש המחובר", freshness: null, confidence: "exact" as const }, ...queryResults.filter((result) => result.source && result.source !== "mart_sales_activity_scoped").map((result) => ({source: result.source, label: ({mart_sales_job_status: "פקודות ייצור BINA ומצב ברצפה של הלקוחות המשויכים", mart_sales_bina_orders: "פקודות ייצור BINA של הלקוחות המשויכים", mart_sales_bina_invoices: "חשבוניות BINA של הלקוחות המשויכים", mart_sales_client_dormancy: "תיק לקוחות והיסטוריית פנייה מתועדת"} as Record<string,string>)[result.source] ?? "שאילתה מאומתת", freshness: result.freshness, confidence: result.sourceTruncated ? "inferred" as const : "exact" as const}))],
+    evidence: [{ source: "mart_sales_activity_scoped", label: scope === "team" ? "פעילויות המכירה של הצוות לפי ההרשאה הנוכחית" : "פעילויות המכירה של המשתמש המחובר", freshness: null, confidence: "exact" as const }, ...(memory.used() ? [{ source: MEMORY_SOURCE, label: "הזיכרון האישי שלך", freshness: null, confidence: "exact" as const }] : []), ...queryResults.filter((result) => result.source && result.source !== "mart_sales_activity_scoped").map((result) => ({source: result.source, label: ({mart_sales_job_status: "פקודות ייצור BINA ומצב ברצפה של הלקוחות המשויכים", mart_sales_bina_orders: "פקודות ייצור BINA של הלקוחות המשויכים", mart_sales_bina_invoices: "חשבוניות BINA של הלקוחות המשויכים", mart_sales_client_dormancy: "תיק לקוחות והיסטוריית פנייה מתועדת"} as Record<string,string>)[result.source] ?? "שאילתה מאומתת", freshness: result.freshness, confidence: result.sourceTruncated ? "inferred" as const : "exact" as const}))],
     freshness: queryResults.map((result) => result.freshness).filter((value): value is string => Boolean(value)).sort()[0] ?? null,
     filtersUsed: [dateFrom, dateTo, scope, ...Object.entries(appliedFilters).map(([key, value]) => `${key}: ${value}`)],
     scope,

@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { PRIMARY_ACTION } from "@/components/sales/status-dot";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { hebrewTimestamp } from "@/lib/format/hebrew";
@@ -90,7 +91,7 @@ export function SupplierRolesEditor({ suppliers }: { suppliers: Supplier[] }) {
         </label>
       </div>
       <div className="flex flex-wrap items-center gap-3">
-        <Button disabled={busy || !draft.supplier_code} onClick={() => void handleSave()}>שמירת סיווג</Button>
+        <Button className={PRIMARY_ACTION} disabled={busy || !draft.supplier_code} onClick={() => void handleSave()}>שמירת סיווג</Button>
         {message && <p role="status" className="text-sm text-muted-foreground">{message}</p>}
       </div>
       <div className="overflow-x-auto rounded-md border">

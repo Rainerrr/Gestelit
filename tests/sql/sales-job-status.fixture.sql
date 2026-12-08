@@ -68,6 +68,15 @@ BEGIN
   IF r.floor_state <> 'cancelled' OR r.is_open OR r.is_late THEN RAISE EXCEPTION 'T-7 wrong: %', row_to_json(r); END IF;
   SELECT * INTO r FROM public.mart_sales_job_status WHERE bina_id='T-8';
   IF r.floor_state <> 'shipped' OR r.last_delivery_no <> 7008 OR r.is_open THEN RAISE EXCEPTION 'T-8 wrong: %', row_to_json(r); END IF;
+  -- A released job with a later start date is 'scheduled', not 'released' (review fix 20261210201000).
+  UPDATE public.jobs SET release_at = now() + interval '7 days' WHERE id = '00000000-0000-4000-8000-00000000f004';
+  SELECT * INTO r FROM public.mart_sales_job_status WHERE bina_id='T-4';
+  IF r.floor_state <> 'scheduled' OR r.release_at IS NULL OR NOT r.is_open THEN RAISE EXCEPTION 'T-4 scheduled wrong: %', row_to_json(r); END IF;
+  -- From the start of the release day it is released again.
+  UPDATE public.jobs SET release_at = now() - interval '1 minute' WHERE id = '00000000-0000-4000-8000-00000000f004';
+  SELECT * INTO r FROM public.mart_sales_job_status WHERE bina_id='T-4';
+  IF r.floor_state <> 'released' THEN RAISE EXCEPTION 'T-4 after release day wrong: %', row_to_json(r); END IF;
+  UPDATE public.jobs SET release_at = NULL WHERE id = '00000000-0000-4000-8000-00000000f004';
   -- One row per order (no fan-out from joins).
   SELECT count(*) INTO n FROM public.mart_sales_job_status WHERE bina_id LIKE 'T-%';
   IF n <> 8 THEN RAISE EXCEPTION 'expected 8 rows, got %', n; END IF;

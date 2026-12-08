@@ -46,12 +46,10 @@ export type RankedReason = {
 
 async function fetchJobLaborRows(range: Range): Promise<MartJobLaborRow[]> {
   const { data, error } = await createServiceSupabase()
-    .from("mart_job_labor")
+    .rpc("labor_job_rows", { p_from: range.from, p_to: range.to })
     .select(
       "work_date,job_id,job_number,customer_name,is_test_job,station_id,station_name,rated_units_per_hour,worker_id,worker_name,worker_code,session_count,total_seconds,production_seconds,setup_seconds,stoppage_seconds,good_units,scrap_units",
     )
-    .gte("work_date", range.from)
-    .lte("work_date", range.to)
     .eq("is_test_job", false)
     .limit(5000);
   if (error) throw new Error("JOB_LABOR_UNAVAILABLE");
@@ -60,10 +58,8 @@ async function fetchJobLaborRows(range: Range): Promise<MartJobLaborRow[]> {
 
 async function fetchReasonRows(range: Range): Promise<ReasonRow[]> {
   const { data, error } = await createServiceSupabase()
-    .from("mart_labor_reasons")
+    .rpc("labor_reason_rows", { p_from: range.from, p_to: range.to })
     .select("work_date,worker_id,station_id,job_id,machine_state,status_definition_id,status_label,event_count,seconds")
-    .gte("work_date", range.from)
-    .lte("work_date", range.to)
     .limit(5000);
   if (error) throw new Error("LABOR_REASONS_UNAVAILABLE");
   return (data ?? []) as ReasonRow[];

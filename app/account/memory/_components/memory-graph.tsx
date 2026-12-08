@@ -65,7 +65,7 @@ export const MemoryGraphView = ({ graph, selectedSlug, onOpen }: Props) => {
   return (
     <figure className="m-0">
       <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label="מפת הקשרים בין דפי הזיכרון" className="h-auto w-full touch-manipulation">
-        <g className="stroke-slate-300" strokeWidth={1}>
+        <g className="stroke-border" strokeWidth={1}>
           {edges.map(([a, b], position) => (
             <line key={position} x1={points[a].x} y1={points[a].y} x2={points[b].x} y2={points[b].y} />
           ))}
@@ -94,11 +94,11 @@ export const MemoryGraphView = ({ graph, selectedSlug, onOpen }: Props) => {
                 cx={point.x}
                 cy={point.y}
                 r={node.kind === "about_me" ? 8 : ghost ? 5 : 6}
-                className={node.kind === "ghost" ? "fill-white stroke-slate-400" : `${KIND_DOT_FILL[node.kind]} ${selected ? "stroke-blue-700" : "stroke-white"}`}
+                className={node.kind === "ghost" ? "fill-background stroke-muted-foreground" : `${KIND_DOT_FILL[node.kind]} ${selected ? "stroke-blue-700" : "stroke-background"}`}
                 strokeWidth={selected ? 3 : 1.5}
                 strokeDasharray={ghost ? "2 2" : undefined}
               />
-              <text x={point.x} y={point.y + 20} textAnchor="middle" className={ghost ? "fill-slate-400 text-[11px]" : "fill-slate-700 text-[11px]"}>
+              <text x={point.x} y={point.y + 20} textAnchor="middle" className={ghost ? "fill-muted-foreground text-[11px]" : "fill-foreground text-[11px]"}>
                 {label}
               </text>
             </g>

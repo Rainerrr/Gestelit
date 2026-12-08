@@ -1,11 +1,16 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { AI_SOURCE_LABELS, aiSourceLabel } from "@/lib/ai/source-labels";
 
 const root = path.resolve(__dirname, "../..");
 const read = (file: string) => readFileSync(path.join(root, file), "utf8");
-const toolFiles = ["lib/ai/tools/bina-tools.ts", "lib/ai/tools/procurement-tools.ts", "lib/ai/query/execute.ts", "lib/ai/query/plan.ts"];
+// Every tool module (new tools are covered automatically) plus the query compiler.
+const toolFiles = [
+  ...readdirSync(path.join(root, "lib/ai/tools")).filter((file) => file.endsWith(".ts")).map((file) => `lib/ai/tools/${file}`),
+  "lib/ai/query/execute.ts",
+  "lib/ai/query/plan.ts",
+];
 
 function citedSources(text: string) {
   const found = new Set<string>();
@@ -34,5 +39,7 @@ describe("Hebrew AI source labels (G8)", () => {
     }
     expect(aiSourceLabel("mart_procurement_invoice_lines")).toBe("שורות חשבוניות ספק (BINA)");
     expect(aiSourceLabel("some_new_view")).toBe("מקור נתונים נוסף");
+    expect(aiSourceLabel("paper_item_catalog")).toBe("סיווג סוגי נייר");
+    expect(aiSourceLabel("הזיכרון שלי")).toBe("הזיכרון שלי");
   });
 });

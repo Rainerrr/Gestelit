@@ -1254,7 +1254,7 @@ export async function runAiTool(name: string, args: ToolArgs): Promise<AiToolRes
     case "draft_supplier_escalation_message": {
       const supplierName = stringArg(args, "supplier_name") ?? "הספק";
       const issue = stringArg(args, "issue") ?? "עיכוב באספקה";
-      const draft = `שלום ${supplierName},\n\nאנחנו מזהים ${issue} שמשפיע על תכנון הייצור. נשמח לקבל עדכון מיידי לגבי סטטוס, תאריך אספקה צפוי, והאם יש דרך להקדים את הטיפול.\n\nתודה.`;
+      const draft = `שלום ${supplierName},\n\nאנחנו מזהים ${issue} שמשפיע על לוח הזמנים של העבודות. נשמח לקבל עדכון מיידי לגבי סטטוס, תאריך אספקה צפוי, והאם יש דרך להקדים את הטיפול.\n\nתודה.`;
       return {
         name,
         data: { draft },

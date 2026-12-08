@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { PRIMARY_ACTION } from "@/components/sales/status-dot";
 
 type LinkStatus =
   | { state: "none" }
@@ -169,7 +170,7 @@ export const WhatsAppLinkSection = () => {
             />
           </label>
           <div className="flex flex-wrap gap-2">
-            <Button disabled={busy || code.length !== 6}>אימות</Button>
+            <Button className={PRIMARY_ACTION} disabled={busy || code.length !== 6}>אימות</Button>
             <Button type="button" variant="outline" disabled={busy} onClick={() => void handleRevoke()}>
               ביטול
             </Button>
@@ -193,7 +194,7 @@ export const WhatsAppLinkSection = () => {
               onChange={(event) => setPhone(event.target.value)}
             />
           </label>
-          <Button disabled={busy || !phone.trim()}>שליחת קוד אימות</Button>
+          <Button className={PRIMARY_ACTION} disabled={busy || !phone.trim()}>שליחת קוד אימות</Button>
         </form>
       )}
 

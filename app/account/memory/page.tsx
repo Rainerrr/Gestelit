@@ -230,13 +230,13 @@ const MemoryWorkspace = () => {
                   onClick={() => void loadPage(page.id)}
                   aria-current={selectedId === page.id ? "page" : undefined}
                   className={cn(
-                    "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-right text-sm hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600",
-                    selectedId === page.id && "bg-slate-100 font-medium",
+                    "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-right text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600",
+                    selectedId === page.id && "bg-muted font-medium",
                   )}
                 >
                   <span aria-hidden className={cn("h-2 w-2 shrink-0 rounded-full", KIND_DOT_BG[page.kind])} />
                   <span className="min-w-0 flex-1 truncate">{page.title}</span>
-                  {page.pinned && <Pin aria-label="נעוץ" className="h-3.5 w-3.5 shrink-0 text-slate-500" />}
+                  {page.pinned && <Pin aria-label="נעוץ" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
                 </button>
               </li>
             ))}
@@ -288,7 +288,7 @@ const MemoryWorkspace = () => {
                 עריכה
               </Button>
               <Button type="button" variant="outline" size="icon" aria-label="מחיקת הדף" onClick={() => setConfirmDelete(true)}>
-                <Trash2 className="text-slate-600" />
+                <Trash2 className="text-muted-foreground" />
               </Button>
             </>
           )}
@@ -343,8 +343,8 @@ const MemoryWorkspace = () => {
                   type="button"
                   onClick={() => handleOpenTitle(link.title)}
                   className={cn(
-                    "rounded-md border px-2 py-1 text-xs hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600",
-                    link.exists ? "border-border text-blue-700" : "border-dashed border-slate-300 text-slate-500",
+                    "rounded-md border px-2 py-1 text-xs hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600",
+                    link.exists ? "border-border text-blue-700" : "border-dashed border-border text-muted-foreground",
                   )}
                 >
                   {link.title}
@@ -368,7 +368,7 @@ const MemoryWorkspace = () => {
                 <button
                   type="button"
                   onClick={() => void loadPage(link.id)}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-xs text-blue-700 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-xs text-blue-700 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
                 >
                   <span aria-hidden className={cn("h-1.5 w-1.5 rounded-full", KIND_DOT_BG[link.kind])} />
                   {link.title}
@@ -402,7 +402,7 @@ const MemoryWorkspace = () => {
               type="button"
               aria-pressed={view === "list"}
               onClick={() => setView("list")}
-              className={cn("inline-flex h-8 items-center gap-1.5 rounded px-3 text-sm", view === "list" ? "bg-slate-100 font-medium" : "text-muted-foreground hover:bg-slate-50")}
+              className={cn("inline-flex h-8 items-center gap-1.5 rounded px-3 text-sm", view === "list" ? "bg-muted font-medium" : "text-muted-foreground hover:bg-muted/60")}
             >
               <List className="h-4 w-4" aria-hidden />
               דפים
@@ -411,7 +411,7 @@ const MemoryWorkspace = () => {
               type="button"
               aria-pressed={view === "graph"}
               onClick={() => setView("graph")}
-              className={cn("inline-flex h-8 items-center gap-1.5 rounded px-3 text-sm", view === "graph" ? "bg-slate-100 font-medium" : "text-muted-foreground hover:bg-slate-50")}
+              className={cn("inline-flex h-8 items-center gap-1.5 rounded px-3 text-sm", view === "graph" ? "bg-muted font-medium" : "text-muted-foreground hover:bg-muted/60")}
             >
               <Network className="h-4 w-4" aria-hidden />
               מפה

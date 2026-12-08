@@ -11,6 +11,10 @@ export const AI_SOURCE_LABELS: Record<string, string> = {
   mart_bina_purchase_flow: "בקשות רכש ותעודות קליטה (BINA)",
   supplier_capabilities: "יכולות ומחירוני ספקים",
   supplier_roles: "סיווג ספקים",
+  import_files: "תיקי ייבוא",
+  import_cost_lines: "שורות עלות ייבוא",
+  landed_cost_defaults: "ברירות מחדל לעלות ייבוא",
+  paper_item_catalog: "סיווג סוגי נייר",
   operations_tasks: "משימות הנהלה",
   mart_bina_supplier_aging: "יתרות ספקים (BINA)",
   // Production and floor
@@ -64,5 +68,7 @@ export const AI_SOURCE_LABELS: Record<string, string> = {
 
 export function aiSourceLabel(source: string | null | undefined): string {
   if (!source) return "מקור נתונים";
+  // Sources already named in Hebrew (e.g. the user's memory, "הזיכרון שלי") are shown as is.
+  if (/[א-ת]/.test(source)) return source;
   return AI_SOURCE_LABELS[source] ?? "מקור נתונים נוסף";
 }

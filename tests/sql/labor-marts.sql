@@ -64,11 +64,80 @@ BEGIN
     RAISE EXCEPTION 'csv gross % % %', r.gross_source, r.gross_seconds, r.first_production_delay_seconds;
   END IF;
 
+  -- The range functions (review fix 20261210202000) return exactly the views' rows.
+  IF EXISTS (
+    (SELECT * FROM labor_worker_days(d, d) WHERE worker_id = v_worker
+     EXCEPT SELECT * FROM mart_worker_day WHERE worker_id = v_worker AND work_date = d)
+    UNION ALL
+    (SELECT * FROM mart_worker_day WHERE worker_id = v_worker AND work_date = d
+     EXCEPT SELECT * FROM labor_worker_days(d, d) WHERE worker_id = v_worker)
+  ) THEN RAISE EXCEPTION 'labor_worker_days differs from mart_worker_day'; END IF;
+  IF EXISTS (
+    (SELECT * FROM labor_job_rows(d, d) WHERE job_id = v_job EXCEPT SELECT * FROM mart_job_labor WHERE job_id = v_job)
+    UNION ALL
+    (SELECT * FROM mart_job_labor WHERE job_id = v_job EXCEPT SELECT * FROM labor_job_rows(d, d) WHERE job_id = v_job)
+  ) THEN RAISE EXCEPTION 'labor_job_rows differs from mart_job_labor'; END IF;
+  IF EXISTS (
+    (SELECT * FROM labor_reason_rows(d, d) WHERE worker_id = v_worker EXCEPT SELECT * FROM mart_labor_reasons WHERE worker_id = v_worker)
+    UNION ALL
+    (SELECT * FROM mart_labor_reasons WHERE worker_id = v_worker EXCEPT SELECT * FROM labor_reason_rows(d, d) WHERE worker_id = v_worker)
+  ) THEN RAISE EXCEPTION 'labor_reason_rows differs from mart_labor_reasons'; END IF;
+  -- A range that excludes the day returns nothing for it.
+  IF EXISTS (SELECT 1 FROM labor_worker_days(d + 1, d + 3) WHERE worker_id = v_worker) THEN RAISE EXCEPTION 'range leak'; END IF;
+  IF EXISTS (SELECT 1 FROM labor_job_rows(d - 3, d - 1) WHERE job_id = v_job) THEN RAISE EXCEPTION 'range leak (job)'; END IF;
+
+  -- HR correction of the app clock-in keeps the original, the actor and the reason.
+  -- Uses yesterday (Israel) so the "not in the future" rule never depends on the run date.
+  DECLARE
+    v_admin uuid;
+    d0 date := (now() AT TIME ZONE 'Asia/Jerusalem')::date - 1;
+    t0 timestamptz := ((now() AT TIME ZONE 'Asia/Jerusalem')::date - 1 + time '07:00') AT TIME ZONE 'Asia/Jerusalem';
+  BEGIN
+    INSERT INTO sales_users (email, full_name, password_hash, portal_role) VALUES ('hr-fixture@test.local', 'מנהלת', 'x', 'admin') RETURNING id INTO v_admin;
+    PERFORM record_worker_clock_in(v_worker, t0);
+    BEGIN
+      PERFORM correct_app_clock_in(v_worker, d0, '06:45', v_admin, '');
+      RAISE EXCEPTION 'correction without a note was accepted';
+    EXCEPTION WHEN raise_exception THEN
+      IF SQLERRM <> 'CLOCK_IN_NOTE_REQUIRED' THEN RAISE; END IF;
+    END;
+    BEGIN
+      PERFORM correct_app_clock_in(v_worker, (now() AT TIME ZONE 'Asia/Jerusalem')::date + 1, '06:45', v_admin, 'עתיד');
+      RAISE EXCEPTION 'future clock-in was accepted';
+    EXCEPTION WHEN raise_exception THEN
+      IF SQLERRM <> 'CLOCK_IN_IN_FUTURE' THEN RAISE; END IF;
+    END;
+    PERFORM correct_app_clock_in(v_worker, d0, '06:45', v_admin, 'שכח לסמן כניסה');
+    SELECT * INTO j FROM worker_attendance WHERE worker_id = v_worker AND work_date = d0 AND source = 'app';
+    IF j.clock_in_at <> t0 - interval '15 min' OR j.original_clock_in_at <> t0 OR j.corrected_by <> v_admin OR j.note <> 'שכח לסמן כניסה' THEN
+      RAISE EXCEPTION 'correction row %', row_to_json(j);
+    END IF;
+    -- a second correction keeps the first recorded time
+    PERFORM correct_app_clock_in(v_worker, d0, '06:50', v_admin, 'תיקון נוסף');
+    SELECT * INTO j FROM worker_attendance WHERE worker_id = v_worker AND work_date = d0 AND source = 'app';
+    IF j.original_clock_in_at <> t0 OR j.clock_in_at <> t0 - interval '10 min' THEN RAISE EXCEPTION 'second correction %', row_to_json(j); END IF;
+    -- a later automatic clock-in the same day never overrides the correction
+    PERFORM record_worker_clock_in(v_worker, t0 + interval '2 hours');
+    SELECT * INTO j FROM worker_attendance WHERE worker_id = v_worker AND work_date = d0 AND source = 'app';
+    IF j.clock_in_at <> t0 - interval '10 min' THEN RAISE EXCEPTION 'correction overridden %', j.clock_in_at; END IF;
+  END;
+
+  -- Deleting a worker with HR rows is refused (RESTRICT), the rows stay.
+  BEGIN
+    DELETE FROM workers WHERE id = v_worker;
+    RAISE EXCEPTION 'worker with attendance was deleted';
+  EXCEPTION WHEN foreign_key_violation THEN NULL;
+  END;
+
   -- anon/authenticated cannot read HR tables or marts
   IF has_table_privilege('authenticated', 'public.worker_attendance', 'SELECT')
      OR has_table_privilege('anon', 'public.worker_hourly_rates', 'SELECT')
      OR has_table_privilege('authenticated', 'public.mart_worker_day', 'SELECT') THEN
     RAISE EXCEPTION 'HR data is readable by a client role';
+  END IF;
+  IF has_function_privilege('anon', 'public.labor_worker_days(date, date)', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'public.correct_app_clock_in(uuid, date, time, uuid, text)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'HR function is callable by a client role';
   END IF;
   RAISE NOTICE 'labor marts: all assertions passed';
 END $$;

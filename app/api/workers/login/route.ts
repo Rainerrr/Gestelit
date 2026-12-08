@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import { fetchWorkerByCode } from "@/lib/data/workers";
-import { recordAppClockIn } from "@/lib/data/attendance";
 
 export async function POST(request: Request) {
   const body = await request.json().catch(() => null);
@@ -19,9 +18,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "NOT_FOUND" }, { status: 404 });
     }
 
-    // Gross time starts at the worker's first action of the day (decision Q11).
-    // Idempotent per day and never blocks login.
-    await recordAppClockIn(worker.id);
+    // No clock-in here: login needs only a worker code. The day's in-app clock-in is
+    // recorded when the worker opens a station session (POST /api/sessions, Q11).
 
     return NextResponse.json({ worker });
   } catch (error) {

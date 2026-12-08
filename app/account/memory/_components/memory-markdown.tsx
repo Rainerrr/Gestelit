@@ -22,8 +22,8 @@ export const MemoryMarkdown = ({ body, existing, onOpenLink }: Props) => {
             onClick={() => onOpenLink(target)}
             title={written ? `פתיחת הדף ${target}` : `הדף ${target} עדיין לא נכתב. לחיצה תיצור אותו`}
             className={cn(
-              "rounded-sm px-0.5 underline underline-offset-4 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600",
-              written ? "text-blue-700 decoration-blue-700/40" : "text-slate-500 decoration-dashed",
+              "rounded-sm px-0.5 underline underline-offset-4 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600",
+              written ? "text-blue-700 decoration-blue-700/40" : "text-muted-foreground decoration-dashed",
             )}
           >
             {(link[2] ?? "").trim() || target}
@@ -46,7 +46,7 @@ export const MemoryMarkdown = ({ body, existing, onOpenLink }: Props) => {
           const dated = /^(\d{2}\.\d{2}\.\d{4}):\s*(.*)$/.exec(item);
           return (
             <li key={index} className="flex gap-2 leading-6">
-              <span aria-hidden className="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-slate-400" />
+              <span aria-hidden className="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-muted-foreground" />
               <span className="min-w-0 [overflow-wrap:anywhere]">
                 {dated ? (
                   <>

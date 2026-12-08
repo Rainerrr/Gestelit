@@ -69,6 +69,17 @@ BEGIN
     failed := false;
   EXCEPTION WHEN raise_exception THEN failed := true; END;
   ASSERT failed, 'history changed';
+  -- History cannot be deleted either (review fix 20261210200000), so neither can the case.
+  BEGIN
+    DELETE FROM public.employee_complaint_events WHERE complaint_id = c;
+    failed := false;
+  EXCEPTION WHEN raise_exception THEN failed := true; END;
+  ASSERT failed, 'history deleted';
+  BEGIN
+    DELETE FROM public.employee_complaints WHERE id = c;
+    failed := false;
+  EXCEPTION WHEN raise_exception THEN failed := true; END;
+  ASSERT failed, 'case deleted with its history';
 
   -- Reopen clears resolved_at; closing needs a note.
   PERFORM public.update_employee_complaint(c, hr, 'status', 'in_progress');

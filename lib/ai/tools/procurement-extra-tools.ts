@@ -1,7 +1,7 @@
 import type { AiToolResult } from "@/lib/ai/tools/bina-tools";
 import { sanitizeToolText } from "@/lib/ai/safety";
 import { fetchLandedCosts } from "@/lib/data/landed-cost";
-import { fetchPaperAnalysis, summarizePaper } from "@/lib/data/paper-analysis";
+import { fetchPaperAnalysis, paperRangeEvidence, summarizePaper } from "@/lib/data/paper-analysis";
 
 // Read-only purchasing tools for landed cost (plan 3.3) and the paper screen (plan 1.7).
 // Registered through lib/ai/tools/registry.ts; allowed for purchasing via PURCHASING_AI_TOOLS.
@@ -23,7 +23,7 @@ export const procurementExtraToolDefinitions = [
     type: "function" as const,
     name: "get_paper_analysis",
     description:
-      "Read paper purchases from supplier-invoice lines per paper type x calendar year x supplier x unit x currency: amounts, quantity and weighted unit price only where the line has a unit, tons only for ton/kg units, and a per-type yearly summary with price per ton where tons are known. Default range: 1 January four years back to today; ALWAYS state the from/to range in the answer. Paper classification is a first guess by item name pattern awaiting the purchasing manager's confirmation: say so when relevant (coverage.unconfirmedLines). Never sum currencies. A line without a unit is labelled יחידה חסרה; never report its quantity as 0. Import vs local, landed cost, consumption and lead time are NOT in this data yet. paper_type must be one of paperTypes (e.g. כרומו מט).",
+      "Read paper purchases from supplier-invoice lines per paper type x calendar year x supplier x unit x currency: amounts, quantity and weighted unit price only where the line has a unit, tons only for ton/kg units, and a per-type yearly summary with price per ton where tons are known. Default range (the paper exception to the 24-month procurement default): 1 January four years back to today in Israel; ALWAYS open the answer with range.label and say when it is a default (range.note). Grain: supplier invoice lines (חשבונית ספק), never orders. Paper classification is a first guess by item name pattern awaiting the purchasing manager's confirmation: say so when relevant (coverage.unconfirmedLines). Never sum currencies. A line without a unit is labelled יחידה חסרה; never report its quantity as 0. Import vs local, landed cost, consumption and lead time are NOT in this data yet. paper_type must be one of paperTypes (e.g. כרומו מט).",
     parameters: {
       type: "object",
       properties: {
@@ -75,7 +75,10 @@ export async function runProcurementExtraTool(name: string, args: Record<string,
     return {
       name,
       data: sanitizeToolText({
-        appliedRange: { from: data.from, to: data.to, paperType: data.paperTypeFilter || null },
+        // Read by the range guard (lib/ai/procurement-answer-guards.ts): label + default note.
+        range: paperRangeEvidence({ from: str(args, "from"), to: str(args, "to") }, { from: data.from, to: data.to }),
+        paperType: data.paperTypeFilter || null,
+        grainLabel: "חשבונית ספק",
         summary: summarizePaper(data.rows, data),
         supplierRows: rows,
         supplierRowsTruncated: data.rowsTruncated || data.rows.length > 80,

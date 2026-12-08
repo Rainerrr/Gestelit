@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAdminPassword, createErrorResponse } from "@/lib/auth/permissions";
+import { assertSameOrigin } from "@/lib/auth/portal-session";
 import { deleteSupplierRole, fetchSupplierRoles, saveSupplierRole } from "@/lib/data/supplier-roles";
 
 export const dynamic = "force-dynamic";
@@ -18,7 +19,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   let identity = "";
-  try { identity = (await requireAdminPassword(request)).user.email ?? ""; } catch (e) { return createErrorResponse(e); }
+  try { assertSameOrigin(request); identity = (await requireAdminPassword(request)).user.email ?? ""; } catch (e) { return createErrorResponse(e); }
   try {
     const body = await request.json().catch(() => null);
     if (!body || typeof body !== "object") throw Error("INVALID_SUPPLIER_ROLE");
@@ -27,7 +28,7 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  try { await requireAdminPassword(request); } catch (e) { return createErrorResponse(e); }
+  try { assertSameOrigin(request); await requireAdminPassword(request); } catch (e) { return createErrorResponse(e); }
   try {
     await deleteSupplierRole(Number(new URL(request.url).searchParams.get("supplier_code")));
     return NextResponse.json({ ok: true });

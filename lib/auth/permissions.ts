@@ -167,6 +167,11 @@ export function createErrorResponse(
     );
   }
 
+  // assertSameOrigin (lib/auth/portal-session.ts) throws a plain Error with this code.
+  if (error instanceof Error && error.message === "ORIGIN_FORBIDDEN") {
+    return NextResponse.json({ error: "FORBIDDEN", message: "ORIGIN_FORBIDDEN" }, { status: 403 });
+  }
+
   if (error instanceof Error) {
     return NextResponse.json(
       { error: "ERROR", message: error.message },

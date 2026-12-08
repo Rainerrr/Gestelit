@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { createServiceSupabase } from "@/lib/supabase/client";
+import { clientIp } from "@/lib/auth/client-ip";
 
 /**
  * Both buckets must pass. The IP bucket is deliberately generous: a whole
@@ -19,11 +20,8 @@ export type SalesLoginRateLimitResult = {
   retryAfterSeconds: number;
 };
 
-function requestIp(request: Request) {
-  return request.headers.get("x-forwarded-for")?.split(",")[0]?.trim()
-    || request.headers.get("x-real-ip")?.trim()
-    || "unknown";
-}
+// Never the leftmost X-Forwarded-For entry: the caller controls it (lib/auth/client-ip.ts).
+const requestIp = clientIp;
 
 function digest(value: string) {
   return createHash("sha256").update(value).digest("hex");

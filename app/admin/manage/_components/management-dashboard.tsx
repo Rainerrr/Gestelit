@@ -49,6 +49,7 @@ type ActiveTab = "workers" | "stations" | "presets";
 const errorCopy: Record<string, string> = {
   WORKER_CODE_EXISTS: "קוד עובד כבר קיים.",
   WORKER_HAS_ACTIVE_SESSIONS: "לא ניתן למחוק עובד עם סשן פעיל.",
+  WORKER_HAS_HR_RECORDS: "לא ניתן למחוק עובד שיש לו רישומי נוכחות או שכר. אפשר להפוך אותו ללא פעיל במקום.",
   STATION_CODE_EXISTS: "קוד תחנה כבר קיים.",
   STATION_HAS_ACTIVE_SESSIONS: "לא ניתן למחוק תחנה עם סשן פעיל.",
   ASSIGNMENT_EXISTS: "לעובד כבר יש הרשאה לתחנה.",

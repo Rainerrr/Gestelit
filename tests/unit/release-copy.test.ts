@@ -18,6 +18,9 @@ const SCREENS = [
   "components/work",
   "components/worker",
   "lib/i18n",
+  // Procurement screen (also rendered at /purchasing) and AI drafts the user sees.
+  "app/admin/operations",
+  "lib/ai/tools",
 ];
 // AI prompt text that tells the model NOT to present load; not visible copy.
 const PROMPT_EXCEPTIONS = new Set(["app/admin/bina/weekly/page.tsx"]);

@@ -21,8 +21,12 @@ export async function POST(request: Request) {
   } catch {
     return json({ error: "ORIGIN_FORBIDDEN" }, 403);
   }
-  const length = Number(request.headers.get("content-length") ?? 0);
-  if (length > COMPLAINT_IMAGE_MAX_BYTES + 64 * 1024)
+  // The body is buffered by formData()/json() below, so its size must be known first:
+  // a chunked request without Content-Length is refused (browsers always send it).
+  const lengthHeader = request.headers.get("content-length");
+  if (lengthHeader === null || !/^\d+$/.test(lengthHeader.trim()))
+    return json({ error: "LENGTH_REQUIRED" }, 411);
+  if (Number(lengthHeader) > COMPLAINT_IMAGE_MAX_BYTES + 64 * 1024)
     return json({ error: "FILE_TOO_LARGE" }, 413);
 
   let fields: Record<string, unknown> = {};
@@ -48,7 +52,7 @@ export async function POST(request: Request) {
   if (!result.ok) return json({ error: "INVALID_COMPLAINT", fields: result.errors }, 400);
 
   try {
-    const rate = await consumeComplaintRateLimit(request);
+    const rate = await consumeComplaintRateLimit(request, { hasPhoto: photo !== null });
     if (!rate.allowed)
       return json({ error: "RATE_LIMITED" }, 429, {
         "Retry-After": String(rate.retryAfterSeconds),

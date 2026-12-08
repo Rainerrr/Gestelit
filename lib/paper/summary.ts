@@ -1,4 +1,7 @@
 // Paper screen v1 (plan 1.7): shared types and pure roll-up, safe for client bundles.
+import { hebrewDateRange } from "@/lib/format/hebrew";
+import { israelToday } from "@/lib/procurement/range";
+
 export type PaperRow = {
   paper_type: string;
   year: number;
@@ -46,10 +49,23 @@ export type PaperAnalysis = {
   };
 };
 
-/** Default: 1 January four years back, to today (five calendar years for the trend). */
+/**
+ * Default: 1 January four years back, to today in Israel (five calendar years for the
+ * trend, plan 1.7/3.4). This is the one stated exception to the 24-month procurement
+ * default (Q8); every answer and the screen state the range used.
+ */
 export function defaultPaperRange(today = new Date()) {
-  const to = today.toISOString().slice(0, 10);
-  return { from: `${today.getUTCFullYear() - 4}-01-01`, to };
+  const to = israelToday(today);
+  return { from: `${Number(to.slice(0, 4)) - 4}-01-01`, to };
+}
+
+/** The range a paper answer must state: Hebrew label and which part is a default. */
+export function paperRangeEvidence(requested: { from?: string; to?: string }, applied: { from: string; to: string }) {
+  const note = requested.from && requested.to ? "טווח שנבחר בשאלה או במסך"
+    : !requested.from && !requested.to ? "ברירת מחדל לנייר: חמש שנים קלנדריות (מ-1 בינואר לפני ארבע שנים ועד היום), לצורך מגמה רב-שנתית"
+    : !requested.from ? "תאריך ההתחלה הוא ברירת מחדל לנייר (1 בינואר לפני ארבע שנים)"
+    : "תאריך הסיום הוא ברירת מחדל (היום)";
+  return { from: applied.from, to: applied.to, label: hebrewDateRange(applied.from, applied.to), note };
 }
 
 export type PaperCell = {

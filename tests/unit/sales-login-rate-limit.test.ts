@@ -12,7 +12,8 @@ import {
 
 const req = (ip: string) =>
   new Request("http://localhost/api/auth/login", {
-    headers: { "x-forwarded-for": `${ip}, 10.0.0.1` },
+    // The caller controls the leftmost entry; the proxy appends the real address.
+    headers: { "x-forwarded-for": `203.0.113.66, ${ip}` },
   });
 
 beforeEach(() => {

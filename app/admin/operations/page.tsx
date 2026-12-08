@@ -362,7 +362,7 @@ export default function OperationsPage({
                   <p>מוצגות 1,000 קבוצות בלבד. צמצמו את החיפוש להשוואה מלאה.</p>
                 )}
                 <h2 className="text-xl font-semibold">
-                  בסיס לתכנון רכש רבעוני
+                  בסיס להערכת רכש רבעונית
                 </h2>
                 <p className="text-sm text-muted-foreground">
                   אומדן על בסיס ממוצע רכישות חיוביות ליום בתקופה שנבחרה כפול

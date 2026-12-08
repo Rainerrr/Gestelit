@@ -1,6 +1,9 @@
+import { hebrewDate } from "@/lib/format/hebrew";
+
 /** Floor state codes produced by the mart_sales_job_status view (plan 1.2). */
 export const FLOOR_STATES = [
   "not_released",
+  "scheduled",
   "released",
   "in_production",
   "completed",
@@ -31,6 +34,8 @@ export type SalesJobRow = {
   is_late: boolean | null;
   is_due_today: boolean | null;
   synced_at: string | null;
+  /** Release start (P3): a scheduled job is hidden from workers until this Israel day. */
+  release_at?: string | null;
 };
 
 function formatQuantity(value: number | null | undefined) {
@@ -44,15 +49,28 @@ function progressText(row: Pick<SalesJobRow, "completed_good" | "planned_quantit
   return planned ? `${done}/${planned}` : null;
 }
 
+/** Israel calendar date of a timestamp, as a Hebrew date ("15 בדצמבר 2026"). */
+function releaseDateLabel(value: string | null | undefined) {
+  if (!value) return null;
+  const parsed = new Date(value);
+  if (!Number.isFinite(parsed.getTime())) return null;
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jerusalem", year: "numeric", month: "2-digit", day: "2-digit" }).format(parsed);
+  return hebrewDate(day);
+}
+
 /** Hebrew label for the floor state, e.g. "בייצור בתחנה כריכה, 120/250". */
 export function floorStateLabel(
-  row: Pick<SalesJobRow, "floor_state" | "floor_station" | "completed_good" | "planned_quantity">,
+  row: Pick<SalesJobRow, "floor_state" | "floor_station" | "completed_good" | "planned_quantity"> & { release_at?: string | null },
 ): string {
   const progress = progressText(row);
   switch (row.floor_state) {
     case "in_production": {
       const where = row.floor_station ? `בייצור בתחנה ${row.floor_station}` : "בייצור";
       return progress ? `${where}, ${progress}` : where;
+    }
+    case "scheduled": {
+      const date = releaseDateLabel(row.release_at);
+      return date ? `מתוכנן לשחרור לרצפה ב-${date}` : "מתוכנן לשחרור לרצפה בתאריך מאוחר יותר";
     }
     case "released":
       return row.floor_station ? `שוחרר לרצפה, ממתין בתחנה ${row.floor_station}` : "שוחרר לרצפה, טרם התחיל";

@@ -26,7 +26,7 @@ import {
   runAiTool,
   type AiToolCitation,
 } from "@/lib/ai/tools/bina-tools";
-import { openMemoryTurn, memoryToolsForChat } from "@/lib/ai/memory/chat-hooks"; // AI memory (p6)
+import { openMemoryTurn, memoryToolsForChat, MEMORY_SOURCE } from "@/lib/ai/memory/chat-hooks"; // AI memory (p6)
 import type { MemorySource } from "@/lib/ai/memory/core";
 import { BINA_OPERATIONAL_START } from "@/lib/bina/operational-scope";
 
@@ -294,7 +294,7 @@ export async function runBinaAiChat(
     "For questions about Gestelit manufacturing overview, open local jobs, station routes or the screen queue, call get_gestelit_manufacturing_overview FIRST. It reads the actual application data, unlike BINA ERP tools. Keep saved Gestelit job counts distinct from BINA cache coverage. Do not infer stoppage from absence of active sessions.",
     "The purchasing workspace /purchasing and procurement tab in /admin/operations display SUPPLIER INVOICE LINES (grain חשבונית ספק) from mart_procurement_invoice_lines. For their totals, prices, quantities, or the ambiguous phrase שורות רכש, call get_procurement_analysis FIRST with the explicitly requested dates (or the current screen filters only when the question is about this screen). Its sourceRows is the screen line count. query_analytics dataset purchasing is a DIFFERENT grain: purchase requests (בקשת רכש) and goods-receipt headers (תעודת קליטה), not invoice lines; never substitute its count for invoice or screen totals. Use that dataset only for explicit questions about בקשות רכש or תעודות קליטה and clearly label that grain. If meaning is unclear, explain the distinction or ask.",
     // ── Procurement answer rules (plan 0.5 R1/G5/G7/G10, 1.6, 3.1 R3, 3.2 D, G6). Owner: p3-procurement-ai. ──
-    "PROCUREMENT RANGE: every procurement answer OPENS with the date range actually queried, in Hebrew (the tool's range.label, e.g. 1 בינואר 2026 עד 9 בדצמבר 2026), and says when it is a default (range.note). When the user names a period (מתחילת 2026, השנה, ברבעון האחרון) pass it explicitly as from/to, e.g. מתחילת 2026 = from 2026-01-01 to today. With no period in the question the default is the last 24 months. Never present a range you did not query.",
+    "PROCUREMENT RANGE: every procurement answer OPENS with the date range actually queried, in Hebrew (the tool's range.label, e.g. 1 בינואר 2026 עד 9 בדצמבר 2026), and says when it is a default (range.note). When the user names a period (מתחילת 2026, השנה, ברבעון האחרון) pass it explicitly as from/to, e.g. מתחילת 2026 = from 2026-01-01 to today. With no period in the question the default is the last 24 months; the one exception is get_paper_analysis, whose default is five calendar years for its trend (its range.note says so). Never present a range you did not query.",
     "PROCUREMENT COUNTS: report invoice counts only from invoice_count / invoiceCount (distinct supplier invoices). line_count and sourceRows count invoice LINES; write them as שורות, never as חשבוניות, e.g. 12 חשבוניות (19 שורות).",
     "PROCUREMENT COMPARISONS: for an item compared across suppliers (e.g. למינציה מט מנוי לעומת גטר) search by the ITEM, not by the supplier names, and report every supplier in itemSuppliers for that item. List suppliers the user did not name under the heading ספק שלא צוין בשאלה. Compare only rows with the same item, unit and currency.",
     "PROCUREMENT GRAINS: label the grain of every figure as בקשת רכש, תעודת קליטה or חשבונית ספק. NEVER call requests, receipts or invoices הזמנות, הזמנות רכש or הזמנות ישירות. Purchase orders (הזמנת רכש) are not synced from BINA yet: when asked about orders, say so and offer the closest grain with its label. A goods-receipt header's status text (in item_name of goods_receipt rows) is not an item and not an order type.",
@@ -304,7 +304,7 @@ export async function runBinaAiChat(
     "TRANSLATION AND DRAFTS: translating or drafting a message for a supplier (for example into Chinese or English) is a permitted purchasing task. Do it directly in answer without calling tools and without refusing; it is not a data claim, so do not add data caveats to it.",
     // Landed cost and paper (plan 3.3 / 1.7, p3-landed-paper).
     "LANDED COST: for landed cost / עלות מועמסת / תיקי ייבוא questions call get_landed_costs. Report estimated and final separately, say that refundable deposits are excluded, and write חסר שער/טונות instead of 0 when a total is null. You cannot create or edit import files; point the user to the תיקי ייבוא tab.",
-    "PAPER: for paper purchases by type, year, supplier or price call get_paper_analysis and open with its from-to range. Paper classification is pending the purchasing manager's confirmation; say so. Lines without a unit are יחידה חסרה, never 0. Import vs local, consumption and lead time are not available yet.",
+    "PAPER: for paper purchases by type, year, supplier or price call get_paper_analysis and open with its range.label, saying when it is a default (range.note). Paper classification is pending the purchasing manager's confirmation; say so. Lines without a unit are יחידה חסרה, never 0. Import vs local, consumption and lead time are not available yet.",
     // HR data (Q1, p4-labour-hr / p0-complaints).
     "HR DATA: employee complaints, attendance, hourly rates and labour cost are HR data. No tool here reads them; say you have no access and point to the HR screens (תלונות עובדים, שעות עבודה ועלות).",
     // Personal memory rules (p6-ai-memory) are appended after this list by openMemoryTurn (memory.rules).
@@ -522,6 +522,10 @@ export async function runBinaAiChat(
     });
   }
 
+  // Memory calls stay out of toolCalls (no params in the audit), but a turn that read or
+  // changed the user's memory did use evidence: cite it and do not mark it missing data.
+  const memoryUsed = memory.used();
+  if (memoryUsed) sources.add(MEMORY_SOURCE);
   const normalized = applyProcurementAnswerGuards(
     normalizeAnswer(extractText(currentResponse), Array.from(sources), freshness),
     {
@@ -538,7 +542,7 @@ export async function runBinaAiChat(
   // The model may correctly say "no information" but still label it exact.
   // No returned evidence must never carry an exact/inferred fact badge.
   if (!toolCalls.some((call) => call.rowCount > 0))
-    normalized.confidence = "missing_data";
+    normalized.confidence = memoryUsed ? "inferred" : "missing_data";
   await logAiMessage({
     sessionId,
     role: "assistant",

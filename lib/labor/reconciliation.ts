@@ -1,7 +1,6 @@
 import {
   classifyDeviation,
   computeDeviationPct,
-  formatMinutesHe,
   type DeviationStatus,
   type DeviationThresholds,
 } from "./labor-math";
@@ -78,10 +77,22 @@ export const rowsToNotify = (
       !alreadyNotified.has(`${row.worker_id}|${row.work_date}`),
   );
 
-export const deviationNotificationText = (row: ReconciliationRow, alertPct: number) => {
-  const [y, m, d] = row.work_date.split("-");
+/**
+ * Notification text for one finished day: the date and how many worker-days crossed the
+ * alert threshold. No worker name, minutes or percentages: notifications reach the
+ * general admin bell, the details stay on the HR-guarded attendance screen (Q1).
+ */
+export const deviationNotificationText = (workDate: string, count: number, alertPct: number) => {
+  const [y, m, d] = workDate.split("-");
   return {
-    title: `סטיית נוכחות: ${row.worker_name}`,
-    message: `${d}.${m}.${y}: ${row.deviation_pct ?? 0}% מזמן הנוכחות ללא עבודה בתחנה (נוכחות ${formatMinutesHe(row.gross_seconds)}, בתחנה ${formatMinutesHe(row.station_seconds)}). סף התראה ${alertPct}%.`,
+    title: "סטיות נוכחות לבדיקה",
+    message: `${d}.${m}.${y}: ${count === 1 ? "יום עבודה אחד" : `${count} ימי עבודה`} מעל סף ההתראה (${alertPct}%). הפרטים במסך הנוכחות.`,
   };
+};
+
+/** Groups the rows to notify by work date (one notification per finished day). */
+export const groupByWorkDate = <T extends { work_date: string }>(rows: T[]): Map<string, T[]> => {
+  const map = new Map<string, T[]>();
+  for (const row of rows) map.set(row.work_date, [...(map.get(row.work_date) ?? []), row]);
+  return map;
 };

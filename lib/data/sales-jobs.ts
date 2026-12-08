@@ -5,7 +5,7 @@ import { normalizeSalesText } from "@/lib/data/sales-log-utils";
 export const SALES_JOB_COLUMNS = [
   "bina_id", "work_order_id", "customer_code", "customer_name", "title", "received_at", "due_at", "due_date",
   "status_text", "quantity", "account_manager", "floor_state", "floor_station", "planned_quantity", "completed_good",
-  "last_delivery_no", "last_delivery_at", "is_open", "is_late", "is_due_today", "synced_at",
+  "last_delivery_no", "last_delivery_at", "is_open", "is_late", "is_due_today", "synced_at", "release_at",
 ].join(",");
 
 export type SalesJobsQuery = {

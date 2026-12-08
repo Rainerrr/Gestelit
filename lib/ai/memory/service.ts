@@ -197,7 +197,7 @@ export const createMemoryService = (store: MemoryStore) => {
     if (!UUID.test(id)) return false;
     const removed = own(actor, await store.remove(actor.userId, id));
     if (!removed) return false;
-    await store.logEvent({ userId: actor.userId, pageId: null, pageTitle: removed.title, action: "delete", source: actor.source });
+    await store.logEvent({ userId: actor.userId, pageId: null, pageTitle: null, action: "delete", source: actor.source });
     return true;
   };
 

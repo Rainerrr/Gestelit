@@ -15,6 +15,7 @@ import { Label } from "@/components/ui/label";
 import { formatClockHe, formatMinutesHe, type DeviationStatus } from "@/lib/labor/labor-math";
 import type { WorkerDayRow } from "@/lib/labor/reconciliation";
 import { CSV_ERROR_LABELS } from "@/lib/labor/attendance-csv";
+import { CLOCK_IN_ERROR_LABELS } from "@/lib/labor/clock-in-correction";
 import { hebrewDate } from "@/lib/format/hebrew";
 import {
   DataGrid,
@@ -66,7 +67,59 @@ const sendJson = async (url: string, method: "POST" | "PUT", body: unknown) => {
   return payload;
 };
 
+const israelClock = (value: string | null) =>
+  value
+    ? new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Jerusalem", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(value))
+    : "";
+
+/** HR correction of an in-app clock-in (Q11). The first recorded time and the reason are kept on the row. */
+const ClockInCorrection = ({ row, onDone, onCancel }: { row: AttendanceRow; onDone: (message: string) => void; onCancel: () => void }) => {
+  const [time, setTime] = useState(israelClock(row.app_clock_in_at) || "07:00");
+  const [note, setNote] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleSave = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      await sendJson("/api/admin/hr/attendance/clock-in", "PUT", { workerId: row.worker_id, workDate: row.work_date, time, note });
+      onDone(`שעת הכניסה של ${row.worker_name} ב-${hebrewDate(row.work_date)} עודכנה ל-${time}. כדאי להריץ התאמה מחדש לימים שהסתיימו.`);
+    } catch (err) {
+      const code = err instanceof Error ? err.message : "";
+      setError(CLOCK_IN_ERROR_LABELS[code] ?? "השמירה לא הצליחה. נסו שוב.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="space-y-3 border-y border-border py-3" aria-label="תיקון שעת כניסה">
+      <p className="text-sm font-medium">
+        תיקון שעת כניסה: {row.worker_name}, {hebrewDate(row.work_date)}
+      </p>
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="space-y-1">
+          <Label htmlFor="clock-in-time">שעת כניסה</Label>
+          <Input id="clock-in-time" type="time" dir="ltr" className="w-32" value={time} onChange={(e) => setTime(e.target.value)} />
+        </div>
+        <div className="min-w-[16rem] flex-1 space-y-1">
+          <Label htmlFor="clock-in-note">סיבת התיקון</Label>
+          <Input id="clock-in-note" value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} placeholder="למשל: העובד הגיע ב-07:00 ושכח לסמן" />
+        </div>
+        <Button variant="outline" onClick={() => void handleSave()} disabled={saving || note.trim().length < 2}>
+          {saving ? "שומר…" : "שמירת תיקון"}
+        </Button>
+        <Button variant="ghost" onClick={onCancel} disabled={saving}>ביטול</Button>
+      </div>
+      <p className="text-xs text-muted-foreground">השעה המקורית, מי תיקן ומתי נשמרים לביקורת.</p>
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+    </div>
+  );
+};
+
 const ReconTab = ({ range }: { range: { from: string; to: string } }) => {
+  const [editing, setEditing] = useState<AttendanceRow | null>(null);
   const [revision, setRevision] = useState(0);
   const [running, setRunning] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -107,6 +160,18 @@ const ReconTab = ({ range }: { range: { from: string; to: string } }) => {
         </Button>
       </div>
       {message && <p role="status" className="text-sm">{message}</p>}
+      {editing && (
+        <ClockInCorrection
+          key={`${editing.worker_id}-${editing.work_date}`}
+          row={editing}
+          onCancel={() => setEditing(null)}
+          onDone={(text) => {
+            setEditing(null);
+            setMessage(text);
+            setRevision((v) => v + 1);
+          }}
+        />
+      )}
       <div role="status" className="text-sm text-muted-foreground">
         {error ? <span className="text-destructive">{error}</span> : loading ? "טוען נתונים…" : null}
       </div>
@@ -116,7 +181,7 @@ const ReconTab = ({ range }: { range: { from: string; to: string } }) => {
           <thead>
             <tr>
               <Th>תאריך</Th><Th>עובד</Th><Th>מקור</Th><Th>כניסה</Th><Th>יציאה</Th><Th>נוכחות</Th>
-              <Th>בתחנה</Th><Th>ייצור (נטו)</Th><Th>סטייה</Th><Th>מצב</Th><Th>התראה</Th>
+              <Th>בתחנה</Th><Th>ייצור (נטו)</Th><Th>סטייה</Th><Th>מצב</Th><Th>התראה</Th><Th><span className="sr-only">פעולה</span></Th>
             </tr>
           </thead>
           <tbody>
@@ -135,6 +200,14 @@ const ReconTab = ({ range }: { range: { from: string; to: string } }) => {
                   <Td>{row.deviation_pct === null ? "—" : `${formatNumberHe(row.deviation_pct, 1)}%`}</Td>
                   <Td><StatusDot tone={view.tone} label={view.label} /></Td>
                   <Td>{row.notified_at ? "נשלחה" : "—"}</Td>
+                  <Td>
+                    {/* Only the in-app clock-in is corrected here; clock files are corrected at the source. */}
+                    {row.gross_source === "app" || row.gross_source === null ? (
+                      <Button variant="ghost" size="sm" onClick={() => setEditing(row)}>
+                        {row.gross_source === "app" ? "תיקון כניסה" : "הוספת כניסה"}
+                      </Button>
+                    ) : null}
+                  </Td>
                 </tr>
               );
             })}

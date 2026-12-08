@@ -8,7 +8,8 @@ import { hebrewDate } from "@/lib/format/hebrew";
  *  2. a purchasing-only answer that talks about "הזמנות" carries a warning,
  *     because no purchase-order data is synced (receipts and requests are not orders).
  */
-export const PROCUREMENT_TOOL_NAMES = new Set(["get_procurement_analysis", "get_procurement_data_check"]);
+// get_paper_analysis reads supplier-invoice lines too (its own 5-year default, stated in range.note).
+export const PROCUREMENT_TOOL_NAMES = new Set(["get_procurement_analysis", "get_procurement_data_check", "get_paper_analysis"]);
 
 export type ProcurementRangeEvidence = { from: string; to: string; label: string; note: string };
 

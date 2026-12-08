@@ -38,6 +38,7 @@ export type AdminErrorCode =
   | "WORKER_NOT_FOUND"
   | "WORKER_CODE_EXISTS"
   | "WORKER_HAS_ACTIVE_SESSIONS"
+  | "WORKER_HAS_HR_RECORDS"
   | "WORKER_CREATE_FAILED"
   | "WORKER_UPDATE_FAILED"
   | "WORKER_DELETE_FAILED"
@@ -400,6 +401,21 @@ export async function deleteWorker(id: string): Promise<void> {
 
   if ((count ?? 0) > 0) {
     throwAdminError("WORKER_HAS_ACTIVE_SESSIONS", 409);
+  }
+
+  // Attendance, rates and reconciliation results are payroll records: the foreign keys
+  // are RESTRICT (20261210200000), so refuse up front and suggest deactivating instead.
+  for (const table of ["worker_attendance", "worker_hourly_rates", "attendance_reconciliations"]) {
+    const { count: hrCount, error: hrError } = await supabase
+      .from(table)
+      .select("worker_id", { head: true, count: "exact" })
+      .eq("worker_id", id);
+    if (hrError) {
+      throwAdminError("UNKNOWN_ERROR", 500, hrError.message);
+    }
+    if ((hrCount ?? 0) > 0) {
+      throwAdminError("WORKER_HAS_HR_RECORDS", 409);
+    }
   }
 
   const { error: snapshotError } = await supabase

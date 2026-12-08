@@ -10,7 +10,9 @@ import type { HourlyRate } from "@/lib/labor/labor-math";
 /**
  * HR-sensitive data access (attendance, rates, thresholds). Server only.
  * Callers must have passed canAccessHr(user) — except recordAppClockIn, which the
- * worker app triggers for the worker's own first action of the day and returns nothing sensitive.
+ * worker app triggers when the worker opens a station session (POST /api/sessions) and
+ * returns nothing sensitive. It is not called from the code-only login (anyone who
+ * guesses a worker code could otherwise set the day's clock-in); HR can correct it.
  */
 
 export type HrSettings = {
@@ -46,6 +48,28 @@ export async function recordAppClockIn(workerId: string, at: Date = new Date()):
     console.error("[attendance] clock-in failed", error);
     return null;
   }
+}
+
+/**
+ * HR correction of an in-app clock-in: replaces the day's app clock-in (or adds a missing one).
+ * The first recorded time, the actor, the time and the reason are kept on the row.
+ */
+export async function correctAppClockIn(
+  input: { workerId: string; workDate: string; time: string; note: string },
+  actorId: string,
+): Promise<string> {
+  const { data, error } = await createServiceSupabase().rpc("correct_app_clock_in", {
+    p_worker_id: input.workerId,
+    p_work_date: input.workDate,
+    p_local_time: input.time,
+    p_actor: actorId,
+    p_note: input.note,
+  });
+  if (error) {
+    const known = /(CLOCK_IN_[A-Z_]+|WORKER_NOT_FOUND|INVALID_CLOCK_IN)/.exec(error.message ?? "");
+    throw new Error(known ? known[1] : "CLOCK_IN_CORRECTION_FAILED");
+  }
+  return data as string;
 }
 
 export async function fetchHrSettings(): Promise<HrSettings> {

@@ -122,7 +122,8 @@ export async function POST(request: Request) {
     }
 
     const session = data as Session;
-    // Fallback clock-in when the worker reached a station without a fresh login today (Q11).
+    // In-app clock-in (Q11): the worker's first station session of the day. Kept out of the
+    // code-only login; HR can correct it on the attendance screen.
     await recordAppClockIn(workerId);
     return NextResponse.json({ session });
   } catch (error) {

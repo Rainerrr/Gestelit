@@ -113,11 +113,16 @@ export const createSupabaseMemoryStore = async (): Promise<MemoryStore> => {
       return data ? toPage(data as Row) : null;
     },
     async remove(userId, id) {
+      // Forget means forget: the audit keeps the action, not the page's title (often a person's or customer's name).
+      const { error: scrubError } = await db.from("ai_memory_events").update({ page_title: null }).eq("user_id", userId).eq("page_id", id);
+      fail(scrubError);
       const { data, error } = await pages().delete().eq("user_id", userId).eq("id", id).select(PAGE_COLUMNS).maybeSingle();
       fail(error);
       return data ? toPage(data as Row) : null;
     },
     async removeAll(userId) {
+      const { error: scrubError } = await db.from("ai_memory_events").update({ page_title: null }).eq("user_id", userId);
+      fail(scrubError);
       const { data, error } = await pages().delete().eq("user_id", userId).select("id");
       fail(error);
       return data?.length ?? 0;
@@ -197,10 +202,12 @@ export const createInMemoryMemoryStore = () => {
     async remove(userId, id) {
       const row = rows.get(id);
       if (!row || row.user_id !== userId) return null;
+      events.forEach((event) => { if (event.userId === userId && event.pageId === id) event.pageTitle = null; });
       rows.delete(id);
       return row;
     },
     async removeAll(userId) {
+      events.forEach((event) => { if (event.userId === userId) event.pageTitle = null; });
       const own = mine(userId);
       own.forEach((row) => rows.delete(row.id));
       return own.length;

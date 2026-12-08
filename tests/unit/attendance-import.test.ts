@@ -121,9 +121,13 @@ describe("Connecteam adapter (no API access yet)", () => {
 describe("cron auth", () => {
   const request = (auth?: string) => new Request("http://localhost/api/cron/x", { headers: auth ? { authorization: auth } : {} });
   it("is disabled without CRON_SECRET and checks the bearer token otherwise", () => {
+    const secret = "s3cret-s3cret-s3cret-s3cret";
     expect(cronAuthState(request("Bearer s"), {})).toBe("disabled");
-    expect(cronAuthState(request(), { CRON_SECRET: "s3cret" })).toBe("unauthorized");
-    expect(cronAuthState(request("Bearer nope"), { CRON_SECRET: "s3cret" })).toBe("unauthorized");
-    expect(cronAuthState(request("Bearer s3cret"), { CRON_SECRET: "s3cret" })).toBe("ok");
+    expect(cronAuthState(request(), { CRON_SECRET: secret })).toBe("unauthorized");
+    expect(cronAuthState(request("Bearer nope"), { CRON_SECRET: secret })).toBe("unauthorized");
+    expect(cronAuthState(request(`Bearer ${secret}`), { CRON_SECRET: secret })).toBe("ok");
+    // Same rule as the sales reminder crons: trimmed secret, any-case Bearer, 24+ characters.
+    expect(cronAuthState(request(`bearer ${secret}`), { CRON_SECRET: `${secret}\n` })).toBe("ok");
+    expect(cronAuthState(request("Bearer s3cret"), { CRON_SECRET: "s3cret" })).toBe("unauthorized");
   });
 });
