@@ -9,6 +9,9 @@ import { useAssistantScreenContext } from "@/components/ai/use-assistant-screen-
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { defaultProcurementRange } from "@/lib/procurement/range";
+import { ProcurementDataCheckButton } from "./_components/procurement-data-check";
+import { SupplierRolesEditor } from "./_components/supplier-roles-editor";
 type Row = Record<string, string | number | boolean | null>;
 type Workspace = {
   tasks: Row[];
@@ -60,12 +63,8 @@ export default function OperationsPage({
     }),
     [report, setReport] = useState<Procurement | null>(null);
   const [search, setSearch] = useState(""),
-    [from, setFrom] = useState(() => {
-      const d = new Date();
-      d.setUTCMonth(d.getUTCMonth() - 24);
-      return d.toISOString().slice(0, 10);
-    }),
-    [to, setTo] = useState(new Date().toISOString().slice(0, 10));
+    [from, setFrom] = useState(() => defaultProcurementRange().from),
+    [to, setTo] = useState(() => defaultProcurementRange().to);
   const [message, setMessage] = useState(""),
     [busy, setBusy] = useState(false),
     [revision, setRevision] = useState(0),
@@ -285,11 +284,14 @@ export default function OperationsPage({
                   placeholder="למשל נייר, קרטון או שם ספק"
                 />
               </label>
-              <Button asChild variant="outline" className="self-end">
-                <a href={`/api/admin/operations?${query}&export=xlsx`}>
-                  ייצוא ל-Excel
-                </a>
-              </Button>
+              <div className="flex flex-wrap gap-2 self-end">
+                <Button asChild variant="outline">
+                  <a href={`/api/admin/operations?${query}&export=xlsx`}>
+                    ייצוא ל-Excel
+                  </a>
+                </Button>
+                <ProcurementDataCheckButton from={from} to={to} search={search} />
+              </div>
             </Card>
             {report && !busy && (
               <>
@@ -470,6 +472,7 @@ export default function OperationsPage({
         )}
         {tab === "capabilities" && (
           <>
+            <SupplierRolesEditor suppliers={data.suppliers} />
             <Card className="space-y-4 p-5">
               <h2 className="text-lg font-semibold">
                 {cap.id ? "עריכת יכולת ספק" : "הוספת יכולת ומחיר ספק"}

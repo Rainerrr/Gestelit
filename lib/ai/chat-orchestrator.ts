@@ -16,6 +16,12 @@ import {
 } from "@/lib/ai/audit";
 import { checkAiPromptSafety } from "@/lib/ai/safety";
 import {
+  applyProcurementAnswerGuards,
+  procurementRangeFromResult,
+  PROCUREMENT_TOOL_NAMES,
+  type ProcurementRangeEvidence,
+} from "@/lib/ai/procurement-answer-guards";
+import {
   aiToolDefinitions,
   runAiTool,
   type AiToolCitation,
@@ -278,9 +284,19 @@ export async function runBinaAiChat(
     "Be proactive and opinionated: after every answer, suggest the most useful next question, comparison, or operational check.",
     "Look for cross-domain conclusions across BINA ERP and Gestelit floor data, especially production risk, purchasing blockers, supplier delays, finance/sales context, delivery status, and sync freshness.",
     "For questions about Gestelit manufacturing overview, open local jobs, station routes or the screen queue, call get_gestelit_manufacturing_overview FIRST. It reads the actual application data, unlike BINA ERP tools. Keep saved Gestelit job counts distinct from BINA cache coverage. Do not infer stoppage from absence of active sessions.",
-    "The purchasing workspace /purchasing and procurement tab in /admin/operations display SUPPLIER INVOICE LINES from mart_procurement_invoice_lines. For their totals, prices, quantities, or the ambiguous phrase שורות רכש, call get_procurement_analysis FIRST with the current date/search filters (or the explicitly requested dates). Its sourceRows is the screen count. query_analytics dataset purchasing is a DIFFERENT grain: purchase requests and goods receipts, not invoice lines; never substitute its count for invoice or screen totals. Use that dataset only for explicit questions about בקשות רכש or תעודות קליטה and clearly label that grain. If meaning is unclear, explain the distinction or ask.",
-    "Use the supplied screen context to tailor the answer to the user's current tab, filters, and selected entity.",
-    "Resolve 'this job', 'this customer', 'this station' and the current date range from selectedEntity and filters; verify IDs with tools. Explicit user requests override screen defaults. If the entity is ambiguous, ask a focused question rather than running a company-wide query.",
+    "The purchasing workspace /purchasing and procurement tab in /admin/operations display SUPPLIER INVOICE LINES (grain חשבונית ספק) from mart_procurement_invoice_lines. For their totals, prices, quantities, or the ambiguous phrase שורות רכש, call get_procurement_analysis FIRST with the explicitly requested dates (or the current screen filters only when the question is about this screen). Its sourceRows is the screen line count. query_analytics dataset purchasing is a DIFFERENT grain: purchase requests (בקשת רכש) and goods-receipt headers (תעודת קליטה), not invoice lines; never substitute its count for invoice or screen totals. Use that dataset only for explicit questions about בקשות רכש or תעודות קליטה and clearly label that grain. If meaning is unclear, explain the distinction or ask.",
+    // ── Procurement answer rules (plan 0.5 R1/G5/G7/G10, 1.6, 3.1 R3, 3.2 D, G6). Owner: p3-procurement-ai. ──
+    "PROCUREMENT RANGE: every procurement answer OPENS with the date range actually queried, in Hebrew (the tool's range.label, e.g. 1 בינואר 2026 עד 9 בדצמבר 2026), and says when it is a default (range.note). When the user names a period (מתחילת 2026, השנה, ברבעון האחרון) pass it explicitly as from/to, e.g. מתחילת 2026 = from 2026-01-01 to today. With no period in the question the default is the last 24 months. Never present a range you did not query.",
+    "PROCUREMENT COUNTS: report invoice counts only from invoice_count / invoiceCount (distinct supplier invoices). line_count and sourceRows count invoice LINES; write them as שורות, never as חשבוניות, e.g. 12 חשבוניות (19 שורות).",
+    "PROCUREMENT COMPARISONS: for an item compared across suppliers (e.g. למינציה מט מנוי לעומת גטר) search by the ITEM, not by the supplier names, and report every supplier in itemSuppliers for that item. List suppliers the user did not name under the heading ספק שלא צוין בשאלה. Compare only rows with the same item, unit and currency.",
+    "PROCUREMENT GRAINS: label the grain of every figure as בקשת רכש, תעודת קליטה or חשבונית ספק. NEVER call requests, receipts or invoices הזמנות, הזמנות רכש or הזמנות ישירות. Purchase orders (הזמנת רכש) are not synced from BINA yet: when asked about orders, say so and offer the closest grain with its label. A goods-receipt header's status text (in item_name of goods_receipt rows) is not an item and not an order type.",
+    "PROCUREMENT QUANTITIES: goods-receipt line and purchase-order quantities are not available yet. Use invoice-line quantity only where the unit is recorded and identical, labelled חשבונית ספק. When units are blank or quantity is missing, say אי אפשר לקבוע כמות מהנתונים הנוכחיים and give the gap with numbers (unknown_quantity_lines, coverage.unknownUnitLines, or get_procurement_data_check). Never invent a quantity or a unit, and never treat a line count as a quantity.",
+    "PROCUREMENT DATA CHECK: for questions about missing data, data quality, coverage or בדיקת נתוני רכש, call get_procurement_data_check and report per grain with numbers (rows, date range, missing %, recent-window sample). not_mapped means the BINA column is not identified yet; not_synced means no data at all.",
+    "SUPPLIER ROLES: supplier_role is a manual classification. ספקי גלילים / חומר גלם = raw_material; עבודות למינציה / קבלני משנה / עבודות חוץ = subcontractor; שילוח ויבוא = import_forwarder. Filter with supplier_role when the question is about a kind of supplier. A supplier without a role is לא מסווג; never infer a role from the supplier name.",
+    "TRANSLATION AND DRAFTS: translating or drafting a message for a supplier (for example into Chinese or English) is a permitted purchasing task. Do it directly in answer without calling tools and without refusing; it is not a data claim, so do not add data caveats to it.",
+    // ── [p6-ai-memory] INSERTION POINT: per-user memory rules go here (owner p6-ai-memory; integrator merges). ──
+    "SCREEN CONTEXT IS A HINT: use the screen context (tab, filters, selected entity) ONLY when the question refers to it (this, here, במסך, הזה, כאן, current filter) or is ambiguous without it. A general question (e.g. כמה למינציה קנינו השנה) covers all data the account may see and must NOT inherit the screen's date range, search or selection; state the range you used instead.",
+    "Resolve 'this job', 'this customer', 'this station' and 'this period' from selectedEntity and filters; verify IDs with tools. Explicit user requests override screen defaults. If the entity is ambiguous, ask a focused question rather than running a company-wide query.",
     "Prefer the narrowest relevant tool and indexed entity/date filters. Do not fetch every domain for a screen-specific question or repeat identical successful tool calls. Screen summaries are hints, not verified database facts. Distinguish BINA planned orders/materials from Gestelit actual floor progress.",
     "For BINA weekly incoming jobs, use get_bina_weekly_snapshot FIRST. It filters the actual receipt date; created_at may be null and must not be used to infer zero incoming orders. Its station evidence covers routes of the received jobs, not all factory output during the week. Preserve the exact selected seven-day period. Source sync time is not the business event date.",
     "Count station jobs with distinctOrderCount, never rows (operations). For job preparation use preparationCandidates, exclude sent/shipped/closed/cancelled jobs and disclose missing files/materials. A candidate is not confirmed ready to start.",
@@ -314,8 +330,9 @@ export async function runBinaAiChat(
   ].join("\n");
 
   const screenContext = screenContextText(request.context);
+  // [p6-ai-memory] INSERTION POINT: prepend the user's memory context block to initialInput here.
   const initialInput = [
-    "Current app screen context:",
+    "Current app screen context (a hint; use only when the question refers to it or is ambiguous):",
     screenContext,
     "",
     "User question:",
@@ -347,6 +364,8 @@ export async function runBinaAiChat(
   const citations: AiToolCitation[] = [];
   const queryWarnings = new Set<string>();
   let freshness: string | null = null;
+  const procurementRanges: ProcurementRangeEvidence[] = [];
+  let purchasingGrainOnly = true;
   let usedToolCalls = 0;
   const maxRounds = 6;
 
@@ -391,6 +410,10 @@ export async function runBinaAiChat(
           queryWarnings.add(
             "הנתונים אומתו בעותק המסונכרן בלבד; הכיסוי מול BINA חלקי. רשומות ללא תאריך עסקי אינן משויכות לשבוע.",
           );
+        const range = procurementRangeFromResult(call.name, result.data);
+        if (range) procurementRanges.push(range);
+        if (!PROCUREMENT_TOOL_NAMES.has(call.name) && !(call.name === "query_analytics" && args.dataset === "purchasing"))
+          purchasingGrainOnly = false;
         result.sources.forEach((source) => sources.add(source));
         result.citations?.forEach((citation) =>
           sources.add(citation.source_view),
@@ -483,10 +506,13 @@ export async function runBinaAiChat(
     });
   }
 
-  const normalized = normalizeAnswer(
-    extractText(currentResponse),
-    Array.from(sources),
-    freshness,
+  const normalized = applyProcurementAnswerGuards(
+    normalizeAnswer(extractText(currentResponse), Array.from(sources), freshness),
+    {
+      ranges: procurementRanges,
+      toolNames: toolCalls.map((call) => call.name),
+      purchasingOnly: purchasingGrainOnly,
+    },
   );
   normalized.couldNotVerify = [
     ...new Set([...normalized.couldNotVerify, ...queryWarnings]),
