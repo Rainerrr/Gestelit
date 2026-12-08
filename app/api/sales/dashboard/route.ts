@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { salesListParams } from "@/app/api/admin/sales-daily-log/_route-utils";
 import { requireSalesScope } from "@/lib/auth/sales-session";
 import { fetchSalesPortfolioClients, fetchSalesUserActivities, fetchSalesUserDashboard } from "@/lib/data/sales-log";
+import { fetchOpenSalesFollowUps } from "@/lib/data/sales-followups";
 
 export const dynamic = "force-dynamic";
 
@@ -11,7 +12,8 @@ export async function GET(request: Request) {
     const params = salesListParams(request);
     const [summary, followUps, recent, portfolio] = await Promise.all([
       fetchSalesUserDashboard(user.id, params),
-      fetchSalesUserActivities(user.id, { ...params, status: "follow_up", limit: 30 }),
+      // Open follow-ups by follow-up date, regardless of when the activity was logged.
+      fetchOpenSalesFollowUps({ salesUserId: user.id, limit: 30 }),
       fetchSalesUserActivities(user.id, { ...params, limit: 20 }),
       fetchSalesPortfolioClients({
         salesUserId: user.id,
@@ -24,6 +26,7 @@ export async function GET(request: Request) {
       user,
       summary,
       followUps: followUps.rows,
+      followUpCounts: { total: followUps.total, overdue: followUps.overdue, dueToday: followUps.dueToday, today: followUps.today },
       recent: recent.rows,
       portfolio: portfolio.rows,
       portfolioCount: portfolio.count,

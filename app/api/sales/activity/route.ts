@@ -10,6 +10,8 @@ import {
 import { uploadSalesAttachmentToStorage, validateSalesAttachment } from "@/lib/utils/storage";
 import { normalizeSalesInteger, normalizeSalesText } from "@/lib/data/sales-log-utils";
 import { salesListParams } from "@/app/api/admin/sales-daily-log/_route-utils";
+import { runSalesFollowUpReminders } from "@/lib/data/sales-notifications";
+import { israelDate } from "@/lib/sales/dates";
 
 export const dynamic = "force-dynamic";
 
@@ -126,6 +128,11 @@ export async function POST(request: Request) {
         storagePath: uploaded.path,
         publicUrl: uploaded.publicUrl,
       }));
+    }
+
+    // A follow-up dated today or earlier shows on the bell immediately, not only after the morning cron.
+    if (activity.next_action_date && activity.next_action_date <= israelDate()) {
+      await runSalesFollowUpReminders({ salesUserId: user.id }).catch((error) => console.error("SALES_FOLLOW_UP_REMINDER_FAILED", error));
     }
 
     return NextResponse.json({ activity: { ...activity, attachments } }, { status: 201 });

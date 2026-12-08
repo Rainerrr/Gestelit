@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { StatusDot } from "@/components/sales/status-dot";
+import { israelDate } from "@/lib/sales/dates";
 import {
   AlertTriangle,
   ArrowUpLeft,
@@ -395,7 +397,7 @@ export function SalesIntelligenceDashboard({ summary, followUps, onMarkStatus, o
                     <div className="truncate font-medium">{activity.customer_name}</div>
                     <div className="mt-1 text-xs text-muted-foreground">{activity.salesperson} · {activity.next_action_date ?? "ללא תאריך"}</div>
                   </div>
-                  <Badge className="bg-amber-500/10 text-amber-400">צריך לחזור</Badge>
+                  <FollowUpDueBadge date={activity.next_action_date} />
                 </div>
                 <p className="mt-2 line-clamp-2 text-sm text-muted-foreground">{activity.ai_next_action || activity.ai_summary || activity.raw_note}</p>
                 {canEditFollowUps ? (
@@ -411,6 +413,18 @@ export function SalesIntelligenceDashboard({ summary, followUps, onMarkStatus, o
         </Card>
       ) : null}
     </div>
+  );
+}
+
+/** Red dot for an overdue follow-up, amber for today (Israel calendar day). */
+function FollowUpDueBadge({ date }: { date: string | null }) {
+  const today = israelDate();
+  const tone = date && date < today ? "late" : date === today ? "today" : null;
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+      {tone ? <StatusDot tone={tone} label={tone === "late" ? "באיחור" : "היום"} /> : null}
+      {tone === "late" ? "באיחור" : tone === "today" ? "היום" : "צריך לחזור"}
+    </span>
   );
 }
 

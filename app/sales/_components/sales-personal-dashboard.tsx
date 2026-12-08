@@ -27,6 +27,11 @@ import {
 } from "@/lib/api/sales-portal";
 import type { SalesActivityLog, SalesPortfolioClient, SalesSummary } from "@/lib/data/sales-log";
 import type { SalesEventType, SalesStatus } from "@/lib/data/sales-log-utils";
+import Link from "next/link";
+import { JobLookup } from "@/components/sales/job-lookup";
+import { InvoicedKpi } from "@/components/sales/invoiced-kpi";
+import { QuotesPanel } from "@/components/sales/quotes-panel";
+import { refreshSalesNotifications } from "@/components/sales/sales-notifications-bell";
 
 type DashboardResponse = {
   user: { id: string; email: string; full_name: string; phone: string | null; scopes: string[] };
@@ -117,6 +122,9 @@ export function SalesPersonalDashboard() {
   const [drilldownCount, setDrilldownCount] = useState(0);
   const [isDrilldownLoading, setIsDrilldownLoading] = useState(false);
   const [canViewTeamDashboard, setCanViewTeamDashboard] = useState(false);
+  // Managers look at all customers by default (S2) and can narrow to their own.
+  const [managerScope, setManagerScope] = useState<"team" | "personal">("team");
+  const viewScope = canViewTeamDashboard ? managerScope : undefined;
   const loadRequestId = useRef(0);
   const params = useMemo(() => {
     const range = dateRange(filters);
@@ -129,7 +137,7 @@ export function SalesPersonalDashboard() {
     };
   }, [filters]);
 
-  useAssistantScreenContext({ filters: params ?? {}, selectedEntity: drilldownType ? { eventType: drilldownType } : null });
+  useAssistantScreenContext({ filters: { ...(params ?? {}), ...(viewScope ? { scope: viewScope } : {}) }, selectedEntity: drilldownType ? { eventType: drilldownType } : null });
 
   const load = useCallback(async () => {
     if (!params) {
@@ -162,6 +170,7 @@ export function SalesPersonalDashboard() {
   const markStatus = async (activity: SalesActivityLog, status: SalesStatus) => {
     try {
       await updateSalesPortalActivityApi(activity.id, { status });
+      refreshSalesNotifications();
       await load();
     } catch {
       setError("העדכון לא נשמר. נסו שוב.");
@@ -264,6 +273,16 @@ export function SalesPersonalDashboard() {
             </Button>
           </section>
         ) : null}
+        {canViewTeamDashboard ? (
+          <div className="flex items-center gap-2 text-sm" role="group" aria-label="היקף הלקוחות">
+            <span className="text-muted-foreground">לקוחות:</span>
+            {([["team", "הכל"], ["personal", "שלי"]] as const).map(([value, label]) => (
+              <Button key={value} size="sm" variant={managerScope === value ? "secondary" : "ghost"} aria-pressed={managerScope === value} onClick={() => setManagerScope(value)}>{label}</Button>
+            ))}
+          </div>
+        ) : null}
+        <JobLookup scope={viewScope} />
+        <InvoicedKpi scope={viewScope} />
         <section className="grid grid-cols-2 gap-2" aria-label="לקוחות שכדאי לחזור אליהם">
           <Button variant="outline" onClick={() => router.push("/sales/dormant?bucket=attention")} className="h-auto min-h-14 justify-between gap-2 px-3 py-2 text-right">
             <span><span className="block text-sm font-semibold">לא דיברתי 3 חודשים</span><span className="mt-0.5 block text-[11px] font-normal text-muted-foreground">לפי דיווחי גסטליט</span></span>
@@ -335,6 +354,12 @@ export function SalesPersonalDashboard() {
         {error ? <Card className="border-red-500/30 bg-red-500/10 p-3 text-sm text-red-700 dark:text-red-200">{error}</Card> : null}
         {isLoading && !data ? <Card className="p-8 text-center text-sm text-muted-foreground">טוען את הנתונים שלך...</Card> : null}
         {data ? <SalesIntelligenceDashboard summary={data.summary} followUps={data.followUps} onMarkStatus={markStatus} onEventMixSelect={openActivityDrilldown} personal /> : null}
+        {data ? (
+          <p className="text-xs text-muted-foreground">
+            הפולואפים הפתוחים מוצגים לפי מועד החזרה, בלי קשר לטווח התאריכים.{" "}
+            <Link href="/sales/calendar" className="underline underline-offset-2">הוספת הפולואפים ליומן Outlook</Link>
+          </p>
+        ) : null}
 
         {data ? (
           <section className="space-y-3" aria-labelledby="portfolio-title">
@@ -377,16 +402,7 @@ export function SalesPersonalDashboard() {
           </section>
         ) : null}
 
-        <section className="grid gap-3 md:grid-cols-2" aria-label="נתוני BINA שיתווספו בהמשך">
-          <Card className="border-dashed p-4">
-            <h2 className="font-semibold">הצעות מחיר פתוחות</h2>
-            <p className="mt-2 text-sm leading-6 text-muted-foreground">יופיעו כאן אחרי חיבור היסטוריית ההצעות והסטטוסים מ-BINA. עד אז לא מוצג מספר חלקי כאילו הוא מלא.</p>
-          </Card>
-          <Card className="border-dashed p-4">
-            <h2 className="font-semibold">הזמנות שנכנסו</h2>
-            <p className="mt-2 text-sm leading-6 text-muted-foreground">יופיעו כאן אחרי אימות מקור ההזמנה המסחרית והשלמת נתוני הרטרו מ-BINA.</p>
-          </Card>
-        </section>
+        <QuotesPanel />
       </div>
 
       <Dialog open={drilldownType !== null} onOpenChange={(open) => { if (!open) setDrilldownType(null); }}>

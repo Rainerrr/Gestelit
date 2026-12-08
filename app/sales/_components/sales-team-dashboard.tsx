@@ -19,6 +19,7 @@ import {
 import type { SalesActivityLog, SalesSummary } from "@/lib/data/sales-log";
 import type { SalesEventType } from "@/lib/data/sales-log-utils";
 import { cn } from "@/lib/utils";
+import { TeamQuotesTab } from "@/components/sales/team-quotes-tab";
 
 type TeamResponse = {
   user: { full_name: string };
@@ -96,6 +97,7 @@ export function SalesTeamDashboard() {
   const [isDrilldownLoading, setIsDrilldownLoading] = useState(false);
   const [isMobileFiltersOpen, setIsMobileFiltersOpen] = useState(false);
   const [lastSuccessfulRefreshAt, setLastSuccessfulRefreshAt] = useState<Date | null>(null);
+  const [view, setView] = useState<"activity" | "quotes">("activity");
   const requestIdRef = useRef(0);
 
   const params = useMemo(() => ({
@@ -219,6 +221,15 @@ export function SalesTeamDashboard() {
       </header>
 
       <div className="mx-auto max-w-7xl space-y-4 p-3 pb-10 lg:p-6">
+        <div className="flex gap-1 border-b border-border" role="tablist" aria-label="תצוגת ניהול">
+          {([["activity", "פעילות הצוות"], ["quotes", "הצעות ללא תגובה"]] as const).map(([id, label]) => (
+            <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => setView(id)}
+              className={cn("-mb-px border-b-2 px-3 py-2 text-sm", view === id ? "border-foreground font-semibold" : "border-transparent text-muted-foreground hover:text-foreground")}>
+              {label}
+            </button>
+          ))}
+        </div>
+        {view === "quotes" ? <TeamQuotesTab /> : <>
         <div className="flex items-center justify-between gap-3 lg:hidden">
           <Button variant="outline" onClick={() => setIsMobileFiltersOpen(true)} className="h-11 flex-1 gap-2"><SlidersHorizontal className="h-4 w-4" />סינון{activeCount ? ` (${activeCount})` : ""}</Button>
           <Button variant="outline" onClick={() => void load()} disabled={isLoading} className="h-11 gap-2"><RefreshCcw className={cn("h-4 w-4", isLoading && "animate-spin")} />רענון</Button>
@@ -249,6 +260,7 @@ export function SalesTeamDashboard() {
             canEditFollowUps={false}
           />
         )}
+        </>}
       </div>
 
       <Dialog open={drilldownType !== null} onOpenChange={(open) => { if (!open) setDrilldownType(null); }}>
