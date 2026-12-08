@@ -81,7 +81,7 @@ export function QuotesPanel({ customer, clientRef, canEdit = true }: { customer?
                   </p>
                 </div>
               </div>
-              {canEdit ? (
+              {canEdit && quote.is_mine !== false ? (
                 <div className="grid shrink-0 grid-cols-3 gap-1.5 sm:flex">
                   <Button size="sm" variant="outline" disabled={busyId === quote.id} onClick={() => void handleAction(quote, "won")}>נכנסה עבודה</Button>
                   <Button size="sm" variant="outline" disabled={busyId === quote.id} onClick={() => void handleAction(quote, "lost")}>לא נסגר</Button>

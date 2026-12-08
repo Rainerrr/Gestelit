@@ -32,7 +32,7 @@ export type SalesQuote = {
   created_at: string;
 };
 
-export type SalesQuoteView = SalesQuote & { days_waiting: number; is_stale: boolean; owner_name?: string | null };
+export type SalesQuoteView = SalesQuote & { days_waiting: number; is_stale: boolean; owner_name?: string | null; is_mine?: boolean };
 
 const QUOTE_COLUMNS = "id,sales_user_id,client_ref,customer_code,customer_name,quote_no,description,amount,currency,sent_on,status,status_changed_at,lost_reason,snooze_until,last_reminded_on,note,source,created_at";
 
@@ -151,7 +151,7 @@ export async function fetchSalesQuotesForUser(input: { salesUserId: string; clie
   if (!(input.clientRef && input.canViewTeam)) query = query.eq("sales_user_id", input.salesUserId);
   const { data, error } = await query;
   if (error) throw new Error("SALES_QUOTES_FAILED");
-  const rows = ((data ?? []) as SalesQuote[]).map((row) => withCadence(row, today));
+  const rows = ((data ?? []) as SalesQuote[]).map((row) => ({ ...withCadence(row, today), is_mine: row.sales_user_id === input.salesUserId }));
   const open = rows.filter((row) => row.status === "sent");
   return {
     today,
