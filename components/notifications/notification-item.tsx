@@ -31,6 +31,7 @@ const iconMap: Record<NotificationType, LucideIcon> = {
   first_product_qa_pending: ClipboardCheck,
   job_due_soon: Clock,
   station_maintenance_due: Wrench,
+  attendance_deviation: Clock,
   crud_success: CheckCircle2,
   crud_error: X,
 };
@@ -45,6 +46,7 @@ const colorMap: Record<NotificationType, string> = {
   first_product_qa_pending: "text-amber-500 bg-amber-500/10",
   job_due_soon: "text-orange-400 bg-orange-500/10",
   station_maintenance_due: "text-orange-400 bg-orange-500/10",
+  attendance_deviation: "text-amber-500 bg-amber-500/10",
   crud_success: "text-emerald-400 bg-emerald-500/10",
   crud_error: "text-red-400 bg-red-500/10",
 };

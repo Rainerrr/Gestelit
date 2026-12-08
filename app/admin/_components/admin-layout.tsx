@@ -18,6 +18,7 @@ import {
   Handshake,
   MessageSquare,
   Workflow,
+  Timer,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -87,6 +88,12 @@ const navItems = [
     icon: History,
   },
   { label: "דיווחים", href: "/admin/reports", disabled: false, icon: FileText },
+  {
+    label: "שעות עבודה ועלות",
+    href: "/admin/reports/labor",
+    disabled: false,
+    icon: Timer,
+  },
   {
     label: "טיפולים",
     href: "/admin/maintenance",
@@ -165,7 +172,8 @@ export const AdminLayout = ({
     // For /admin/reports, also highlight when on sub-routes
     const isActive =
       item.href === "/admin/reports"
-        ? pathname.startsWith("/admin/reports")
+        ? pathname.startsWith("/admin/reports") &&
+          !pathname.startsWith("/admin/reports/labor")
         : item.href === "/admin"
           ? pathname === item.href
           : pathname.startsWith(item.href);
