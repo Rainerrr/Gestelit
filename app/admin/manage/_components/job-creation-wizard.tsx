@@ -322,7 +322,7 @@ export const JobCreationWizard = ({
         <DialogHeader className="flex-shrink-0">
           <DialogTitle className="text-foreground flex items-center gap-2">
             <Briefcase className="h-5 w-5 text-primary" />
-            יצירת עבודה חדשה
+            הוספת עבודה ידנית
           </DialogTitle>
           <DialogDescription className="text-muted-foreground">
             {step === "details" && "שלב 1: פרטי העבודה הבסיסיים"}

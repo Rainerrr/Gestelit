@@ -111,7 +111,7 @@ function suggestedPrompts(pathname: string, context?: AdminAiScreenContext) {
 
   if (pathname.startsWith("/admin/jobs")) {
     return [
-      "איזה עבודות כדאי להשוות מול BINA לפני תכנון הרצפה?",
+      "איזה עבודות כדאי להשוות מול BINA לפני שחרור לרצפה?",
       "מצא עבודות שעלולות להיות בפער מול נתוני BINA",
       "מה כדאי לבדוק לפני פתיחת עבודות חדשות?",
     ];

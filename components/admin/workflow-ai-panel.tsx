@@ -93,7 +93,7 @@ export const WorkflowAiPanel = ({
   return (
     <section
       className="rounded-xl border border-primary/20 bg-primary/[0.03]"
-      aria-label="עוזר תכנון תהליך"
+      aria-label="עוזר מסלול תחנות"
     >
       <button
         type="button"
@@ -102,7 +102,7 @@ export const WorkflowAiPanel = ({
         aria-expanded={open}
       >
         <Sparkles className="h-4 w-4 text-primary" />
-        עוזר תכנון AI
+        עוזר מסלול תחנות
         <span className="mr-auto text-xs font-normal text-muted-foreground">
           {open ? "סגירה" : "מתיאור מוצר לרצף תחנות"}
         </span>
