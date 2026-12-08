@@ -26,6 +26,7 @@ import {
   runAiTool,
   type AiToolCitation,
 } from "@/lib/ai/tools/bina-tools";
+import { openMemoryTurn, memoryToolsForChat } from "@/lib/ai/memory/chat-hooks"; // AI memory (p6)
 
 export type AiChatRequest = {
   message: string;
@@ -67,7 +68,8 @@ function openAiTools(role: PortalRole) {
         role === "admin" ||
         (role === "purchasing" && PURCHASING_AI_TOOLS.has(tool.name)),
     )
-    .map((tool) => ({ ...tool, strict: false })) as OpenAI.Responses.Tool[];
+    .map((tool) => ({ ...tool, strict: false }) as OpenAI.Responses.Tool)
+    .concat(memoryToolsForChat() as OpenAI.Responses.Tool[]); // AI memory (p6): role-agnostic, scoped to the caller
 }
 
 const AI_RESPONSE_FORMAT: OpenAI.Responses.ResponseTextConfig["format"] = {
@@ -274,6 +276,8 @@ export async function runBinaAiChat(
     role: "user",
     content: request.message,
   });
+  // AI memory (p6): the signed-in user's memory pages, rules and tools for this turn (never throws)
+  const memory = await openMemoryTurn({ userId: request.identity, source: "chat", text: request.message, screen: request.context });
 
   const system = [
     "You are Gestelit's Hebrew operational data analyst.",
@@ -327,7 +331,7 @@ export async function runBinaAiChat(
     "You cannot execute writes. You may suggest or draft actions only.",
     "Return JSON only with keys: answer, sources, freshness, confidence, filtersUsed, suggestedNextAction, couldNotVerify.",
     "The suggestedNextAction field is mandatory: include a concrete next step or next question unless the request is blocked.",
-  ].join("\n");
+  ].join("\n") + memory.rules; // AI memory (p6)
 
   const screenContext = screenContextText(request.context);
   // [p6-ai-memory] INSERTION POINT: prepend the user's memory context block to initialInput here.
@@ -337,6 +341,7 @@ export async function runBinaAiChat(
     "",
     "User question:",
     request.message,
+    memory.context, // AI memory (p6)
   ].join("\n");
 
   let currentResponse = await client.responses.create(
@@ -377,6 +382,7 @@ export async function runBinaAiChat(
     const toolOutputs = [];
     for (const call of functionCalls) {
       const args = parseToolArgs(call.arguments);
+      if (memory.handles(call.name)) { toolOutputs.push({ type: "function_call_output" as const, call_id: call.call_id, output: await memory.runJson(call.name, args) }); continue; } // AI memory (p6)
       if (usedToolCalls >= maxToolCalls) {
         toolOutputs.push({
           type: "function_call_output" as const,

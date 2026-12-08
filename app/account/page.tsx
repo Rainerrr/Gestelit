@@ -69,6 +69,19 @@ export default function Account() {
             {user && roleLabels[user.portal_role]}
           </p>
         </section>
+        {/* AI memory (p6) */}
+        <Link
+          href="/account/memory"
+          className="flex items-center justify-between gap-3 rounded-xl border bg-card p-5 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+        >
+          <span>
+            <span className="block font-semibold">הזיכרון שלי</span>
+            <span className="mt-1 block text-sm text-muted-foreground">
+              מה שהעוזר זוכר עליך: העדפות, ברירות מחדל ומידע על לקוחות וספקים. אפשר לקרוא, לערוך ולמחוק.
+            </span>
+          </span>
+          <span aria-hidden className="text-slate-500">‹</span>
+        </Link>
         <form
           className="space-y-4 rounded-xl border bg-card p-5"
           onSubmit={submit}
