@@ -1,6 +1,11 @@
 import { validateAgentMap, type WorkflowAgentConfig } from "@/lib/workflows/agent";
 import { createServiceSupabase } from "@/lib/supabase/client";
 import { SESSION_GRACE_MS } from "@/lib/constants";
+import {
+  fetchJobReleaseState,
+  fetchScheduledJobIds,
+  withoutScheduledJobs,
+} from "@/lib/data/job-release";
 import type {
   JobItem,
   JobItemProgress,
@@ -44,9 +49,15 @@ export async function fetchJobItemsForJob(
     includeProgress?: boolean;
     includeInactive?: boolean;
     includeWipBalances?: boolean;
+    /** Admin screens pass true to see jobs whose release date has not started. */
+    includeScheduled?: boolean;
   },
 ): Promise<JobItemWithDetails[]> {
   const supabase = createServiceSupabase();
+
+  if (!options?.includeScheduled && !(await fetchJobReleaseState(supabase, jobId)).released) {
+    return [];
+  }
 
   // Post Phase 5: station_id, production_line_id, kind columns removed from job_items
   // All job items are now pipeline-based with job_item_steps
@@ -220,6 +231,11 @@ export async function getJobItemStations(
 export async function getJobAllowedStationIds(jobId: string): Promise<string[]> {
   const supabase = createServiceSupabase();
 
+  // A scheduled job has no stations yet: workers cannot reach it before its release date.
+  if (!(await fetchJobReleaseState(supabase, jobId)).released) {
+    return [];
+  }
+
   // Single query with inner join to get all station IDs for active job items
   const { data, error } = await supabase
     .from("job_item_steps")
@@ -241,6 +257,10 @@ export async function getJobAllowedStationIds(jobId: string): Promise<string[]> 
  */
 export async function jobHasJobItems(jobId: string): Promise<boolean> {
   const supabase = createServiceSupabase();
+
+  if (!(await fetchJobReleaseState(supabase, jobId)).released) {
+    return false;
+  }
 
   const { count, error } = await supabase
     .from("job_items")
@@ -647,6 +667,10 @@ export async function resolveJobItemForStation(
 ): Promise<{ jobItem: JobItem; jobItemStation: JobItemStation } | null> {
   const supabase = createServiceSupabase();
 
+  if (!(await fetchJobReleaseState(supabase, jobId)).released) {
+    return null;
+  }
+
   // Find job items for this job that include this station
   const { data: jobItemStations, error } = await supabase
     .from("job_item_steps")
@@ -790,11 +814,14 @@ export async function getAvailableJobsForStation(
     return [];
   }
 
+  const scheduled = await fetchScheduledJobIds(supabase);
+  const released = withoutScheduledJobs(data, scheduled, (row) => (row as unknown as { job_items: { job_id: string } }).job_items?.job_id);
+
   // Group by job - no completion filtering (job items never auto-hide)
   type JobRow = { id: string; job_number: string; customer_name: string | null; description: string | null };
   const jobMap = new Map<string, { job: JobRow; itemCount: number }>();
 
-  for (const row of data ?? []) {
+  for (const row of released) {
     const typedRow = row as unknown as {
       id: string;
       job_items: {
@@ -848,6 +875,10 @@ export async function getJobItemsForStationAndJob(
   jobId: string,
 ): Promise<AvailableJobItem[]> {
   const supabase = createServiceSupabase();
+
+  if (!(await fetchJobReleaseState(supabase, jobId)).released) {
+    return [];
+  }
 
   // Post Phase 5: Find job items that include this station (via job_item_steps)
   const { data, error } = await supabase
@@ -976,6 +1007,7 @@ export async function getJobItemCountsByStation(
       station_id,
       job_items!inner(
         id,
+        job_id,
         is_active,
         planned_quantity
       )
@@ -987,7 +1019,10 @@ export async function getJobItemCountsByStation(
     throw new Error(`Failed to fetch job item counts: ${error.message}`);
   }
 
-  if (!data || data.length === 0) {
+  const scheduled = data && data.length > 0 ? await fetchScheduledJobIds(supabase) : new Set<string>();
+  const releasedRows = withoutScheduledJobs(data ?? [], scheduled, (row) => (row as unknown as { job_items: { job_id: string } }).job_items?.job_id);
+
+  if (releasedRows.length === 0) {
     // Initialize all stations with 0
     const countMap = new Map<string, number>();
     for (const stationId of stationIds) {
@@ -997,7 +1032,7 @@ export async function getJobItemCountsByStation(
   }
 
   // 3. Get step IDs and fetch per-step totals from status_events
-  const stepIds = data.map((row) => {
+  const stepIds = releasedRows.map((row) => {
     const typedRow = row as unknown as { id: string };
     return typedRow.id;
   });
@@ -1031,7 +1066,7 @@ export async function getJobItemCountsByStation(
   }
 
   // Count items where this step's completed (good + scrap) < planned
-  for (const row of data) {
+  for (const row of releasedRows) {
     const typedRow = row as unknown as {
       id: string;
       station_id: string;
@@ -1101,8 +1136,14 @@ export async function getJobItemsAtStation(
     return [];
   }
 
+  const scheduled = await fetchScheduledJobIds(supabase);
+  const released = withoutScheduledJobs(data, scheduled, (row) => (row as unknown as { job_items: { job_id: string } }).job_items?.job_id);
+  if (released.length === 0) {
+    return [];
+  }
+
   // Get step IDs for per-step progress calculation
-  const stepIds = data.map((row) => {
+  const stepIds = released.map((row) => {
     const typedRow = row as unknown as { id: string };
     return typedRow.id;
   });
@@ -1128,7 +1169,7 @@ export async function getJobItemsAtStation(
   }
 
   // No completion filter - job items never auto-hide
-  return data
+  return released
     .map((row) => {
       const typedRow = row as unknown as {
         id: string;

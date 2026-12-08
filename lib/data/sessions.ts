@@ -4,6 +4,7 @@ import {
   getProtectedStatusDefinition,
 } from "@/lib/data/status-definitions";
 import { SESSION_GRACE_MS } from "@/lib/constants";
+import { JobNotReleasedError } from "@/lib/data/job-release";
 import type {
   Job,
   Session,
@@ -250,6 +251,7 @@ export async function bindJobItemToSession(
     if (msg.includes("JOB_ITEM_NOT_FOUND")) throw new Error("JOB_ITEM_NOT_FOUND");
     if (msg.includes("JOB_ITEM_JOB_MISMATCH")) throw new Error("JOB_ITEM_JOB_MISMATCH");
     if (msg.includes("JOB_ITEM_INACTIVE")) throw new Error("JOB_ITEM_INACTIVE");
+    if (msg.includes("JOB_NOT_RELEASED")) throw new JobNotReleasedError();
     if (msg.includes("JOB_ITEM_STEP_NOT_FOUND")) throw new Error("JOB_ITEM_STATION_NOT_FOUND");
     if (msg.includes("JOB_ITEM_STEP_MISMATCH")) throw new Error("JOB_ITEM_STATION_MISMATCH");
     if (msg.includes("SESSION_NOT_FOUND")) throw new Error("SESSION_NOT_FOUND");

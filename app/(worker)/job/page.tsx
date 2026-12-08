@@ -44,7 +44,7 @@ export default function JobPage() {
       // Validate that job exists in the database
       const result = await validateJobApi(trimmed);
       if (!result.exists || !result.job) {
-        setError(t("job.error.notFound"));
+        setError(t(result.reason === "JOB_NOT_RELEASED" ? "job.error.notReleased" : "job.error.notFound"));
         setIsSubmitting(false);
         return;
       }
