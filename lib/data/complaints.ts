@@ -127,7 +127,7 @@ export async function notifyNewComplaint(complaint: {
       notification_type: "employee_complaint_new",
       title: "תלונת עובד חדשה",
       message: `התקבלה פנייה ${complaint.publicRef} בנושא ${complaintCategoryLabels[complaint.category]}. הפרטים במסך תלונות עובדים.`,
-      action_type: null,
+      action_type: "view_complaints",
       action_payload: { complaintId: complaint.id, href: "/admin/hr/complaints" },
     });
     return true;

@@ -94,12 +94,12 @@ export async function reconcileAttendance(
     for (const row of targets) {
       const text = deviationNotificationText(row, thresholds.alertPct);
       try {
-        // Type 'attendance_deviation' needs the integrator's notifications CHECK union migration.
+        // Type and action are allowed by the integration migration 20261210190000.
         await createNotification({
           notification_type: "attendance_deviation",
           title: text.title,
           message: text.message,
-          action_type: null,
+          action_type: "view_attendance",
           action_payload: { url: `/admin/hr/attendance?date=${row.work_date}`, worker_id: row.worker_id, work_date: row.work_date },
         });
         const { error } = await db

@@ -8,6 +8,7 @@ import { normalizeSalesText } from "@/lib/data/sales-log-utils";
 import { fetchOpenSalesFollowUps, type OpenFollowUp } from "@/lib/data/sales-followups";
 import { fetchSalesQuotesForUser, fetchTeamQuotes, type SalesQuoteView } from "@/lib/data/sales-quotes";
 import { openMemoryTurn } from "@/lib/ai/memory/chat-hooks"; // AI memory (p6)
+import type { MemorySource } from "@/lib/ai/memory/core";
 
 const SALES_CHAT_FORMAT: OpenAI.Responses.ResponseTextConfig["format"] = {
   type: "json_schema",
@@ -167,6 +168,8 @@ export async function runSalesChat(input: {
   requestedScope?: "personal" | "team";
   dateFrom?: string | null;
   dateTo?: string | null;
+  /** Channel recorded on memory writes; the WhatsApp path passes "whatsapp". */
+  memorySource?: MemorySource;
 }) {
   input = { ...input, signal: AbortSignal.any([...(input.signal ? [input.signal] : []), AbortSignal.timeout(65000)]) };
   const message = normalizeSalesText(input.message, 3000);
@@ -207,7 +210,7 @@ export async function runSalesChat(input: {
   const client = new OpenAI({ apiKey, timeout: 60000, maxRetries: 0 });
   const generatedAt = new Date().toISOString();
   // AI memory (p6): the signed-in rep's memory pages, rules and tools for this turn (never throws)
-  const memory = await openMemoryTurn({ userId: input.salesUserId, source: "chat", text: message, screen: context });
+  const memory = await openMemoryTurn({ userId: input.salesUserId, source: input.memorySource ?? "chat", text: message, screen: context });
   const instructions = [
 
       "You are the proactive sales operations analyst for Gestelit, an Israeli manufacturing company.",
@@ -231,6 +234,7 @@ export async function runSalesChat(input: {
       "Job status questions (איפה העבודה, מתי X יוצאת): query sales_orders by customer_name contains or work_order_id, select due_at, status_text, floor_state, floor_station, completed_good, planned_quantity, is_late. Say the due date, the BINA stage (status_text) and the floor state in Hebrew: not_released = טרם שוחרר לרצפה, released = שוחרר וממתין, in_production = בייצור בתחנה floor_station (completed_good מתוך planned_quantity), completed = הושלם בייצור, shipped = נשלח, cancelled = בוטל. Mention when is_late is true. Never tell the user to contact the customer about it automatically; nothing is sent to customers.",
       "staleQuotes lists quotes the reps logged by hand that are still waiting for an answer 2 or more days after sending. They are manual records, not BINA quotes; label them that way.",
       "Never treat empty results or a partial synced cache as proof that no customer contact occurred. Show query sample/truncation boundaries.",
+      "When the screen context says WhatsApp, answer briefly in plain lines; never use tables.",
       "Return only the required structured response.",
     ].join("\n") + memory.rules; // AI memory (p6)
   const conversationInput: OpenAI.Responses.ResponseInput = [...history, { role: "user", content: JSON.stringify({

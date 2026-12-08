@@ -25,7 +25,6 @@ const walk = (dir: string): string[] =>
  */
 const ALLOWED = new Set([
   "lib/bina/operational-scope.ts",
-  "lib/ai/chat-orchestrator.ts",
 ]);
 
 describe("operational start date is defined once (P1b)", () => {

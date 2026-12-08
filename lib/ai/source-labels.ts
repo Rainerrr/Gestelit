@@ -38,6 +38,7 @@ export const AI_SOURCE_LABELS: Record<string, string> = {
   mart_bina_delivery_status: "תעודות משלוח (BINA)",
   mart_sales_activity_scoped: "פעילויות מכירה",
   mart_sales_bina_orders: "פקודות עבודה של לקוחות",
+  mart_sales_job_status: "פקודות עבודה ומצב ברצפה",
   mart_sales_bina_invoices: "חשבוניות לקוחות",
   mart_sales_client_activity: "פעילות לפי לקוח",
   mart_sales_client_dormancy: "תיק לקוחות והיסטוריית פנייה",

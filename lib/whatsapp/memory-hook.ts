@@ -1,18 +1,13 @@
 /**
- * INTEGRATOR HOOK — AI memory (work package p6).
+ * AI memory on WhatsApp (work package p6), as integrated.
  *
- * p6 provides buildMemoryContext(userId, { text }) in lib/ai/memory/context.ts. That file did
- * not exist on this branch, so this hook returns null and WhatsApp answers run without
- * memory. When merging p6, replace the body with:
- *
- *   import { buildMemoryContext } from "@/lib/ai/memory/context";
- *   export async function whatsAppMemoryContext(userId: string, text: string) {
- *     const memory = await buildMemoryContext(userId, { text });
- *     return typeof memory === "string" ? memory : (memory?.text ?? null);
- *   }
- *
- * The result is passed to the AI as untrusted context of the linked user only (the user is
- * resolved from the verified phone, never from the message), and failures never block a reply.
+ * runSalesChat and runBinaAiChat open the memory turn themselves (openMemoryTurn) for the
+ * user they run as, which on WhatsApp is the user resolved from the verified phone link,
+ * never from the message. They add the memory rules, the memory context block and the
+ * memory tools, and lib/whatsapp/runtime.ts marks their writes with source "whatsapp".
+ * Adding memory here as well would send it twice (and cut to 500 characters inside the
+ * screen context), so this hook stays a no-op. It is kept so the inbound handler's
+ * contract and its tests stay unchanged.
  */
 export async function whatsAppMemoryContext(
   userId: string,

@@ -19,8 +19,9 @@ export function createWhatsAppDeps(): WhatsAppInboundDeps {
     recordInbound: recordWhatsAppInbound,
     send: sendWhatsAppText,
     loadSalesAuthorization: (userId) => loadSalesAuthorization(userId),
-    runSalesChat: (input) => runSalesChat(input),
-    runAdminChat: (input) => runBinaAiChat(input),
+    // Memory (p6) is opened inside both chats for the linked user; mark its writes as WhatsApp.
+    runSalesChat: (input) => runSalesChat({ ...input, memorySource: "whatsapp" }),
+    runAdminChat: (input) => runBinaAiChat({ ...input, memorySource: "whatsapp" }),
     loadHistory: loadWhatsAppHistory,
     saveAiSession: setWhatsAppAiSession,
     memoryContext: whatsAppMemoryContext,
