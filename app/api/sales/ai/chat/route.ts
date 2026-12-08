@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireSalesScope } from "@/lib/auth/sales-session";
 import { checkInMemoryRateLimit } from "@/lib/ai/rate-limit";
 import { runSalesChat } from "@/lib/data/sales-chat";
+import { resolveSalesScope } from "@/lib/sales/scope";
 
 export const dynamic = "force-dynamic";
 
@@ -21,7 +22,8 @@ export async function POST(request: Request) {
       salesUserId: user.id,
       salesperson: user.full_name,
       canViewTeam: user.is_admin,
-      requestedScope: body?.scope === "team" ? "team" : "personal",
+      // Managers default to the whole team unless the screen asked for personal.
+      requestedScope: resolveSalesScope(body?.scope, user.is_admin),
       dateFrom: typeof body?.dateFrom === "string" ? body.dateFrom : null,
       dateTo: typeof body?.dateTo === "string" ? body.dateTo : null,
     });

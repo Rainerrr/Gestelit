@@ -3,23 +3,26 @@ import { requireSalesScope } from "@/lib/auth/sales-session";
 import { runSalesBusinessQuery } from "@/lib/ai/query/sales-execute";
 import ExcelJS from "exceljs";
 import { compactDate } from "@/lib/calendar";
+import { resolveSalesScope } from "@/lib/sales/scope";
+import { addDays, israelDate } from "@/lib/sales/dates";
+import { parseSalesJobSearch } from "@/lib/data/sales-jobs";
+import { floorStateLabel } from "@/lib/sales/floor-state";
 export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   try {
     const user = await requireSalesScope("sales_personal_view");
     const p = new URL(request.url).searchParams;
-    const scope =
-      p.get("scope") === "team" && user.scopes.includes("sales_team_view")
-        ? "team"
-        : "personal";
+    // Managers see all customers by default and can narrow to their own; reps are always personal.
+    const scope = resolveSalesScope(p.get("scope"), user.scopes.includes("sales_team_view"));
     const kind =
       p.get("kind") === "invoices"
         ? "invoices"
         : p.get("kind") === "ranking"
           ? "ranking"
           : "orders";
-    const from = p.get("from") || "2024-11-01";
-    const to = p.get("to") || new Date().toISOString().slice(0, 10);
+    const today = israelDate();
+    const from = p.get("from") || addDays(today, -90);
+    const to = p.get("to") || today;
     if (!compactDate(from) || !compactDate(to) || from > to)
       return NextResponse.json(
         { error: "INVALID_DATE_RANGE" },
@@ -37,8 +40,14 @@ export async function GET(request: Request) {
         value: new Date(Date.parse(to) + 86400000).toISOString(),
       },
     ];
+    // The search box accepts a pk"a number as well as a customer name.
+    const searchTerm = parseSalesJobSearch(p.get("search"));
+    if (kind === "orders" && searchTerm.kind === "order")
+      filters.push({ column: "work_order_id", op: "eq", value: String(searchTerm.workOrderId) });
+    if (kind === "orders" && p.get("open") === "1")
+      filters.push({ column: "is_open", op: "eq", value: "true" });
     for (const [key, column] of [
-      ["search", "customer_name"],
+      ...(searchTerm.kind === "order" && kind === "orders" ? [] : [["search", "customer_name"]]),
       ["area", "area"],
       ["group", "customer_group"],
     ]) {
@@ -57,8 +66,8 @@ export async function GET(request: Request) {
               "received_at",
               "due_at",
               "status_text",
-              "quantity",
-              "account_manager",
+              "floor_state",
+              scope === "team" ? "account_manager" : "quantity",
             ],
             filters,
             orderBy: { column: "received_at", direction: "desc" },
@@ -91,11 +100,26 @@ export async function GET(request: Request) {
               orderBy: { column: "m0", direction: "desc" },
               limit: 200,
             };
-    const result = await runSalesBusinessQuery(
+    const raw = await runSalesBusinessQuery(
       plan,
       { id: user.id, scope },
       request.signal,
     );
+    const result =
+      kind === "orders"
+        ? {
+            ...raw,
+            rows: (raw.rows as Record<string, unknown>[]).map((row) => ({
+              ...row,
+              floor_state: floorStateLabel({
+                floor_state: row.floor_state as string | null,
+                floor_station: null,
+                completed_good: null,
+                planned_quantity: null,
+              }),
+            })),
+          }
+        : raw;
     const columns =
       kind === "orders"
         ? [
@@ -105,8 +129,8 @@ export async function GET(request: Request) {
             ["received_at", "תאריך קבלה"],
             ["due_at", "אספקה"],
             ["status_text", "סטטוס BINA"],
-            ["quantity", "כמות"],
-            ["account_manager", "מנהל לקוח"],
+            ["floor_state", "מצב ברצפה"],
+            scope === "team" ? ["account_manager", "מנהל לקוח"] : ["quantity", "כמות"],
           ]
         : kind === "invoices"
           ? [
@@ -163,6 +187,7 @@ export async function GET(request: Request) {
       ...result,
       columns,
       coverage,
+      scope,
       canViewTeam: user.scopes.includes("sales_team_view"),
     });
   } catch (error) {
