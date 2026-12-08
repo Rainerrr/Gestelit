@@ -84,7 +84,10 @@ export default function ReportsLayout({
   const { hasAccess } = useAdminGuard();
   const [reportCounts, setReportCounts] = useState<ReportCounts | null>(null);
 
+  const isLaborReport = pathname.startsWith("/admin/reports/labor");
+
   useEffect(() => {
+    if (isLaborReport) return;
     let cancelled = false;
     const fetchCounts = async () => {
       try {
@@ -95,7 +98,12 @@ export default function ReportsLayout({
     void fetchCounts();
     const interval = setInterval(() => void fetchCounts(), 30000);
     return () => { cancelled = true; clearInterval(interval); };
-  }, []);
+  }, [isLaborReport]);
+
+  // The labour report has its own header and tabs (it is not an incident report list).
+  if (isLaborReport) {
+    return <>{children}</>;
+  }
 
   // Loading state
   if (hasAccess === null) {

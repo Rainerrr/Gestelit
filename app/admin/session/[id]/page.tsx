@@ -33,6 +33,8 @@ import type { StatusEventState, StationReason } from "@/lib/types";
 import {
   calculateSessionFlags,
   hasAnyFlag,
+  minimumGoodPerHour,
+  type RatedSpeedOptions,
 } from "@/lib/utils/session-flags";
 import {
   SESSION_FLAG_THRESHOLDS,
@@ -131,6 +133,7 @@ export default function SessionDetailPage({ params }: Props) {
   const { hasAccess } = useAdminGuard();
 
   const [stationReasons, setStationReasons] = useState<StationReason[] | null>(null);
+  const [ratedSpeed, setRatedSpeed] = useState<RatedSpeedOptions>({});
   const [isEndSessionDialogOpen, setEndSessionDialogOpen] = useState(false);
   const [isEndingSession, setIsEndingSession] = useState(false);
 
@@ -164,6 +167,14 @@ export default function SessionDetailPage({ params }: Props) {
         if (response.ok) {
           const data = await response.json();
           setStationReasons(data.station?.station_reasons ?? null);
+          const rated = Number(data.station?.rated_units_per_hour);
+          if (rated > 0) {
+            // Low output = below a % of the station's rated speed (G16); the % lives in hr_settings.
+            const settingsResponse = await fetch("/api/admin/hr/settings", { credentials: "include" }).catch(() => null);
+            const settings = settingsResponse?.ok ? await settingsResponse.json().catch(() => null) : null;
+            const lowOutputPct = Number(settings?.settings?.lowOutputPct);
+            setRatedSpeed({ ratedUnitsPerHour: rated, lowOutputPct: lowOutputPct > 0 ? lowOutputPct : undefined });
+          }
         }
       } catch (err) {
         console.error("[session-page] Failed to fetch station reasons", err);
@@ -433,7 +444,7 @@ export default function SessionDetailPage({ params }: Props) {
       <div className="space-y-6">
         {/* Performance Flags Banner */}
         {(() => {
-          const flags = calculateSessionFlags(session, session.stoppageTimeSeconds, session.setupTimeSeconds);
+          const flags = calculateSessionFlags(session, session.stoppageTimeSeconds, session.setupTimeSeconds, ratedSpeed);
           if (!hasAnyFlag(flags)) return null;
 
           const activeTimeSeconds = Math.max(0, session.durationSeconds - session.stoppageTimeSeconds - session.setupTimeSeconds);
@@ -487,7 +498,7 @@ export default function SessionDetailPage({ params }: Props) {
                           <div className="text-xs">
                             <p className="font-medium text-amber-400">{SESSION_FLAG_LABELS.low_production}</p>
                             <p className="text-muted-foreground">
-                              {formatProductionRate(session.totalGood, activeTimeSeconds)}/שעה (סף: {SESSION_FLAG_THRESHOLDS.minGoodPerHour})
+                              {formatProductionRate(session.totalGood, activeTimeSeconds)}/שעה (סף: {Math.round(minimumGoodPerHour(ratedSpeed)).toLocaleString("he-IL")}{ratedSpeed.ratedUnitsPerHour ? " לפי קצב מדורג" : ""})
                             </p>
                           </div>
                         </div>

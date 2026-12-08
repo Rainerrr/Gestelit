@@ -86,9 +86,21 @@ type StationInput = {
   // Maintenance tracking fields
   maintenance_enabled?: boolean;
   maintenance_services?: unknown[];
+  rated_units_per_hour?: number | null;
 };
 
 type StationUpdateInput = Partial<StationInput>;
+
+/** Rated speed (units/hour): positive number or null. Throws INVALID_PAYLOAD otherwise. */
+const normalizeRatedSpeed = (value: number | null | undefined): number | null | undefined => {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0 || n >= 100_000_000) {
+    throwAdminError("INVALID_PAYLOAD", 400, "INVALID_RATED_SPEED");
+  }
+  return Math.round(n * 100) / 100;
+};
 
 const normalizeDepartment = (value: string | null | undefined) => {
   if (!value) return null;
@@ -467,6 +479,7 @@ export async function createStation(payload: StationInput): Promise<Station> {
       // Maintenance tracking fields
       maintenance_enabled: payload.maintenance_enabled ?? false,
       maintenance_services: payload.maintenance_services ?? [],
+      rated_units_per_hour: normalizeRatedSpeed(payload.rated_units_per_hour) ?? null,
     })
     .select("*")
     .maybeSingle();
@@ -553,6 +566,9 @@ export async function updateStation(id: string, payload: StationUpdateInput): Pr
       // Maintenance tracking fields
       maintenance_enabled: maintenanceEnabled,
       maintenance_services: maintenanceEnabled ? maintenanceServices : [],
+      ...(payload.rated_units_per_hour !== undefined
+        ? { rated_units_per_hour: normalizeRatedSpeed(payload.rated_units_per_hour) }
+        : {}),
     })
     .eq("id", id)
     .select("*")

@@ -18,6 +18,7 @@ export type NotificationType =
   | "first_product_qa_pending"
   | "job_due_soon"
   | "station_maintenance_due"
+  | "attendance_deviation"
   | "crud_success"
   | "crud_error"
   | "employee_complaint_new";
@@ -65,6 +66,8 @@ export interface Station {
   // Maintenance tracking fields
   maintenance_enabled?: boolean;
   maintenance_services?: MaintenanceService[];
+  /** Rated machine speed, good units per hour (G16). Null until supplied. */
+  rated_units_per_hour?: number | null;
   created_at?: string;
   updated_at?: string;
 }

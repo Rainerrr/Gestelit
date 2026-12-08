@@ -75,6 +75,9 @@ export const StationFormDialog = ({
   const [code, setCode] = useState(station?.code ?? "");
   const [type, setType] = useState<StationType>(station?.station_type ?? "other");
   const [isActive, setIsActive] = useState(station?.is_active ?? true);
+  const [ratedSpeed, setRatedSpeed] = useState<string>(
+    station?.rated_units_per_hour ? String(station.rated_units_per_hour) : "",
+  );
   const [stationReasons, setStationReasons] = useState<StationReason[]>(
     (station?.station_reasons ?? []).filter(
       (reason) => reason.id !== GENERAL_STATION_REASON_ID,
@@ -114,6 +117,7 @@ export const StationFormDialog = ({
     setCode(station.code);
     setType(station.station_type);
     setIsActive(station.is_active);
+    setRatedSpeed(station.rated_units_per_hour ? String(station.rated_units_per_hour) : "");
     setStationReasons(
       (station.station_reasons ?? []).filter(
         (reason) => reason.id !== GENERAL_STATION_REASON_ID,
@@ -164,6 +168,12 @@ export const StationFormDialog = ({
       }
     }
     const normalizedType = type.trim() || "other";
+    const ratedTrimmed = ratedSpeed.trim();
+    const ratedValue = ratedTrimmed === "" ? null : Number(ratedTrimmed);
+    if (ratedValue !== null && (!Number.isFinite(ratedValue) || ratedValue <= 0)) {
+      notify({ title: "שגיאה", message: "קצב מדורג חייב להיות מספר חיובי, או ריק אם עדיין לא ידוע.", variant: "error" });
+      return;
+    }
     const trimmedReasons = stationReasons.map((reason) => ({
       ...reason,
       label_he: reason.label_he.trim(),
@@ -253,6 +263,7 @@ export const StationFormDialog = ({
         // Maintenance tracking fields
         maintenance_enabled: maintenanceEnabled,
         maintenance_services: maintenanceEnabled ? maintenanceServices : [],
+        rated_units_per_hour: ratedValue,
       } as Partial<Station>);
 
       notify({ title: "הצלחה", message: "התחנה נשמרה בהצלחה.", variant: "success" });
@@ -265,6 +276,7 @@ export const StationFormDialog = ({
         setCode("");
         setType("other");
         setIsActive(true);
+        setRatedSpeed("");
         setStationReasons([]);
         // Reset maintenance fields
         setMaintenanceEnabled(false);
@@ -489,6 +501,23 @@ export const StationFormDialog = ({
               helperText="בחרו סוג קיים או הוסיפו סוג חדש"
               inputId="station_type_input"
             />
+          </div>
+
+          {/* Rated machine speed (G16) */}
+          <div className="space-y-1.5">
+            <Label htmlFor="station_rated_speed" className="text-foreground/80 text-sm">קצב מדורג (יח׳/שעה)</Label>
+            <Input
+              id="station_rated_speed"
+              aria-label="קצב מדורג ביחידות לשעה"
+              inputMode="decimal"
+              placeholder="לדוגמה: 17000"
+              value={ratedSpeed}
+              onChange={(event) => setRatedSpeed(event.target.value)}
+              className="border-input bg-secondary text-foreground placeholder:text-muted-foreground"
+            />
+            <p className="text-xs text-muted-foreground">
+              הקצב שהמכונה מסוגלת לו ביחידות טובות לשעה. דוח העבודה משווה את התפוקה בפועל לאחוז מהקצב הזה. השאירו ריק אם עדיין לא ידוע.
+            </p>
           </div>
 
           {/* Station Reasons */}
