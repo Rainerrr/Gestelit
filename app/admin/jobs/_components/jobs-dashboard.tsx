@@ -25,7 +25,7 @@ const errorCopy: Record<string, string> = {
   JOB_NUMBER_EXISTS: "מספר עבודה כבר קיים במערכת.",
   JOB_HAS_ACTIVE_SESSIONS: "לא ניתן למחוק עבודה עם סשן פעיל.",
   JOB_NOT_FOUND: "עבודה לא נמצאה.",
-  JOB_CREATE_FAILED: "יצירת עבודה נכשלה.",
+  JOB_CREATE_FAILED: "הוספת העבודה נכשלה.",
   JOB_UPDATE_FAILED: "עדכון עבודה נכשל.",
   JOB_DELETE_FAILED: "מחיקת עבודה נכשלה.",
 };
@@ -150,14 +150,14 @@ export const JobsDashboard = () => {
         <AdminPageHeader
           icon={Briefcase}
           title="עבודות"
-          actions={<Link href="/admin/bina" className="rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 text-sm font-medium text-primary">פתיחת עבודה מ-BINA</Link>}
+          actions={<Link href="/admin/bina" className="rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 text-sm font-medium text-primary">שחרור פק״ע מ-BINA</Link>}
           capsules={capsuleConfig}
         />
       }
       mobileBottomBar={<MobileBottomBar capsules={capsuleConfig} />}
     >
       <div className="space-y-5 pb-mobile-nav">
-        <div><p className="mb-2 text-xs font-medium text-muted-foreground">תכנון ומעקב</p><h2 className="text-2xl font-semibold">מההזמנה עד המוצר המוגמר</h2><p className="mt-2 text-sm text-muted-foreground">פתחו עבודה כדי לראות מוצרים, יעדים ורצף תחנות, ולעדכן את תוכנית הייצור.</p></div>
+        <div><p className="mb-2 text-xs font-medium text-muted-foreground">מעקב רצפה</p><h2 className="text-2xl font-semibold">מההזמנה עד המוצר המוגמר</h2><p className="mt-2 text-sm text-muted-foreground">פתחו עבודה כדי לראות מוצרים, יעדים ורצף תחנות, תאריך כניסה לייצור ושינויי תאריך מ-BINA.</p></div>
         {activeTab === "active" && (
           <JobsManagement
             jobs={jobs}

@@ -58,6 +58,8 @@ export async function GET(request: Request, { params }: RouteParams) {
       includeProgress: true,
       includeInactive,
       includeWipBalances,
+      // Admins see jobs before their release date; workers do not.
+      includeScheduled: true,
     });
     return NextResponse.json({ items });
   } catch (error) {

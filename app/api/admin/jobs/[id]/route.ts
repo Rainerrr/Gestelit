@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { updateJob, deleteJob, getJobById } from "@/lib/data/jobs";
+import { normalizeReleaseDate } from "@/lib/data/job-release";
 import {
   requireAdminPassword,
   createErrorResponse,
@@ -10,7 +11,13 @@ type JobPayload = {
   description?: string | null;
   due_date?: string | null;
   // planned_quantity removed - now set per job_item
+  /** "YYYY-MM-DD" release start (Israel); null or "" = release now. Omit to leave unchanged. */
+  release_date?: string | null;
+  /** "YYYY-MM-DD" BINA due date to keep the job date against. Omit to leave unchanged. */
+  bina_due_acknowledged_date?: string | null;
 };
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 const respondWithError = (error: unknown) => {
   if (error instanceof Error) {
@@ -72,12 +79,27 @@ export async function PUT(
     return NextResponse.json({ error: "INVALID_PAYLOAD" }, { status: 400 });
   }
 
+  let releaseAt: string | null | undefined;
+  if (body.release_date !== undefined) {
+    try {
+      releaseAt = normalizeReleaseDate(body.release_date);
+    } catch {
+      return NextResponse.json({ error: "INVALID_RELEASE_DATE" }, { status: 400 });
+    }
+  }
+  const acknowledged = body.bina_due_acknowledged_date;
+  if (acknowledged !== undefined && acknowledged !== null && !ISO_DATE.test(acknowledged)) {
+    return NextResponse.json({ error: "INVALID_DATE" }, { status: 400 });
+  }
+
   try {
     const { id } = await context.params;
     const job = await updateJob(id, {
       customer_name: body.customer_name,
       description: body.description,
       due_date: body.due_date,
+      release_at: releaseAt,
+      bina_due_acknowledged_date: acknowledged,
     });
 
     return NextResponse.json({ job });

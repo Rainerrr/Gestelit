@@ -443,7 +443,12 @@ type JobPayload = {
   // planned_quantity removed - now set per job_item
 };
 
-type JobUpdatePayload = Partial<Omit<JobPayload, "job_number">>;
+type JobUpdatePayload = Partial<Omit<JobPayload, "job_number">> & {
+  /** "YYYY-MM-DD" release start (Israel); null = release now. */
+  release_date?: string | null;
+  /** "YYYY-MM-DD" BINA due date to keep the job date against. */
+  bina_due_acknowledged_date?: string | null;
+};
 
 export async function fetchJobsAdminApi(params?: {
   search?: string;

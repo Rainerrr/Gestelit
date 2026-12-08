@@ -8,7 +8,14 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   try {
     await requireBinaAdmin(request);
-    const result = await fetchBinaWorkOrders({ ...pagingParams(request), dateFrom: new URL(request.url).searchParams.get("history") === "all" ? undefined : BINA_OPERATIONAL_START, incomingOnly: new URL(request.url).searchParams.get("incoming") === "true" });
+    const searchParams = new URL(request.url).searchParams;
+    const result = await fetchBinaWorkOrders({
+      ...pagingParams(request),
+      dateFrom: searchParams.get("history") === "all" ? undefined : BINA_OPERATIONAL_START,
+      incomingOnly: searchParams.get("incoming") === "true",
+      // Default to orders BINA still has open; `status=all` also lists shipped and cancelled ones.
+      openOnly: searchParams.get("status") !== "all",
+    });
     return NextResponse.json(result);
   } catch (error) {
     return routeError(error, "BINA_WORK_ORDERS_FAILED");

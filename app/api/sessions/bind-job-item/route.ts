@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { bindJobItemToSession } from "@/lib/data/sessions";
+import { createServiceSupabase } from "@/lib/supabase/client";
+import { assertJobReleased, JobNotReleasedError } from "@/lib/data/job-release";
 import {
   requireWorker,
   createErrorResponse,
@@ -56,6 +58,9 @@ export async function POST(request: Request) {
       );
     }
 
+    // A scheduled job (release date not reached) cannot be bound through the API either.
+    await assertJobReleased(createServiceSupabase(), jobId);
+
     const { session, newStatusEventId } = await bindJobItemToSession(
       sessionId,
       jobId,
@@ -65,6 +70,9 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ session, newStatusEventId });
   } catch (error) {
+    if (error instanceof JobNotReleasedError) {
+      return NextResponse.json({ error: "JOB_NOT_RELEASED" }, { status: 409 });
+    }
     console.error("[bind-job-item] Error:", error);
     return createErrorResponse(error, "BIND_JOB_ITEM_FAILED");
   }

@@ -82,7 +82,7 @@ describe("workflow editor", () => {
     render(<Editor />);
     fireEvent.click(screen.getByRole("button", { name: "בחירת תחנה דפוס" }));
     fireEvent.click(screen.getByRole("button", { name: "הוספת סוכן AI" }));
-    fireEvent.click(screen.getByRole("button", { name: /עוזר תכנון AI/ }));
+    fireEvent.click(screen.getByRole("button", { name: /עוזר מסלול תחנות/ }));
     fireEvent.change(
       screen.getByRole("textbox", { name: "מה מייצרים ואילו דרישות יש?" }),
       { target: { value: "דפוס" } },
@@ -137,7 +137,7 @@ describe("workflow editor", () => {
         onApply={apply}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: /עוזר תכנון AI/ }));
+    fireEvent.click(screen.getByRole("button", { name: /עוזר מסלול תחנות/ }));
     fireEvent.click(screen.getByRole("button", { name: "הצע תהליך" }));
     fireEvent.click(screen.getByRole("button", { name: /^ביטול$/ }));
     await act(async () =>
@@ -180,7 +180,7 @@ describe("workflow editor", () => {
         onApply={apply}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: /עוזר תכנון AI/ }));
+    fireEvent.click(screen.getByRole("button", { name: /עוזר מסלול תחנות/ }));
     fireEvent.click(screen.getByRole("button", { name: "הצע תהליך" }));
     await waitFor(() => expect(screen.getByText("המלצה")).toBeTruthy());
     expect(apply).not.toHaveBeenCalled();

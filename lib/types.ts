@@ -113,6 +113,10 @@ export interface Job {
   // planned_quantity removed - use SUM(job_items.planned_quantity) instead
   created_at?: string;
   updated_at?: string;
+  /** Release start: workers see the job from the start of this day (Israel). NULL = released. */
+  release_at?: string | null;
+  /** BINA due date the admin chose to keep the job date against (date-change flag, Q3). */
+  bina_due_acknowledged_date?: string | null;
 }
 
 export interface Session {

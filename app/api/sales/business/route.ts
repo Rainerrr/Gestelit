@@ -3,6 +3,7 @@ import { requireSalesScope } from "@/lib/auth/sales-session";
 import { runSalesBusinessQuery } from "@/lib/ai/query/sales-execute";
 import ExcelJS from "exceljs";
 import { compactDate } from "@/lib/calendar";
+import { BINA_OPERATIONAL_START } from "@/lib/bina/operational-scope";
 export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   try {
@@ -18,7 +19,7 @@ export async function GET(request: Request) {
         : p.get("kind") === "ranking"
           ? "ranking"
           : "orders";
-    const from = p.get("from") || "2024-11-01";
+    const from = p.get("from") || BINA_OPERATIONAL_START;
     const to = p.get("to") || new Date().toISOString().slice(0, 10);
     if (!compactDate(from) || !compactDate(to) || from > to)
       return NextResponse.json(

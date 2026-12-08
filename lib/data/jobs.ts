@@ -1,5 +1,6 @@
 import { createServiceSupabase } from "@/lib/supabase/client";
 import type { Job } from "@/lib/types";
+import { fetchBinaDueDateChanges, type BinaDueDateChange } from "@/lib/data/bina-date-change";
 
 export type JobWithStats = {
   job: Job;
@@ -13,6 +14,10 @@ export type JobWithStats = {
   jobItemCount: number;
   /** Number of completed job items (progress >= 100%) */
   completedItemCount: number;
+  /** Release start; set only while workers cannot see the job yet or it was scheduled. */
+  releaseAt?: string | null;
+  /** BINA moved the due date after release and nobody decided yet (flag, not applied). */
+  binaDateChange?: BinaDueDateChange | null;
 };
 
 export async function findJobByNumber(
@@ -124,6 +129,23 @@ export async function fetchAllJobsWithStats(options?: {
     completedItemCount: row.completed_item_count ?? 0,
   }));
 
+  // Release dates and BINA date-change flags (plan 2.2 / 2.3). Both sets are small:
+  // scheduled jobs and BINA-linked jobs.
+  const [{ data: scheduledRows, error: scheduledError }, dateChanges] = await Promise.all([
+    supabase.from("jobs").select("id, release_at").not("release_at", "is", null),
+    fetchBinaDueDateChanges(),
+  ]);
+  if (scheduledError) {
+    throw new Error(`Failed to fetch job release dates: ${scheduledError.message}`);
+  }
+  const releaseById = new Map((scheduledRows ?? []).map((row: { id: string; release_at: string | null }) => [row.id, row.release_at]));
+  jobs = jobs.map((entry) => ({
+    ...entry,
+    job: { ...entry.job, release_at: releaseById.get(entry.job.id) ?? null },
+    releaseAt: releaseById.get(entry.job.id) ?? null,
+    binaDateChange: dateChanges.get(entry.job.id) ?? null,
+  }));
+
   // Apply search filter
   if (options?.search) {
     const searchLower = options.search.toLowerCase();
@@ -218,14 +240,21 @@ export async function updateJob(
     description: string | null;
     due_date: string | null;
     // planned_quantity removed - now set per job_item
+    /** Already normalised by normalizeReleaseDate: null = released now. */
+    release_at: string | null;
+    /** Keep the job date against this BINA date (P4 flag acknowledged). */
+    bina_due_acknowledged_date: string | null;
   }>,
 ): Promise<Job> {
   const supabase = createServiceSupabase();
 
+  // Drop undefined keys so a partial update never clears columns it did not mention.
+  const changes = Object.fromEntries(Object.entries(payload).filter(([, value]) => value !== undefined));
+
   const { data, error } = await supabase
     .from("jobs")
     .update({
-      ...payload,
+      ...changes,
       updated_at: new Date().toISOString(),
     })
     .eq("id", id)

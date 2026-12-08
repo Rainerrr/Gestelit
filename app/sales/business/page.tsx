@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { useAssistantScreenContext } from "@/components/ai/use-assistant-screen-context";
+import { BINA_OPERATIONAL_START } from "@/lib/bina/operational-scope";
 type Result = {
   rows: Record<string, unknown>[];
   columns: string[][];
@@ -15,7 +16,7 @@ type Result = {
 };
 export default function SalesBusinessPage() {
   const [kind, setKind] = useState("orders"),
-    [from, setFrom] = useState("2024-11-01"),
+    [from, setFrom] = useState(BINA_OPERATIONAL_START),
     [to, setTo] = useState(new Date().toISOString().slice(0, 10)),
     [search, setSearch] = useState(""),
     [area, setArea] = useState(""),
