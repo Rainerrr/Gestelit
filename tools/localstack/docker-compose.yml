@@ -1,0 +1,38 @@
+# Local test stack for visual verification. Never points at production.
+# Run through tools/localstack/up.sh, which creates the database, the network and .env.test first:
+#   docker --context colima compose -p gestelit-localstack -f tools/localstack/docker-compose.yml --env-file <worktree>/.env.test up -d
+name: gestelit-localstack
+
+services:
+  postgrest:
+    image: postgrest/postgrest:v12.2.3
+    restart: unless-stopped
+    environment:
+      # gestelit-migcheck-db is the throwaway local container built by tools/migcheck.sh.
+      PGRST_DB_URI: postgres://authenticator:${LOCALSTACK_DB_PASSWORD:?run up.sh}@gestelit-migcheck-db:5432/${LOCALSTACK_DB:?run up.sh}
+      PGRST_DB_SCHEMAS: public
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_JWT_SECRET: ${LOCALSTACK_JWT_SECRET:?run up.sh}
+      PGRST_DB_USE_LEGACY_GUCS: "false"
+      PGRST_DB_MAX_ROWS: "1000" # same row cap as the hosted Supabase API
+      PGRST_DB_CHANNEL_ENABLED: "true" # NOTIFY pgrst, 'reload schema' works after re-migrating
+      PGRST_ADMIN_SERVER_PORT: "3001"
+      PGRST_LOG_LEVEL: warn
+    ports:
+      - "127.0.0.1:55433:3000"
+    networks: [localstack]
+
+  proxy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [postgrest]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    ports:
+      - "127.0.0.1:55434:55434"
+    networks: [localstack]
+
+networks:
+  localstack:
+    external: true
+    name: gestelit-localstack
