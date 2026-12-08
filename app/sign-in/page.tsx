@@ -11,21 +11,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import Link from "next/link";
 import { usePortal } from "@/contexts/PortalContext";
-
-function errorLabel(code: string) {
-  const labels: Record<string, string> = {
-    EMAIL_PASSWORD_REQUIRED: "צריך למלא אימייל וסיסמה",
-    INVALID_EMAIL_OR_PASSWORD: "האימייל או הסיסמה לא נכונים",
-    SALES_LOGIN_FAILED: "לא הצלחנו להתחבר. נסו שוב.",
-    SALES_LOGIN_RATE_LIMITED:
-      "היו יותר מדי ניסיונות כניסה. חכו כמה דקות ונסו שוב.",
-    AUTHORIZATION_UNAVAILABLE:
-      "לא הצלחנו לבדוק את ההרשאות כרגע. נסו שוב בעוד רגע.",
-    SALES_AUTHORIZATION_UNAVAILABLE:
-      "מערכת ההרשאות לא זמינה כרגע. נסו שוב בעוד כמה דקות.",
-  };
-  return labels[code] ?? "לא הצלחנו להתחבר כרגע. נסו שוב.";
-}
+import { readJsonResponse } from "@/lib/utils/safe-json";
+import {
+  describeLoginFailure,
+  LOGIN_NETWORK_ERROR,
+} from "@/lib/auth/login-errors";
+import { resolvePostLoginPath } from "@/lib/auth/next-path";
+import { PORTAL_ROLES, type PortalRole } from "@/lib/auth/portal-policy";
 
 export default function SignInPage() {
   const router = useRouter();
@@ -45,26 +37,44 @@ export default function SignInPage() {
     event.preventDefault();
     setIsSubmitting(true);
     setError(null);
+    let response: Response;
     try {
-      const r = await fetch("/api/auth/login", {
+      response = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, password }),
       });
-      const d = await r.json();
-      if (!r.ok) throw Error(d.error);
-      localStorage.removeItem("isAdmin");
+    } catch {
+      setError(LOGIN_NETWORK_ERROR);
+      setIsSubmitting(false);
+      return;
+    }
+    try {
+      const result = await readJsonResponse(response);
+      const redirectTo = result.data?.redirectTo;
+      if (!result.ok || result.nonJson || typeof redirectTo !== "string") {
+        setError(describeLoginFailure(result));
+        return;
+      }
+      const role = (result.data?.user as { portal_role?: unknown } | undefined)
+        ?.portal_role;
+      const destination = PORTAL_ROLES.includes(role as PortalRole)
+        ? resolvePostLoginPath(
+            new URLSearchParams(window.location.search).get("next"),
+            role as PortalRole,
+            redirectTo,
+          )
+        : redirectTo;
+      try {
+        localStorage.removeItem("isAdmin");
+      } catch {
+        // Storage may be blocked; the flag is only a UI hint.
+      }
       await refresh();
-      router.replace(d.redirectTo);
+      router.replace(destination);
       router.refresh();
-    } catch (loginError) {
-      setError(
-        errorLabel(
-          loginError instanceof Error
-            ? loginError.message
-            : "SALES_LOGIN_FAILED",
-        ),
-      );
+    } catch {
+      setError("לא הצלחנו להתחבר כרגע. נסו שוב.");
     } finally {
       setIsSubmitting(false);
     }
@@ -150,8 +160,14 @@ export default function SignInPage() {
               הצגת סיסמה
             </label>
             {error ? (
-              <div className="rounded-xl border border-red-500/30 bg-red-50 p-3 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-200">
-                {error}
+              <div
+                role="alert"
+                className="rounded-xl border border-red-500/30 bg-red-50 p-3 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-200"
+              >
+                <p>{error}</p>
+                <Link href="/status" className="mt-1 inline-block underline">
+                  בדיקת מצב החיבור
+                </Link>
               </div>
             ) : null}
 
