@@ -25,7 +25,8 @@ WITH params AS (
  SELECT source_table,supports_full_snapshot,known_gap FROM public.bina_source_contracts
 ), inv_all AS MATERIALIZED (
  SELECT l.* FROM public.mart_procurement_invoice_lines l,params p
- WHERE p.ok AND (p.s='' OR strpos(lower(COALESCE(l.item_code,'')||' '||COALESCE(l.item_name,'')||' '||COALESCE(l.supplier_name,'')),p.s)>0)
+ WHERE p.ok AND (l.invoice_at IS NULL OR (l.invoice_at>=p.f AND l.invoice_at<p.t+1))
+ AND (p.s='' OR strpos(lower(COALESCE(l.item_code,'')||' '||COALESCE(l.item_name,'')||' '||COALESCE(l.supplier_name,'')),p.s)>0)
  AND (NULLIF(NULLIF(btrim(l.item_code),''),'_') IS NOT NULL
    OR COALESCE(l.quantity,0)<>0 OR COALESCE(l.unit_price,0)<>0 OR COALESCE(l.line_amount,0)<>0)
 ), inv AS (
@@ -48,7 +49,8 @@ WITH params AS (
  WHERE p.ok AND (p.s='' OR strpos(lower(COALESCE(r.item_code,'')||' '||COALESCE(r.item_name,'')||' '||COALESCE(r.supplier_name,'')),p.s)>0)
 ), rcpt_all AS MATERIALIZED (
  SELECT g.* FROM public.stg_bina_goods_receipts g,params p
- WHERE p.ok AND (p.s='' OR strpos(lower(COALESCE(g.supplier_name,'')),p.s)>0)
+ WHERE p.ok AND (g.receipt_at IS NULL OR (g.receipt_at>=p.f AND g.receipt_at<p.t+1))
+ AND (p.s='' OR strpos(lower(COALESCE(g.supplier_name,'')),p.s)>0)
 ), rcpt AS (
  SELECT
   count(*) FILTER(WHERE g.receipt_at>=p.f AND g.receipt_at<p.t+1) n,
