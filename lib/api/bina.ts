@@ -32,7 +32,7 @@ export async function fetchBinaOverviewApi() {
   return handleResponse(await fetch("/api/admin/bina/overview", adminInit()));
 }
 
-export async function fetchBinaWorkOrdersApi(params?: { search?: string; limit?: number; offset?: number; history?: "all"; incoming?: boolean }) {
+export async function fetchBinaWorkOrdersApi(params?: { search?: string; limit?: number; offset?: number; history?: "all"; incoming?: boolean; status?: "all" }) {
   return handleResponse(await fetch(withParams("/api/admin/bina/work-orders", params), adminInit()));
 }
 
@@ -52,6 +52,8 @@ export async function importBinaWorkOrderApi(
     dryRun?: boolean;
     previewHash?: string;
     readinessConfirmed?: boolean;
+    /** "YYYY-MM-DD" release start (Israel); empty = release now. */
+    release_date?: string | null;
   },
 ) {
   return handleResponse(await fetch(`/api/admin/bina/work-orders/${encodeURIComponent(binaId)}/import`, adminInit({

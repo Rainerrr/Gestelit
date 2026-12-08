@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { importBinaWorkOrderToGestelit } from "@/lib/data/bina";
+import { normalizeReleaseDate } from "@/lib/data/job-release";
 import { requireBinaAdmin, routeError } from "../../../_route-utils";
 
 export const dynamic = "force-dynamic";
@@ -9,7 +10,14 @@ export async function POST(request: Request, context: { params: Promise<{ binaId
     await requireBinaAdmin(request);
     const { binaId } = await context.params;
     const body = await request.json().catch(() => ({}));
+    let releaseAt: string | null;
+    try {
+      releaseAt = normalizeReleaseDate(typeof body?.release_date === "string" ? body.release_date : null);
+    } catch {
+      return NextResponse.json({ error: "INVALID_RELEASE_DATE" }, { status: 400 });
+    }
     const payload = {
+      releaseAt,
       pipeline_preset_id: typeof body?.pipeline_preset_id === "string" ? body.pipeline_preset_id : null,
       station_ids: Array.isArray(body?.station_ids) ? body.station_ids.filter((id: unknown) => typeof id === "string") : [],
       dryRun: body?.dryRun !== false,

@@ -1,4 +1,6 @@
 import { BINA_OPERATIONAL_START } from "@/lib/bina/operational-scope";
+import { BINA_CLOSED_STATUS_ALTERNATION } from "@/lib/bina/work-order-state";
+import { buildReleaseMaterials, RELEASE_FILES_STATE, type ReleaseFilesState, type ReleaseMaterial } from "@/lib/bina/release-materials";
 import { createServiceSupabase } from "@/lib/supabase/client";
 import type { Job, JobItemWithDetails } from "@/lib/types";
 
@@ -152,6 +154,10 @@ export type BinaWorkOrderDetail = {
   relatedDeliveries: BinaDeliveryRow[];
   relatedFinance: BinaFinanceRow[];
   relatedSales: BinaSalesRow[];
+  /** Release preview (P1c): PKA material rows joined with its open purchase requests. */
+  materials: ReleaseMaterial[];
+  /** Release preview (P1c): files are not linked yet (Q9). */
+  files: ReleaseFilesState;
   routeSummary: {
     sourceTables: string[];
     machineNames: string[];
@@ -447,6 +453,8 @@ export type BinaImportPayload = {
   previewHash?: string;
   readinessConfirmed?: boolean;
   created_by?: string;
+  /** jobs.release_at for the new job (already normalised); null = released now. */
+  releaseAt?: string | null;
 };
 
 export type BinaImportResult = {
@@ -1061,7 +1069,7 @@ export async function fetchBinaWorkOrderDecisions(params: PageParams = {}) {
   return { rows: (data ?? []) as unknown as BinaWorkOrderDecisionFact[], count: count ?? 0 };
 }
 
-export async function fetchBinaWorkOrders(params: PageParams & { dateFrom?: string; incomingOnly?: boolean } = {}) {
+export async function fetchBinaWorkOrders(params: PageParams & { dateFrom?: string; incomingOnly?: boolean; openOnly?: boolean } = {}) {
   const supabase = createServiceSupabase();
   const limit = clampLimit(params.limit);
   const offset = Math.max(0, params.offset ?? 0);
@@ -1076,6 +1084,8 @@ export async function fetchBinaWorkOrders(params: PageParams & { dateFrom?: stri
     .range(offset, offset + limit - 1);
 
   if (params.dateFrom) query = query.gte("received_at", `${params.dateFrom}T00:00:00+02:00`);
+  // Same shipped/cancelled/closed rule as the operational SQL lists (lib/bina/work-order-state.ts).
+  if (params.openOnly) query = query.or(`status_text.is.null,status_text.not.imatch.${BINA_CLOSED_STATUS_ALTERNATION}`);
 
   if (pattern) {
     const numericSearch = normalizeNumber(params.search);
@@ -1106,7 +1116,7 @@ export async function fetchBinaWorkOrderDetail(binaId: string): Promise<BinaWork
 
   const sourceDecision = decision as unknown as BinaWorkOrderDecisionFact | null;
   let order = sourceDecision?.blocker_type === "missing_import" && !sourceDecision.gestelit_job_id
-    ? { ...sourceDecision, blocker_type: "new_candidate", priority_score: 0, next_action_reason: "לבחירתכם: בדקו פרטים, קבצים וחומרים ובחרו רצף תחנות לפני פתיחת עבודה. פק״ע שטרם נפתחה אינה חריגה." }
+    ? { ...sourceDecision, blocker_type: "new_candidate", priority_score: 0, next_action_reason: "לבחירתכם: בדקו פרטים, קבצים וחומרים ובחרו מסלול תחנות לפני שחרור לרצפה. פק״ע שטרם שוחררה אינה חריגה." }
     : sourceDecision;
   // BINA operation rows and the reviewed MES route are different sources.
   // A manually configured job must not be declared route-less because BINA has no operations.
@@ -1154,6 +1164,8 @@ export async function fetchBinaWorkOrderDetail(binaId: string): Promise<BinaWork
     relatedDeliveries: deliveriesResult.rows,
     relatedFinance: financeResult.rows,
     relatedSales: salesResult.rows,
+    materials: buildReleaseMaterials((productionRows ?? []) as unknown as BinaProductionRow[], purchasingResult.rows),
+    files: RELEASE_FILES_STATE,
     routeSummary: {
       sourceTables: Array.isArray(order?.route_source_tables) ? order.route_source_tables : [],
       machineNames: Array.isArray(order?.route_machine_names) ? order.route_machine_names : [],
@@ -1717,6 +1729,7 @@ export async function importBinaWorkOrderToGestelit(
     p_preview_hash: payload.previewHash ?? null,
     p_commit: payload.dryRun === false,
     p_readiness_confirmed: payload.readinessConfirmed === true,
+    p_release_at: payload.releaseAt ?? null,
   });
   if (error) throw new Error(error.message);
   return data as BinaImportResult;
