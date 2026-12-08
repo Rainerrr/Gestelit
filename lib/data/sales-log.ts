@@ -133,6 +133,9 @@ export type SalesClientProfile = {
     binaCrmHistory: "not_connected";
     binaCommercialHistory: "partial_sync";
     visibleScope: "personal" | "team";
+    /** Earliest synced customer invoice / delivery note, so the screen can say "חשבוניות מ-<date>". */
+    invoicesFrom?: string | null;
+    deliveriesFrom?: string | null;
   };
   activities: {
     rows: SalesActivityLog[];
@@ -872,11 +875,13 @@ export async function fetchSalesClientProfile(input: {
     ? deliveryQuery.eq("customer_code", client.customer_code)
     : deliveryQuery.eq("customer_name", client.customer_name);
 
-  const [activitiesResult, touchResult, invoiceResult, deliveryResult] = await Promise.all([
+  const [activitiesResult, touchResult, invoiceResult, deliveryResult, invoiceCoverage, deliveryCoverage] = await Promise.all([
     activityQuery,
     latestTouchQuery,
     invoiceQuery,
     deliveryQuery,
+    supabase.from("bina_projection_customer_invoice_headers").select("invoice_at").not("invoice_at", "is", null).order("invoice_at", { ascending: true }).limit(1),
+    supabase.from("bina_projection_deliveries").select("delivery_at").not("delivery_at", "is", null).order("delivery_at", { ascending: true }).limit(1),
   ]);
   if (activitiesResult.error) throw new Error(activitiesResult.error.message);
   if (touchResult.error) throw new Error(touchResult.error.message);
@@ -915,6 +920,9 @@ export async function fetchSalesClientProfile(input: {
       binaCrmHistory: "not_connected",
       binaCommercialHistory: "partial_sync",
       visibleScope: input.canViewTeam ? "team" : "personal",
+      // Coverage dates are best effort: a failed lookup leaves the wording generic.
+      invoicesFrom: invoiceCoverage.error ? null : (invoiceCoverage.data?.[0]?.invoice_at ?? null),
+      deliveriesFrom: deliveryCoverage.error ? null : (deliveryCoverage.data?.[0]?.delivery_at ?? null),
     },
     activities: {
       rows: await attachSalesAttachments((activitiesResult.data ?? []) as SalesActivityLog[]),

@@ -20,9 +20,14 @@ export async function GET(request: Request) {
     if (pattern) query = query.or(`customer_name.ilike.${pattern},customer_code.eq.${normalizeSalesInteger(search) ?? -1},account_manager.ilike.${pattern}`);
     if (owner === "unassigned") query = query.is("account_manager_sales_user_id", null);
     else if (owner) query = query.eq("account_manager_sales_user_id", owner);
-    const [customers, users] = await Promise.all([query, db.from("sales_users").select("id,full_name").eq("is_active", true).order("full_name")]);
+    const [customers, users, unassigned] = await Promise.all([
+      query,
+      db.from("sales_users").select("id,full_name").eq("is_active", true).order("full_name"),
+      // Customers no rep can see until an owner is assigned (S2 coverage banner).
+      db.from("sales_customer_directory").select("client_ref", { count: "exact", head: true }).is("account_manager_sales_user_id", null),
+    ]);
     if (customers.error || users.error) throw new Error("SALES_CUSTOMERS_FAILED");
-    return NextResponse.json({ rows: customers.data, count: customers.count, users: users.data });
+    return NextResponse.json({ rows: customers.data, count: customers.count, users: users.data, unassignedCount: unassigned.error ? null : unassigned.count ?? 0 });
   } catch (error) { return salesRouteError(error); }
 }
 export async function POST(request: Request) {

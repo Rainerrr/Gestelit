@@ -61,10 +61,13 @@ export function SalesAiAssistant() {
             message,
             history,
             context: { ...context, ...published, filters },
+            // No explicit choice = server default: managers get the whole team, reps their own.
             scope:
-              filters.scope === "team" || pathname.includes("/team")
-                ? "team"
-                : "personal",
+              filters.scope === "personal"
+                ? "personal"
+                : filters.scope === "team" || pathname.includes("/team")
+                  ? "team"
+                  : undefined,
             dateFrom: filters.dateFrom,
             dateTo: filters.dateTo,
           },
