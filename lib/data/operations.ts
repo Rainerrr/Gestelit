@@ -2,32 +2,77 @@ import { cachedFor } from "@/lib/server/memory-cache";
 import {describeRowTimestamps} from "@/lib/ai/query/row-timestamps";
 import { createServiceSupabase } from "@/lib/supabase/client";
 import { compactDate } from "@/lib/calendar";
+import { resolveProcurementRange } from "@/lib/procurement/range";
+import { parseSupplierRoleFilter, type SupplierRole } from "@/lib/procurement/supplier-roles";
+function validProcurementRange(from: string, to: string) {
+  return Boolean(compactDate(from) && compactDate(to) && from <= to && Date.parse(to) - Date.parse(from) <= 3660 * 86400000);
+}
 export async function fetchProcurementAnalysis(
-  input: { from?: string; to?: string; search?: string } = {},
+  input: { from?: string; to?: string; search?: string; supplierCode?: number; supplierRole?: SupplierRole | "unassigned" } = {},
 ) {
-  const to = input.to || new Date().toISOString().slice(0, 10);
-  const start = new Date(to);
-  start.setUTCMonth(start.getUTCMonth() - 24);
-  const from = input.from || start.toISOString().slice(0, 10);
-  if (
-    !compactDate(from) ||
-    !compactDate(to) ||
-    from > to ||
-    Date.parse(to) - Date.parse(from) > 3660 * 86400000
-  )
-    throw Error("INVALID_DATE_RANGE");
+  const range = resolveProcurementRange(input);
+  const { from, to } = range;
+  if (!validProcurementRange(from, to)) throw Error("INVALID_DATE_RANGE");
+  const supplierCode = input.supplierCode;
+  if (supplierCode !== undefined && (!Number.isInteger(supplierCode) || supplierCode <= 0)) throw Error("INVALID_SUPPLIER_CODE");
+  const supplierRole = parseSupplierRoleFilter(input.supplierRole);
   const search = (input.search ?? "").trim().slice(0, 150);
   // Shared by the admin screen and AI; no user-scoped sales data is cached here.
-  return cachedFor(`bina:procurement:${JSON.stringify([from, to, search])}`, 60_000, async () => {
+  return cachedFor(`bina:procurement:${JSON.stringify([from, to, search, supplierCode ?? null, supplierRole ?? null])}`, 60_000, async () => {
     const { data, error } = await createServiceSupabase().rpc("get_procurement_analysis", {
       date_from: from, date_to: to, search_text: search,
+      filter_supplier_code: supplierCode ?? null, filter_supplier_role: supplierRole ?? null,
     }).abortSignal(AbortSignal.timeout(20000));
     if (error || !data) throw Error("PROCUREMENT_UNAVAILABLE");
     return Object.assign(describeRowTimestamps(data), {
-      appliedFilters: { from, to, search },
+      appliedFilters: { from, to, search, ...(supplierCode ? { supplierCode } : {}), ...(supplierRole ? { supplierRole } : {}) },
+      range,
       countScope: "sourceRows and all coverage counts apply ONLY to appliedFilters. A specific item/supplier search is not a total for the whole screen or company.",
       lineCountMeaning: "coverage.matchedInvoiceLines is the count BEFORE annotation exclusion. sourceRows is the included purchase count AFTER exclusion. matchedInvoiceLines = sourceRows + coverage.excludedNonFinancialLines. This expected difference is NOT a discrepancy, sync gap or lost purchases.",
+      invoiceCountMeaning: "invoice_count / invoiceCount = distinct supplier invoices (invoice number + work year + supplier). line_count and sourceRows count invoice LINES, never invoices.",
       queryRetrievedAt: new Date().toISOString(), cacheMaxAgeSeconds: 60 });
+  });
+}
+export type ProcurementCheckMeasure =
+  | { status: "measured"; missing: number; total: number; pct: number | null }
+  | { status: "not_mapped" | "not_on_grain" };
+export type ProcurementCheckGrain = {
+  grain: string;
+  grainLabel: string;
+  sourceTables: string[];
+  status: "synced" | "synced_unmapped" | "not_synced";
+  rows: number | null;
+  undatedRows: number | null;
+  dateFilterApplied: boolean;
+  searchApplied: string;
+  firstDate: string | null;
+  lastDate: string | null;
+  latestSync: string | null;
+  recentWindowSample: boolean | null;
+  knownGap: string | null;
+  missing: Record<"unit" | "quantity" | "supplier" | "date" | "currency", ProcurementCheckMeasure>;
+};
+export type ProcurementDataCheck = {
+  from: string;
+  to: string;
+  search: string;
+  valid: boolean;
+  generatedAt: string;
+  rules: Record<string, string>;
+  grains: ProcurementCheckGrain[];
+};
+/** Plan 3.1 (R3): deterministic coverage per grain, shared by the screen button and the AI tool. */
+export async function fetchProcurementDataCheck(input: { from?: string; to?: string; search?: string } = {}) {
+  const range = resolveProcurementRange(input);
+  const { from, to } = range;
+  if (!validProcurementRange(from, to)) throw Error("INVALID_DATE_RANGE");
+  const search = (input.search ?? "").trim().slice(0, 150);
+  return cachedFor(`bina:procurement-check:${JSON.stringify([from, to, search])}`, 60_000, async () => {
+    const { data, error } = await createServiceSupabase().rpc("get_procurement_data_check", {
+      date_from: from, date_to: to, search_text: search,
+    }).abortSignal(AbortSignal.timeout(20000));
+    if (error || !data) throw Error("PROCUREMENT_CHECK_UNAVAILABLE");
+    return { ...(data as ProcurementDataCheck), range, appliedFilters: { from, to, search } };
   });
 }
 export function validateOperationTask(body: Record<string, unknown>) {

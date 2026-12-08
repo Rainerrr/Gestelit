@@ -26,7 +26,10 @@ export function canUseAdminApi(role: PortalRole, request: Request) {
   if (role !== "purchasing") return false;
   const url = new URL(request.url);
   if (request.method === "GET" && url.pathname === "/api/admin/operations")
-    return url.searchParams.get("view") === "procurement";
+    return (
+      url.searchParams.get("view") === "procurement" ||
+      url.searchParams.get("view") === "procurement-check"
+    );
   if (request.method === "POST" && url.pathname === "/api/admin/ai/chat")
     return true;
   return (
@@ -39,6 +42,7 @@ export function canUseAdminApi(role: PortalRole, request: Request) {
 export const PURCHASING_AI_TOOLS = new Set([
   "get_procurement_analysis",
   "query_analytics",
+  "get_procurement_data_check",
 ]);
 export function canUseAiTool(
   role: PortalRole,
