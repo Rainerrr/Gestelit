@@ -12,6 +12,8 @@ import { Input } from "@/components/ui/input";
 import { defaultProcurementRange } from "@/lib/procurement/range";
 import { ProcurementDataCheckButton } from "./_components/procurement-data-check";
 import { SupplierRolesEditor } from "./_components/supplier-roles-editor";
+import { ImportFilesTab } from "./_components/import-files-tab";
+import { PaperTab } from "./_components/paper-tab";
 type Row = Record<string, string | number | boolean | null>;
 type Workspace = {
   tasks: Row[];
@@ -93,12 +95,23 @@ export default function OperationsPage({
     to,
     search,
   }).toString();
+  const [paperFilters, setPaperFilters] = useState<Record<string, string>>({});
   useAssistantScreenContext({
-    filters: { dateFrom: from, dateTo: to, search },
+    // Each tab publishes only its own filters (the paper tab has its own range).
+    filters:
+      tab === "paper"
+        ? paperFilters
+        : tab === "imports"
+          ? {}
+          : { dateFrom: from, dateTo: to, search },
     selectedEntity: { section: tab },
   });
   const load = useCallback(
     async (signal: AbortSignal) => {
+      if (tab === "paper" || tab === "imports") {
+        setBusy(false); // these tabs load their own data
+        return;
+      }
       setBusy(true);
       try {
         const r = await fetch(
@@ -220,6 +233,8 @@ export default function OperationsPage({
         activeTab: (
           {
             procurement: "ניתוח רכש",
+            paper: "נייר",
+            imports: "תיקי ייבוא",
             capabilities: "ספקי משנה ומחירונים",
             tasks: "משימות הנהלה",
           } as Record<string, string>
@@ -231,14 +246,16 @@ export default function OperationsPage({
         <div className="flex flex-wrap gap-2">
           {[
             ["procurement", "ניתוח רכש"],
+            ["paper", "נייר"],
+            ["imports", "תיקי ייבוא"],
             ["capabilities", "ספקי משנה ומחירונים"],
             ["tasks", "משימות הנהלה"],
           ]
-            .filter(([key]) => !purchasingOnly || key === "procurement")
+            .filter(([key]) => !purchasingOnly || ["procurement", "paper", "imports"].includes(key))
             .map(([key, label]) => (
               <Button
                 key={key}
-                variant={tab === key ? "default" : "outline"}
+                variant={tab === key ? "secondary" : "outline"}
                 onClick={() => {
                   setTab(key);
                   setMessage("");
@@ -372,6 +389,8 @@ export default function OperationsPage({
             )}
           </>
         )}
+        {tab === "paper" && <PaperTab onContext={setPaperFilters} />}
+        {tab === "imports" && <ImportFilesTab />}
         {tab === "tasks" && (
           <>
             <Card className="space-y-4 p-5">

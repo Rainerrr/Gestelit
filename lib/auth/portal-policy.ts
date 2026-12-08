@@ -38,6 +38,10 @@ export function canUseAdminApi(role: PortalRole, request: Request) {
     );
   if (request.method === "POST" && url.pathname === "/api/admin/ai/chat")
     return true;
+  // Import files / landed cost: the only purchasing WRITE (audited in save_import_file).
+  if (url.pathname === "/api/admin/imports")
+    return request.method === "GET" || request.method === "POST";
+  if (url.pathname === "/api/admin/paper") return request.method === "GET";
   return (
     request.method === "GET" &&
     /^\/api\/admin\/ai\/(sessions(?:\/[0-9a-f-]+)?|saved-questions)$/.test(
@@ -49,6 +53,8 @@ export const PURCHASING_AI_TOOLS = new Set([
   "get_procurement_analysis",
   "query_analytics",
   "get_procurement_data_check",
+  "get_landed_costs",
+  "get_paper_analysis",
 ]);
 export function canUseAiTool(
   role: PortalRole,

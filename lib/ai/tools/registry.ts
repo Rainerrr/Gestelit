@@ -1,5 +1,9 @@
 import type { AiToolResult } from "@/lib/ai/tools/bina-tools";
 import { procurementAiTools } from "@/lib/ai/tools/procurement-tools";
+import {
+  procurementExtraToolDefinitions,
+  runProcurementExtraTool,
+} from "@/lib/ai/tools/procurement-extra-tools";
 
 /**
  * Extension registry for admin/purchasing AI tools.
@@ -24,7 +28,11 @@ export type AiToolExtension = {
 
 export const aiToolExtensions: AiToolExtension[] = [
   ...procurementAiTools,
-  // [p3-landed-paper] register landed-cost / paper tools here, e.g. ...landedPaperAiTools,
+  // p3-landed-paper: landed cost (get_landed_costs) and paper (get_paper_analysis).
+  ...procurementExtraToolDefinitions.map((definition) => ({
+    definition,
+    run: (args: Record<string, unknown>) => runProcurementExtraTool(definition.name, args),
+  })),
 ];
 
 export function findAiToolExtension(name: string) {
