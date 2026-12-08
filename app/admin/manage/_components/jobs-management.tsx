@@ -39,6 +39,7 @@ import {
   fetchJobItemsAdminApi,
   type JobDeletionInfo,
 } from "@/lib/api/admin-management";
+import { JobReleaseControls, JobStatusMarkers } from "@/components/admin/job-release-status";
 import { differenceInDays, format } from "date-fns";
 import { he } from "date-fns/locale";
 
@@ -414,6 +415,7 @@ export const JobsManagement = ({
                   {jobWithStats.job.customer_name}
                 </p>
               )}
+              <JobStatusMarkers job={jobWithStats} />
             </div>
           </div>
 
@@ -615,6 +617,7 @@ export const JobsManagement = ({
               {jobWithStats.job.customer_name}
             </p>
           )}
+          <JobStatusMarkers job={jobWithStats} />
 
           {/* Progress Bar */}
           {progressPercent !== null && (
@@ -649,6 +652,9 @@ export const JobsManagement = ({
                 <p className="text-sm text-foreground/70 font-mono">{jobWithStats.job.description}</p>
               </div>
             )}
+
+            {/* Release start date and BINA date-change decision (plan 2.2 / 2.3) */}
+            {!readOnly && <JobReleaseControls job={jobWithStats} onSaved={onRefresh} />}
 
             {/* Action buttons row */}
             <div className="flex items-center mb-4">
@@ -948,7 +954,7 @@ export const JobsManagement = ({
                 {readOnly ? "אין עבודות שהושלמו" : "אין עבודות להצגה"}
               </p>
               <p className="text-sm mt-1">
-                {readOnly ? "עבודות שיושלמו יופיעו כאן" : "התחל ביצירת עבודה חדשה"}
+                {readOnly ? "עבודות שיושלמו יופיעו כאן" : "שחררו פק״ע מ-BINA כדי שתופיע כאן"}
               </p>
             </div>
           </div>
