@@ -15,6 +15,7 @@ import {
 import { GestelitLogo } from "@/components/brand/gestelit-logo";
 import { ThemeToggle } from "@/components/theme/theme-toggle";
 import { SalesAiAssistant } from "./sales-assistant-workspace";
+import { SalesNotificationsBell } from "@/components/sales/sales-notifications-bell";
 
 const items = [
   { href: "/sales/dashboard", label: "היום שלי", icon: BarChart3 },
@@ -66,7 +67,10 @@ export function SalesShell({ children }: { children: ReactNode }) {
           </nav>
           <div className="flex items-center justify-between border-t border-border p-4 text-xs text-muted-foreground">
             <Link href="/account">החשבון שלי</Link>
-            <ThemeToggle />
+            <div className="flex items-center gap-1">
+              <SalesNotificationsBell />
+              <ThemeToggle />
+            </div>
           </div>
         </aside>
         <div className="min-w-0 flex-1">
@@ -86,6 +90,7 @@ export function SalesShell({ children }: { children: ReactNode }) {
             <Link className="whitespace-nowrap" href="/sales/dashboard">
               היום שלי
             </Link>
+            <SalesNotificationsBell className="-my-2 mr-auto shrink-0" />
           </nav>
           {children}
         </div>
