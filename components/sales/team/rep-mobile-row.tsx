@@ -8,8 +8,9 @@ import { count } from "@/lib/sales/format";
 import { activityHref, type MetricKey, type TeamColumns, type TeamPeriod, type TeamRep } from "./use-team-data";
 
 /**
- * Phone rep row (spec §4.8 phone, 72px): the name line links to the rep's activity; under it
- * "52 פעילויות · 8 הצעות · 3 נסגרו · 3 באיחור●", each number its own tap target (≥44px high).
+ * Phone rep row (spec §4.8 phone, 64–76px): the name line links to the rep's activity; under it
+ * "52 פעילויות · 8 הצעות · 3 נסגרו · 3 באיחור●", each number its own tap target (≥44px high). The numbers line
+ * tucks 8px under the name line (only its links take taps there), so the row is 76px with the two lines close.
  */
 
 type Part = { metric: MetricKey; noun: string; value: number | null };
@@ -25,18 +26,18 @@ export function RepMobileRow({ rep, period, columns }: { rep: TeamRep; period: T
   ];
 
   const name = rep.id ? (
-    <Link href={activityHref(period, rep.id)} className={cn("flex min-h-10 items-center justify-between gap-2", tokens.focusRing)}>
+    <Link href={activityHref(period, rep.id)} className={cn("flex min-h-10 items-end justify-between gap-2 pb-0.5", tokens.focusRing)}>
       <span className="truncate text-[15px] font-medium">{rep.name}</span>
       <ChevronLeft className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
     </Link>
   ) : (
-    <span className="flex min-h-10 items-center truncate text-[15px] font-medium">{rep.name}</span>
+    <span className="flex min-h-10 items-end truncate pb-0.5 text-[15px] font-medium">{rep.name}</span>
   );
 
   return (
-    <div className="min-h-[72px] px-3 py-0.5">
+    <div className="min-h-[72px] px-3">
       {name}
-      <p className="flex flex-wrap items-center gap-x-1 text-[13px] text-muted-foreground">
+      <p className="pointer-events-none relative -mt-2 flex flex-wrap items-center gap-x-1 text-[13px] text-muted-foreground">
         {parts.map((part, index) => {
           const late = part.metric === "overdue" && (part.value ?? 0) > 0;
           const text = (
@@ -53,7 +54,7 @@ export function RepMobileRow({ rep, period, columns }: { rep: TeamRep; period: T
                 <Link
                   href={activityHref(period, rep.id, part.metric)}
                   aria-label={`${count(part.value)} ${part.noun} של ${rep.name}`}
-                  className={cn("inline-flex min-h-11 items-center gap-1 underline-offset-2 hover:underline", tokens.focusRing)}
+                  className={cn("pointer-events-auto inline-flex min-h-11 items-center gap-1 underline-offset-2 hover:underline", tokens.focusRing)}
                 >
                   {text}
                 </Link>

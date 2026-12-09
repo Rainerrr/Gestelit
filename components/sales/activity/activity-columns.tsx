@@ -7,22 +7,23 @@ import { ActivityDate, CallbackDate, CustomerLink, StatusCell, ownerSubline } fr
 
 /**
  * Desktop columns of /sales/activity (spec §4.5), start → end:
- * תאריך 96 · לקוח + owner subline 180 · מהות 88 · מצב 104 · הערה (flex, min 200) · חזרה 80 (≥xl, else in the
+ * תאריך 104 · לקוח + owner subline 172 · מהות 88 · מצב 104 · הערה (flex, min 200) · חזרה 80 (≥xl, else in the
  * expanded row) · רושם 104 (not in "רשמתי אני"). Fits 1093px at 125% zoom: fixed 572 + note ≥240 within ~812.
+ * תאריך is 104 so the widest label ("אתמול 15:15", "30.11 15:15", ~75px at 13px) fits in full beside 24px padding.
  */
 export function activityColumns({ showLogger }: { showLogger: boolean }): DataColumn<ActivityView>[] {
   const columns: DataColumn<ActivityView>[] = [
     {
       key: "at",
       header: "תאריך",
-      width: 96,
+      width: 104,
       sortable: true,
-      cell: (row) => <span className="text-[13px] text-muted-foreground"><ActivityDate at={row.at} /></span>,
+      cell: (row) => <span className="whitespace-nowrap text-[13px] text-muted-foreground"><ActivityDate at={row.at} /></span>,
     },
     {
       key: "customer",
       header: "לקוח",
-      width: 180,
+      width: 172,
       cell: (row) => {
         const subline = ownerSubline(row);
         return (
@@ -44,7 +45,8 @@ export function activityColumns({ showLogger }: { showLogger: boolean }): DataCo
       key: "note",
       header: "הערה",
       // table-fixed: the flexible column takes the rest (≥240px at the 1093px floor with the widths above).
-      cell: (row) => <span className="block truncate">{row.note || <span className="text-muted-foreground">—</span>}</span>,
+      // data-activity-note: the expanded row repeats the note only when this cell truncates it.
+      cell: (row) => <span data-activity-note className="block truncate">{row.note || <span className="text-muted-foreground">—</span>}</span>,
     },
     {
       key: "callback",

@@ -76,8 +76,8 @@ export function relative(value: DateInput, now: Date = new Date()) {
   if (diff === 0) return p.dateOnly ? "היום" : `היום ${p.hh}:${p.mm}`;
   if (diff === -1) return p.dateOnly ? "אתמול" : `אתמול ${p.hh}:${p.mm}`;
   if (diff === 1) return "מחר";
-  if (diff < 0 && diff > -7) return `לפני ${-diff} ימים`;
-  if (diff > 0 && diff < 7) return `בעוד ${diff} ימים`;
+  if (diff < 0 && diff > -7) return `לפני ${daysText(-diff)}`;
+  if (diff > 0 && diff < 7) return `בעוד ${daysText(diff)}`;
   return date(value);
 }
 
@@ -88,11 +88,46 @@ export function since(value: DateInput, now: Date = new Date()) {
   const days = -diff;
   if (days <= 0) return "היום";
   if (days === 1) return "אתמול";
-  if (days < 14) return `${days} ימים`;
-  if (days < 60) return `${Math.floor(days / 7)} שבועות`;
-  if (days < 730) return `${Math.floor(days / 30)} חודשים`;
-  return `${Math.floor(days / 365)} שנים`;
+  if (days < 14) return daysText(days);
+  if (days < 60) return weeksText(Math.floor(days / 7));
+  if (days < 730) return monthsText(Math.floor(days / 30));
+  return yearsText(Math.floor(days / 365));
 }
+
+/* ---------- Hebrew counts (number agreement) ---------- */
+
+type CountForms = { one: string; two?: string; many: string };
+
+/**
+ * Count + noun with Hebrew number agreement: 1 → `one` ("יום אחד"), 2 → `two` when the noun has a dual
+ * ("יומיים"), otherwise "{n} {many}". Zero is the caller's wording ("היום", "אין תוצאות"); here it is "0 {many}".
+ */
+export function countNoun(n: number, forms: CountForms) {
+  if (n === 1) return forms.one;
+  if (n === 2 && forms.two) return forms.two;
+  return `${count(n)} ${forms.many}`;
+}
+
+/** "יום אחד" · "יומיים" · "5 ימים". */
+export const daysText = (n: number) => countNoun(n, { one: "יום אחד", two: "יומיים", many: "ימים" });
+/** "שבוע" · "שבועיים" · "3 שבועות". */
+export const weeksText = (n: number) => countNoun(n, { one: "שבוע", two: "שבועיים", many: "שבועות" });
+/** "חודש" · "חודשיים" · "4 חודשים". */
+export const monthsText = (n: number) => countNoun(n, { one: "חודש", two: "חודשיים", many: "חודשים" });
+/** "שנה" · "שנתיים" · "3 שנים". */
+export const yearsText = (n: number) => countNoun(n, { one: "שנה", two: "שנתיים", many: "שנים" });
+
+/**
+ * Days since something happened, for "{x} בלי תשובה" / "נשלחה לפני {x}" lines: 0 → "היום", 1 → "יום אחד",
+ * 2 → "יומיים", n → "n ימים". Negative or unknown → null.
+ */
+export function daysAgoText(days: number | null | undefined) {
+  if (days === null || days === undefined || !Number.isFinite(days) || days < 0) return null;
+  return days === 0 ? "היום" : daysText(Math.floor(days));
+}
+
+/** "תוצאה אחת" · "12 תוצאות". */
+export const resultsText = (n: number) => countNoun(n, { one: "תוצאה אחת", many: "תוצאות" });
 
 const WEEKDAYS = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"];
 const MONTHS = ["ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי", "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר"];
@@ -155,15 +190,20 @@ export function money(value: unknown, currency = "ILS") {
 const currencySymbol = (currency: string) =>
   moneyFormatter(currency).formatToParts(0).find((part) => part.type === "currency")?.value ?? "₪";
 
-/** "103K ₪" / "1.2M ₪", only inside KPI tiles. */
+/** "103K ₪" / "3.5K ₪" / "1.2M ₪", only inside KPI tiles. */
 export function moneyCompact(value: unknown, currency = "ILS") {
   const n = toNumber(value);
   if (n === null) return "—";
   const abs = Math.abs(n);
   const sign = n < 0 ? "-" : "";
-  const body = abs >= 1_000_000
-    ? `${(abs / 1_000_000).toFixed(abs >= 10_000_000 ? 0 : 1).replace(/\.0$/, "")}M`
-    : abs >= 1000 ? `${Math.round(abs / 1000)}K` : String(Math.round(abs));
+  // One decimal under 10 of a unit ("3.5K", "1.3M"): rounding 3,468 down to "3K" reads 15% off.
+  const scaled = (unit: number) => {
+    const v = abs / unit;
+    return v >= 9.95 ? String(Math.round(v)) : v.toFixed(1).replace(/\.0$/, "");
+  };
+  const body = abs >= 999_500
+    ? `${scaled(1_000_000)}M`
+    : abs >= 1000 ? `${scaled(1000)}K` : String(Math.round(abs));
   return `${sign}${body} ${currencySymbol(currency)}`;
 }
 

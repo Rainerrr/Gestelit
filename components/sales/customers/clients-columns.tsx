@@ -5,14 +5,15 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { count as formatCount, date as formatDate, daysFromToday, since, shortDate } from "@/lib/sales/format";
 import type { ClientListRow, ClientSort } from "@/lib/sales/data/clients";
+import { NEVER_CONTACTED_LABEL } from "@/lib/sales/labels";
 import { MoneyCell, CodeChip, LockedValue, UnavailableValue } from "@/components/sales/ui/cells";
 import type { DataColumn } from "@/components/sales/ui/data-table";
 import { DueDot, OwnerBadge } from "@/components/sales/ui/pills";
-import { toneDot, toneText } from "@/components/sales/ui/tokens";
+import { toneText } from "@/components/sales/ui/tokens";
 
 /**
  * Columns of the customer list (spec §4.6), start → end: לקוח · מנהל לקוח · קשר אחרון · הבא · עבודות פתוחות ·
- * חשבוניות 12 ח׳ · [דווח]. Money and job cells are locked ("— 🔒") on rows the viewer may not see (H13), so the
+ * חשבוניות 12 ח׳ (from xl; hidden at the 1093px floor) · [דווח]. Money and job cells are locked ("— 🔒") on rows the viewer may not see (H13), so the
  * columns never move. Columns the server cannot fill yet (before the §9 migration) render "—".
  */
 
@@ -25,20 +26,34 @@ export const isLockedRow = (row: ClientListRow, isManager: boolean) =>
 /** More than 90 days without contact (amber text, H14). */
 export const isStale = (row: ClientListRow) => (row.days_since_contact ?? 0) > 90;
 
-/** "3 ימים · שיחה 3" for the last contact; "אף פעם" when nothing was logged. */
+/** "3 ימים · שיחה 3" for the last contact; null when nothing was logged (shown as NEVER_CONTACTED_LABEL). */
 export function lastContactText(row: ClientListRow) {
   if (!row.last_contact_at) return null;
   const when = since(row.last_contact_at);
   return row.last_touch_label ? `${when} · ${row.last_touch_label}` : when;
 }
 
-/** Callback date (red when late, amber today) or the next-step text. */
-export function NextCell({ row }: { row: ClientListRow }) {
-  if (row.next_action_date) {
-    const diff = daysFromToday(row.next_action_date);
-    if (diff !== null && diff < 0) return <DueDot due="late" label={`חזרה ${shortDate(row.next_action_date)}`} />;
-    if (diff === 0) return <DueDot due="today" label="חזרה היום" />;
-    return <span className="tabular-nums">חזרה {shortDate(row.next_action_date)}</span>;
+/**
+ * A rep on someone else's customer: that owner's callback/next step is not the viewer's to act on, so "הבא"
+ * shows "—" (spec §4.6 wireframe) and never paints red/amber overdue signals into the rep's list.
+ */
+export const hidesNext = (row: ClientListRow, isManager: boolean) => !isManager && (row.access === "limited" || row.is_mine === false);
+
+/** The callback label shared by the desktop cell and the phone row (H15): "חזרה היום" today, else "חזרה 12.12". */
+export function callbackInfo(row: ClientListRow): { text: string; due: "late" | "today" | null } | null {
+  if (!row.next_action_date) return null;
+  const diff = daysFromToday(row.next_action_date);
+  if (diff === 0) return { text: "חזרה היום", due: "today" };
+  return { text: `חזרה ${shortDate(row.next_action_date)}`, due: diff !== null && diff < 0 ? "late" : null };
+}
+
+/** Callback date (red when late, amber today) or the next-step text; "—" on rows the viewer does not own (rep). */
+export function NextCell({ row, isManager }: { row: ClientListRow; isManager: boolean }) {
+  if (hidesNext(row, isManager)) return <span className="text-muted-foreground">—</span>;
+  const callback = callbackInfo(row);
+  if (callback) {
+    if (callback.due) return <DueDot due={callback.due} label={callback.text} />;
+    return <span className="tabular-nums">{callback.text}</span>;
   }
   if (row.next_action) return <span className="truncate" title={row.next_action}>{row.next_action}</span>;
   return <span className="text-muted-foreground">—</span>;
@@ -47,7 +62,7 @@ export function NextCell({ row }: { row: ClientListRow }) {
 export function LastContactCell({ row, available }: { row: ClientListRow; available: boolean }) {
   if (!available) return <UnavailableValue />;
   const text = lastContactText(row);
-  if (!text) return <span className="text-muted-foreground">אף פעם</span>;
+  if (!text) return <span className="truncate text-muted-foreground">{NEVER_CONTACTED_LABEL}</span>;
   return (
     <time dateTime={row.last_contact_at ?? undefined} title={formatDate(row.last_contact_at)} className={cn("truncate", isStale(row) && toneText.warning)}>
       {text}
@@ -58,15 +73,15 @@ export function LastContactCell({ row, available }: { row: ClientListRow; availa
 export function OpenJobsCell({ row, locked, available }: { row: ClientListRow; locked: boolean; available: boolean }) {
   if (locked) return <LockedValue />;
   if (!available || row.open_jobs === null) return <UnavailableValue />;
+  // H14: the late count always carries the word "באיחור", never colour alone.
   return (
-    <span className="inline-flex items-center gap-1.5 tabular-nums">
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap tabular-nums">
       {formatCount(row.open_jobs)}
       {row.late_jobs ? (
-        <span className={cn("inline-flex items-center gap-1 text-[12px]", toneText.danger)} title={`${row.late_jobs} באיחור`}>
-          ({formatCount(row.late_jobs)}
-          <span aria-hidden className={cn("h-1.5 w-1.5 rounded-full", toneDot.danger)} />
-          <span className="sr-only">באיחור</span>)
-        </span>
+        <>
+          <span aria-hidden className="text-muted-foreground">·</span>
+          <span className={cn("text-[12px]", toneText.danger)}>{formatCount(row.late_jobs)} באיחור</span>
+        </>
       ) : null}
     </span>
   );
@@ -133,8 +148,8 @@ export function clientColumns({ isManager, canWrite, capabilities, invoicedSorta
       key: "next",
       header: "הבא",
       width: 130,
-      hideBelow: "lg",
-      cell: (row) => <NextCell row={row} />,
+      // Always shown: an overdue callback is the reason to open this list.
+      cell: (row) => <NextCell row={row} isManager={isManager} />,
     },
     {
       key: "open_jobs",
@@ -146,6 +161,9 @@ export function clientColumns({ isManager, canWrite, capabilities, invoicedSorta
       key: "invoiced",
       header: "חשבוניות 12 ח׳",
       width: 124,
+      // Below xl (the 1093px laptop floor) the fixed columns would squeeze the customer name and code; the money
+      // column goes first (it is on the customer page, and the list is for finding who needs a call).
+      hideBelow: "xl",
       sortable: invoicedSortable && capabilities.invoiced12m,
       cell: (row) => <InvoicedCell row={row} locked={isLockedRow(row, isManager)} available={capabilities.invoiced12m} />,
     },

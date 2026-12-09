@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { resultsText } from "@/lib/sales/format";
 import { useIsDesktop } from "./use-breakpoint";
 
 /**
@@ -26,7 +27,7 @@ export function FilterSheet({ open, onOpenChange, title, children, resultCount, 
     <div className="flex items-center justify-between gap-2 border-t bg-popover pt-3">
       <Button variant="ghost" onClick={onClear}>נקה</Button>
       <Button variant="outline" onClick={() => onOpenChange(false)}>
-        {resultCount === undefined ? "הצג תוצאות" : `הצג ${resultCount} תוצאות`}
+        {resultCount === undefined ? "הצג תוצאות" : resultCount === 0 ? "אין תוצאות" : `הצג ${resultsText(resultCount)}`}
       </Button>
     </div>
   );

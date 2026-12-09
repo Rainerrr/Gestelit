@@ -14,7 +14,8 @@ import { tokens } from "./tokens";
  * DataTable (spec §3.3). ≥md: table with sticky header, 44px rows, tabular numbers. <md: list of mobileRow,
  * optionally grouped by day with sticky headers ("היום · 8"). Skeleton (8 rows), inline error, empty slot,
  * pager ("מציג 1–50 מתוך 142 ‹ 1 2 3 ›") or "טען עוד". Expandable rows toggle on row click and Enter.
- * Rows with rowHref navigate on click; the first column's content is a real <Link> (middle-click works).
+ * Rows with rowHref navigate on click; the first column's content is a real <Link> (middle-click works); on phone
+ * the whole row is a stretched <Link>.
  */
 
 export type DataColumn<R> = {
@@ -40,6 +41,11 @@ export type DataTableProps<R> = {
   expandable?: (row: R) => ReactNode;
   mobileRow: (row: R) => ReactNode;
   groupBy?: (row: R) => string;
+  /**
+   * Full row count of a day group (e.g. from the API summary), for the header "יום שבת 28.11 · 12". Without it the
+   * header counts the loaded rows, and leaves the count off a group that may continue on another page.
+   */
+  groupTotal?: (label: string, rows: R[]) => number | null | undefined;
   sort?: SortState | null;
   onSortChange?: (sort: SortState) => void;
   paging?: Paging;
@@ -62,8 +68,12 @@ const HIDE: Record<NonNullable<DataColumn<unknown>["hideBelow"]>, string> = {
 };
 const ALIGN = { start: "text-start", end: "text-end", center: "text-center" } as const;
 
-const isInteractive = (target: EventTarget | null) =>
-  target instanceof Element && Boolean(target.closest("a,button,input,select,textarea,label,[role=button],[role=menuitem],[data-row-stop]"));
+/** True when the event started on a control inside the row (the row element itself does not count). */
+const isInteractive = (target: EventTarget | null, row: EventTarget | null) => {
+  if (!(target instanceof Element)) return false;
+  const control = target.closest("a,button,input,select,textarea,label,[role=button],[role=menuitem],[data-row-stop]");
+  return Boolean(control && control !== row);
+};
 
 function pageNumbers(page: number, pages: number): (number | "…")[] {
   if (pages <= 7) return Array.from({ length: pages }, (_, i) => i + 1);
@@ -78,7 +88,7 @@ function pageNumbers(page: number, pages: number): (number | "…")[] {
 }
 
 export function DataTable<R>({
-  columns, rows, rowKey, rowHref, expandable, mobileRow, groupBy, sort, onSortChange, paging,
+  columns, rows, rowKey, rowHref, expandable, mobileRow, groupBy, groupTotal, sort, onSortChange, paging,
   loading, refreshing, error, onRetry, empty, stickyTotal, caption, className,
 }: DataTableProps<R>) {
   const router = useRouter();
@@ -92,7 +102,7 @@ export function DataTable<R>({
   });
 
   const handleRowClick = (event: MouseEvent, row: R, key: string) => {
-    if (isInteractive(event.target)) return;
+    if (isInteractive(event.target, event.currentTarget)) return;
     if (expandable) {
       toggle(key);
       return;
@@ -104,7 +114,7 @@ export function DataTable<R>({
   };
 
   const handleRowKey = (event: KeyboardEvent, row: R, key: string) => {
-    if (event.key !== "Enter" || isInteractive(event.target)) return;
+    if (event.key !== "Enter" || isInteractive(event.target, event.currentTarget)) return;
     event.preventDefault();
     if (expandable) toggle(key);
     else {
@@ -173,6 +183,15 @@ export function DataTable<R>({
     }
   }
 
+  // A day split across pages: the last group while more rows remain, and (pager) the first group after page 1.
+  const morePages = Boolean(paging && rows.length > 0 && (paging.mode === "more" ? rows.length < paging.total : paging.page * paging.pageSize < paging.total));
+  const groupCount = (group: { label: string; rows: R[] }, index: number) => {
+    const total = groupTotal?.(group.label, group.rows);
+    if (total != null) return total;
+    const partial = (morePages && index === groups.length - 1) || (paging?.mode === "pager" && paging.page > 1 && index === 0);
+    return partial ? null : group.rows.length;
+  };
+
   const renderMobileRow = (row: R) => {
     const key = rowKey(row);
     const isOpen = expanded.has(key);
@@ -193,7 +212,12 @@ export function DataTable<R>({
             {isOpen ? <div className="mt-3 border-t pt-3">{expandable(row)}</div> : null}
           </div>
         ) : href ? (
-          <div onClick={(event) => handleRowClick(event, row, key)} className="block min-h-16 cursor-pointer px-3 py-3 active:bg-accent/60">{content}</div>
+          // H4: the whole row is a real link (long-press, open in new tab). The link is stretched under the content;
+          // the content ignores pointer events except its own controls, which stay on top and keep their targets.
+          <div className="relative min-h-16 px-3 py-3 has-[>a:active]:bg-accent/60">
+            <Link href={href} tabIndex={-1} aria-hidden className="absolute inset-0" />
+            <div className="pointer-events-none relative [&_a]:pointer-events-auto [&_button]:pointer-events-auto [&_input]:pointer-events-auto [&_[role=button]]:pointer-events-auto">{content}</div>
+          </div>
         ) : (
           <div className="min-h-16 px-3 py-3">{content}</div>
         )}
@@ -209,8 +233,11 @@ export function DataTable<R>({
           <div className="space-y-4">
             {groups.map((group, index) => (
               <section key={`${group.label}-${index}`} aria-label={group.label}>
-                <h3 className="sticky top-[52px] z-10 -mx-4 bg-background/95 px-4 py-2 text-[13px] font-semibold text-muted-foreground backdrop-blur">
-                  {group.label} · {group.rows.length}
+                <h3 className="sticky top-[52px] z-10 -mx-4 bg-background px-4 py-2 text-[13px] font-semibold text-muted-foreground">
+                  {(() => {
+                    const n = groupCount(group, index);
+                    return n == null ? group.label : `${group.label} · ${formatCount(n)}`;
+                  })()}
                 </h3>
                 <ul className={cn(tokens.surface, tokens.rowDivider)}>{group.rows.map(renderMobileRow)}</ul>
               </section>

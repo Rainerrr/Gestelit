@@ -1,6 +1,6 @@
 "use client";
 
-import { Children, isValidElement, useEffect, useState, type ReactNode } from "react";
+import { Children, isValidElement, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ArrowRight, MoreHorizontal } from "lucide-react";
@@ -12,8 +12,42 @@ import { tokens } from "./tokens";
 
 /**
  * Page header (spec §3.3, H1/H2/H9): h1 at the start, actions at the end. Registers the title for the phone
- * header and document.title ("{title} · Gestelit"). On phone the h1 is sr-only unless showTitleOnPhone.
+ * header and document.title ("{title} · Gestelit"). On phone the h1 is sr-only unless showTitleOnPhone; a header with
+ * nothing visible on phone leaves the page flow (no phantom section gap).
  */
+
+/* ---------- Tab title (H9) ----------
+ * Next re-applies the root layout's metadata title on every soft navigation, including search-param-only changes
+ * (chips, search, ?ask=1), which the PageHeader effect does not see. One observer on <head> puts the newest
+ * registered title back whenever anything else changes it. A stack, so a nested header (sheet) wins while mounted.
+ */
+const titleStack: { id: number; title: string }[] = [];
+let titleObserver: MutationObserver | null = null;
+let nextTitleId = 0;
+
+const applyTitle = () => {
+  const top = titleStack[titleStack.length - 1];
+  if (top && document.title !== top.title) document.title = top.title;
+};
+
+function registerTitle(title: string) {
+  const id = (nextTitleId += 1);
+  titleStack.push({ id, title });
+  if (!titleObserver && typeof MutationObserver !== "undefined") {
+    titleObserver = new MutationObserver(applyTitle);
+    titleObserver.observe(document.head, { childList: true, subtree: true, characterData: true });
+  }
+  applyTitle();
+  return () => {
+    const index = titleStack.findIndex((entry) => entry.id === id);
+    if (index >= 0) titleStack.splice(index, 1);
+    if (titleStack.length) applyTitle();
+    else {
+      titleObserver?.disconnect();
+      titleObserver = null;
+    }
+  };
+}
 
 export type OverflowItem = { label: string; onSelect?: () => void; href?: string; hidden?: boolean };
 
@@ -49,13 +83,10 @@ export function PageHeader({ title, context, back, primary, actions = [], overfl
 
   useEffect(() => {
     setPageMeta({ title, back: back ?? null, path: pathname });
-    const previous = document.title;
-    document.title = `${title} · Gestelit`;
-    return () => {
-      clearPageMeta(pathname, title);
-      document.title = previous;
-    };
+    return () => clearPageMeta(pathname, title);
   }, [title, back?.href, back?.label, pathname]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => registerTitle(`${title} · Gestelit`), [title]);
 
   useEffect(() => {
     if (process.env.NODE_ENV !== "development") return;
@@ -65,9 +96,13 @@ export function PageHeader({ title, context, back, primary, actions = [], overfl
   });
 
   const visibleOverflow = overflow?.filter((item) => !item.hidden) ?? [];
+  const hasActions = Boolean(primary || actions.length || visibleOverflow.length);
+  // Phone with nothing visible (title sr-only, back link desktop-only, no actions): take the header out of the flow
+  // and cancel the section gap it would leave above the next block.
+  const phoneHidden = !showTitleOnPhone && !hasActions;
 
   return (
-    <header className="space-y-1">
+    <header className={cn("space-y-1", phoneHidden && "max-lg:sr-only max-lg:[&:first-child+*]:!mt-0")}>
       {back ? (
         <Link href={back.href} className={cn("hidden min-h-9 items-center gap-1 text-[13px] text-muted-foreground hover:text-foreground lg:inline-flex", tokens.focusRing)}>
           <ArrowRight className="h-4 w-4" aria-hidden />
@@ -82,36 +117,70 @@ export function PageHeader({ title, context, back, primary, actions = [], overfl
           </div>
           {context ? <div className={cn(tokens.meta, "mt-0.5")}>{context}</div> : null}
         </div>
-        {primary || actions.length || visibleOverflow.length ? (
+        {hasActions ? (
           // RTL: the first child sits nearest the title. Primary, then actions (Excel last = far end), then ⋯.
           <div className="flex shrink-0 items-center gap-2">
             {primary}
             {actions.map((action, index) => <span key={index} className="contents">{action}</span>)}
             {visibleOverflow.length ? (
-              <Popover open={overflowOpen} onOpenChange={setOverflowOpen}>
-                <PopoverTrigger asChild>
-                  <Button variant="outline" size="icon" className="h-11 w-11 lg:h-9 lg:w-9" aria-label="פעולות נוספות">
-                    <MoreHorizontal />
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent dir="rtl" align="end" className="w-56 p-1">
-                  <ul>
-                    {visibleOverflow.map((item) => (
-                      <li key={item.label}>
-                        {item.href ? (
-                          <Link href={item.href} onClick={() => setOverflowOpen(false)} className="flex min-h-10 items-center rounded px-2 text-[14px] hover:bg-accent">{item.label}</Link>
-                        ) : (
-                          <button type="button" onClick={() => { setOverflowOpen(false); item.onSelect?.(); }} className="flex min-h-10 w-full items-center rounded px-2 text-start text-[14px] hover:bg-accent">{item.label}</button>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                </PopoverContent>
-              </Popover>
+              <OverflowMenu items={visibleOverflow} open={overflowOpen} onOpenChange={setOverflowOpen} />
             ) : null}
           </div>
         ) : null}
       </div>
     </header>
+  );
+}
+
+/** The ⋯ menu: role=menu with menuitems, ↑↓ Home End to move, focus on the first item when it opens. */
+function OverflowMenu({ items, open, onOpenChange }: { items: OverflowItem[]; open: boolean; onOpenChange: (open: boolean) => void }) {
+  const listRef = useRef<HTMLUListElement>(null);
+  const menuItems = () => Array.from(listRef.current?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? []);
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
+    const all = menuItems();
+    if (!all.length) return;
+    const index = all.indexOf(document.activeElement as HTMLElement);
+    let next = -1;
+    if (event.key === "ArrowDown") next = index < 0 ? 0 : (index + 1) % all.length;
+    else if (event.key === "ArrowUp") next = index <= 0 ? all.length - 1 : index - 1;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = all.length - 1;
+    if (next < 0) return;
+    event.preventDefault();
+    all[next].focus();
+  };
+
+  const itemClass = "flex min-h-10 w-full items-center rounded px-2 text-start text-[14px] outline-none hover:bg-accent focus-visible:bg-accent focus:bg-accent";
+
+  return (
+    <Popover open={open} onOpenChange={onOpenChange}>
+      <PopoverTrigger asChild>
+        <Button variant="outline" size="icon" className="h-11 w-11 lg:h-9 lg:w-9" aria-label="פעולות נוספות" aria-haspopup="menu">
+          <MoreHorizontal />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        dir="rtl"
+        align="end"
+        className="w-56 p-1"
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          menuItems()[0]?.focus();
+        }}
+      >
+        <ul ref={listRef} role="menu" aria-label="פעולות נוספות" onKeyDown={handleKeyDown}>
+          {items.map((item) => (
+            <li key={item.label} role="none">
+              {item.href ? (
+                <Link href={item.href} role="menuitem" tabIndex={-1} onClick={() => onOpenChange(false)} className={itemClass}>{item.label}</Link>
+              ) : (
+                <button type="button" role="menuitem" tabIndex={-1} onClick={() => { onOpenChange(false); item.onSelect?.(); }} className={itemClass}>{item.label}</button>
+              )}
+            </li>
+          ))}
+        </ul>
+      </PopoverContent>
+    </Popover>
   );
 }

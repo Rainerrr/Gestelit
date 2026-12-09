@@ -8,13 +8,14 @@ import { AppPage } from "@/components/sales/ui/app-page";
 import { PageHeader } from "@/components/sales/ui/page-header";
 import { Section } from "@/components/sales/ui/section";
 import { DataTable } from "@/components/sales/ui/data-table";
+import { ActiveFilterChips } from "@/components/sales/ui/active-filter-chips";
 import { JobRow } from "@/components/sales/ui/job-row";
 import { ScopeSwitch } from "@/components/sales/ui/scope-switch";
 import { EmptyState, Footnote } from "@/components/sales/ui/states";
 import { tokens } from "@/components/sales/ui/tokens";
 import { useIsDesktop } from "@/components/sales/ui/use-breakpoint";
 import { cn } from "@/lib/utils";
-import { useSalesResource, type SalesApiError } from "@/lib/sales/fetcher";
+import { salesFetch, useSalesResource, withQuery, type SalesApiError } from "@/lib/sales/fetcher";
 import { useSalesSession } from "@/lib/sales/use-sales-session";
 import { useUrlFilters, type FilterSchema } from "@/lib/sales/url-state";
 import { listJobs, type JobScope } from "@/lib/sales/data/jobs";
@@ -33,6 +34,8 @@ const JOBS_SCHEMA = {
   due: { kind: "enum", values: ["open", "late", "today", "week"], default: "open" },
   shipped: { kind: "boolean" },
   scope: { kind: "enum", values: ["all", "mine"], default: "all" },
+  /** Exact customer code (the customer page's "כל העבודות ←"); a name search would mix in similarly named customers. */
+  customer: { kind: "number" },
 } as const satisfies FilterSchema;
 
 /** Server cap of the jobs endpoint; client-side chip counts are exact below it. */
@@ -51,6 +54,22 @@ const DUE_CHIPS: { value: JobsDue; label: string; counted: boolean }[] = [
 ];
 
 const isDigits = (value: string) => /^\d+$/.test(value.trim());
+
+/** List title per due chip (the chip narrows the list, so the title must not claim "all open jobs"). */
+const DUE_TITLES: Record<Exclude<JobsDue, "open">, string> = {
+  late: "עבודות באיחור",
+  today: "עבודות להיום",
+  week: "עבודות השבוע",
+};
+
+/**
+ * A rep's pk"a search that found nothing: does that job exist on another rep's customer? The jobs endpoint answers
+ * with a bare flag (no row data) for an exact number outside the rep's scope.
+ */
+async function jobNumberOwnedElsewhere(q: string, signal: AbortSignal): Promise<boolean> {
+  const json = await salesFetch<{ otherOwner?: boolean }>(withQuery("/api/sales/jobs", { q, open: 0, limit: 1 }), { signal });
+  return Boolean(json.otherOwner);
+}
 
 function errorText(error: SalesApiError) {
   if (error.status === 0) return error.message;
@@ -106,14 +125,18 @@ export function JobsPage() {
   };
 
   /* ---------- Data ---------- */
-  const jobsKey = session.loading ? null : `jobs|${urlQ}|${shipped ? 1 : 0}|${scope ?? "-"}`;
-  const jobs = useSalesResource(jobsKey, (signal) => listJobs({ q: urlQ || null, open: !shipped, scope, limit: JOBS_LIMIT }, signal));
+  const customerCode = values.customer ?? null;
+  const jobsKey = session.loading ? null : `jobs|${urlQ}|${shipped ? 1 : 0}|${scope ?? "-"}|${customerCode ?? "-"}`;
+  const jobs = useSalesResource(jobsKey, (signal) => listJobs({ q: urlQ || null, customerCode, open: !shipped, scope, limit: JOBS_LIMIT }, signal));
 
   // A rep whose search found nothing: is it another rep's customer? (The jobs endpoint returns own customers only.)
   const noRows = jobs.data !== undefined && jobs.data.rows.length === 0;
-  const ownerCheckKey = !isManager && !session.loading && urlQ && !isDigits(urlQ) && noRows ? `jobs-owner|${urlQ}` : null;
-  const ownerCheck = useSalesResource(ownerCheckKey, (signal) => searchCustomers(urlQ, { limit: 10, signal }));
-  const othersOnly = Boolean(ownerCheckKey && ownerCheck.data && ownerCheck.data.mine.length === 0 && ownerCheck.data.others.length > 0);
+  // Names go through the customer directory; pk"a numbers through the jobs endpoint's other-owner flag.
+  const ownerCheckKey = !isManager && !session.loading && urlQ && noRows ? `jobs-owner|${urlQ}` : null;
+  const ownerCheck = useSalesResource(ownerCheckKey, async (signal) => (isDigits(urlQ)
+    ? jobNumberOwnedElsewhere(urlQ, signal)
+    : searchCustomers(urlQ, { limit: 10, signal }).then((hits) => hits.mine.length === 0 && hits.others.length > 0)));
+  const othersOnly = Boolean(ownerCheckKey && ownerCheck.data);
 
   const today = israelDate();
   const sorted = useMemo(() => sortJobs(jobs.data?.rows ?? []), [jobs.data]);
@@ -125,9 +148,11 @@ export function JobsPage() {
   const rows = useMemo(() => filterJobsByDue(sorted, due, today), [sorted, due, today]);
 
   /* ---------- Copy ---------- */
-  const title = urlQ || shipped
-    ? "עבודות"
-    : isManager && scopeValue === "all" ? "כל העבודות הפתוחות" : "העבודות הפתוחות שלך";
+  const title = due !== "open"
+    ? DUE_TITLES[due]
+    : urlQ || shipped || customerCode !== null
+      ? "עבודות"
+      : isManager && scopeValue === "all" ? "כל העבודות הפתוחות" : "העבודות הפתוחות שלך";
 
   const includeShippedButton = !shipped ? (
     <Button variant="outline" className="h-11 lg:h-9" onClick={() => set({ shipped: true })}>כולל שנשלחו</Button>
@@ -143,7 +168,7 @@ export function JobsPage() {
     empty = (
       <EmptyState
         text="אין עבודות בסינון הזה."
-        action={<Button variant="outline" className="h-11 lg:h-9" onClick={() => set({ due: null })}>הצגת כל הפתוחות</Button>}
+        action={<Button variant="outline" className="h-11 lg:h-9" onClick={() => set({ due: null })}>{shipped ? "הצגת הכל" : "הצגת כל הפתוחות"}</Button>}
       />
     );
   } else {
@@ -203,6 +228,9 @@ export function JobsPage() {
             {DUE_CHIPS.map((chip) => {
               const selected = due === chip.value;
               const n = chip.value === "late" ? counts.late : chip.value === "today" ? counts.today : null;
+              // With shipped included the default chip filters nothing, so it reads "כל המועדים", not "פתוחות"
+              // (and not "הכל", which the manager's scope switch already uses in the same row).
+              const label = chip.value === "open" && shipped ? "כל המועדים" : chip.label;
               return (
                 <button
                   key={chip.value}
@@ -211,7 +239,7 @@ export function JobsPage() {
                   onClick={() => set({ due: chip.value === "open" ? null : chip.value })}
                   className={cn(tokens.chip, tokens.focusRing, selected ? tokens.chipSelected : tokens.chipIdle)}
                 >
-                  {chip.label}
+                  {label}
                   {chip.counted && n !== null && jobs.data ? <span className="tabular-nums">({n})</span> : null}
                 </button>
               );
@@ -226,6 +254,16 @@ export function JobsPage() {
             <span aria-hidden>כולל שנשלחו</span>
           </label>
         </div>
+        {customerCode !== null ? (
+          <ActiveFilterChips
+            chips={[{
+              key: "customer",
+              label: `לקוח: ${jobs.data?.rows[0]?.customer_name ?? customerCode}`,
+              onRemove: () => set({ customer: null }),
+            }]}
+            onClearAll={() => set({ customer: null })}
+          />
+        ) : null}
       </div>
 
       <Section

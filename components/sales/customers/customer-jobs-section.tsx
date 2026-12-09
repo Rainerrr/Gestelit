@@ -11,7 +11,7 @@ import { jobStats } from "./customer-kpis";
 
 /**
  * עבודות פתוחות (spec §4.7, full mode only): the customer's BINA production orders, late first.
- * Empty: "אין עבודות פתוחות." · [הצג גם עבודות שנשלחו]. "כל העבודות ←" opens /sales/jobs searched by the customer.
+ * Empty: "אין עבודות פתוחות." · [הצג גם עבודות שנשלחו]. "כל העבודות ←" opens /sales/jobs filtered to exactly this customer code.
  */
 
 const DUE_ORDER = { late: 0, today: 1, upcoming: 2 } as const;
@@ -26,8 +26,9 @@ function sortJobs(rows: JobView[]) {
   });
 }
 
-export function CustomerJobsSection({ customerName, hasCode, rows, truncated, loading, refreshing, error, onRetry, showShipped, onShowShipped, variant, className }: {
-  customerName: string;
+export function CustomerJobsSection({ customerCode, hasCode, rows, truncated, loading, refreshing, error, onRetry, showShipped, onShowShipped, variant, className }: {
+  /** BINA customer code; the "כל העבודות ←" link filters /sales/jobs by it (not by a name search). */
+  customerCode: number | null;
   /** App-created customers without a BINA code have no production orders. */
   hasCode: boolean;
   rows: JobView[] | undefined;
@@ -79,7 +80,7 @@ export function CustomerJobsSection({ customerName, hasCode, rows, truncated, lo
       id="jobs"
       title="עבודות פתוחות"
       count={hasCode && rows ? stats.open : hasCode ? null : 0}
-      action={hasCode ? { label: "כל העבודות ←", href: `/sales/jobs?q=${encodeURIComponent(customerName)}` } : undefined}
+      action={hasCode && customerCode !== null ? { label: "כל העבודות ←", href: `/sales/jobs?customer=${encodeURIComponent(String(customerCode))}` } : undefined}
       refreshing={refreshing}
       error={error}
       onRetry={onRetry}

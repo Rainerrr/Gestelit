@@ -54,7 +54,7 @@ export function buildFollowUpNotifications(rows: FollowUpReminderSource[], today
       type: overdue ? "follow_up_overdue" : "follow_up_due",
       ref_type: "activity",
       ref_id: row.id,
-      title: overdue ? `פולואפ באיחור: ${row.customer_name}` : `פולואפ להיום: ${row.customer_name}`,
+      title: overdue ? `חזרה באיחור: ${row.customer_name}` : `חזרה להיום: ${row.customer_name}`,
       body: row.ai_next_action?.slice(0, 500) || null,
       link: clientLink(row),
       due_at: row.next_action_date,

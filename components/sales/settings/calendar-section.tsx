@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import { ChevronDown, ChevronLeft } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -117,7 +117,12 @@ export function CalendarSection() {
                   value={link}
                   aria-label="קישור אישי ליומן"
                   onFocus={(event) => event.currentTarget.select()}
-                  className={cn("h-11 min-w-0 flex-1 rounded-md border border-input bg-muted/40 px-3 font-mono text-[13px] lg:h-9", tokens.focusRing)}
+                  className={cn(
+                    // flex-1 only in the row layout: in the phone column its 0 basis would collapse the height.
+                    "h-11 w-full min-w-0 shrink-0 rounded-md border border-input bg-muted/40 px-3 font-mono sm:w-auto sm:flex-1 lg:h-9",
+                    tokens.input,
+                    tokens.focusRing,
+                  )}
                 />
                 <Button variant="outline" className={button} onClick={() => void handleCopy()}>העתקת קישור</Button>
               </div>
@@ -160,11 +165,19 @@ export function CalendarSection() {
       </div>
 
       <AlertDialog open={confirming} onOpenChange={setConfirming}>
-        <AlertDialogContent dir="rtl" className="max-w-sm" aria-describedby={undefined}>
+        <AlertDialogContent dir="rtl" className="w-[calc(100%-32px)] max-w-sm rounded-lg" aria-describedby={undefined}>
           <AlertDialogTitle className="text-right text-[17px]">לבטל את הקישור? היומן ב-Outlook יפסיק להתעדכן.</AlertDialogTitle>
           <AlertDialogFooter className="gap-2 sm:justify-start">
             <AlertDialogCancel className="mt-0 h-11 lg:h-9">חזרה</AlertDialogCancel>
-            <AlertDialogAction className="h-11 lg:h-9" onClick={() => void handleRevoke()}>ביטול הקישור</AlertDialogAction>
+            <AlertDialogAction
+              className={cn(
+                buttonVariants({ variant: "outline" }),
+                "h-11 border-red-300 text-red-700 can-hover:hover:bg-red-50 can-hover:hover:text-red-800 dark:border-red-800 dark:text-red-300 dark:can-hover:hover:bg-red-950/40 lg:h-9",
+              )}
+              onClick={() => void handleRevoke()}
+            >
+              ביטול הקישור
+            </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

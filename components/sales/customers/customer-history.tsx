@@ -102,6 +102,9 @@ export function CustomerHistory({ clientRef, full, isManager, baseRows, baseCoun
     setMineOnly(false);
   };
 
+  // No entries at all: nothing to narrow, so the type select and "רק שלי" are not shown.
+  const noHistory = !filtered && !baseLoading && baseCount === 0 && baseRows.length === 0;
+
   const empty = filtered ? (
     <EmptyState text="אין דיווחים שמתאימים לסינון." action={<Button variant="ghost" className="h-11 lg:h-9" onClick={handleClearFilters}>ניקוי הכל</Button>} />
   ) : (
@@ -124,7 +127,7 @@ export function CustomerHistory({ clientRef, full, isManager, baseRows, baseCoun
       className={className}
     >
       <div className="space-y-3">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        {noHistory ? null : <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <Select value={type} onValueChange={setType}>
             <SelectTrigger aria-label="סוג פעילות" className={cn("h-10 w-40 lg:h-9", tokens.input)}>
               <SelectValue />
@@ -138,7 +141,7 @@ export function CustomerHistory({ clientRef, full, isManager, baseRows, baseCoun
             <Checkbox checked={mineOnly} onCheckedChange={(value) => setMineOnly(value === true)} />
             רק שלי
           </label>
-        </div>
+        </div>}
 
         <ActivityList
           rows={rows}

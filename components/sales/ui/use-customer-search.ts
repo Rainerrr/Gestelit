@@ -10,7 +10,7 @@ import type { JobView } from "@/lib/sales/data/jobs";
  * Debounced (250ms) customer + job search shared by CustomerCombobox and GlobalSearch.
  * From 1 letter; keeps stale results while a new query runs; aborts stale requests; never blocks typing.
  */
-export function useCustomerSearch(query: string, options: { jobs?: boolean; limit?: number; delay?: number } = {}) {
+export function useCustomerSearch(query: string, options: { jobs?: boolean; limit?: number; delay?: number; lastContact?: boolean } = {}) {
   const q = normalizeQuery(query);
   const [result, setResult] = useState<{ q: string; customers: CustomerSearchResult | null; jobs: JobView[] }>({ q: "", customers: null, jobs: [] });
   const [pendingQ, setPendingQ] = useState<string | null>(null);
@@ -20,6 +20,7 @@ export function useCustomerSearch(query: string, options: { jobs?: boolean; limi
   const withJobs = options.jobs ?? false;
   const limit = options.limit ?? 40;
   const delay = options.delay ?? 250;
+  const lastContact = options.lastContact ?? false;
 
   useEffect(() => {
     if (!q) {
@@ -32,7 +33,7 @@ export function useCustomerSearch(query: string, options: { jobs?: boolean; limi
       controllerRef.current = controller;
       setPendingQ(q);
       Promise.all([
-        searchCustomers(q, { limit, signal: controller.signal }),
+        searchCustomers(q, { limit, signal: controller.signal, lastContact }),
         withJobs && isJobQuery(q) ? searchJobs(q, { signal: controller.signal }).catch(() => [] as JobView[]) : Promise.resolve([] as JobView[]),
       ]).then(
         ([customers, jobs]) => {
@@ -49,7 +50,7 @@ export function useCustomerSearch(query: string, options: { jobs?: boolean; limi
       );
     }, delay);
     return () => clearTimeout(timer);
-  }, [q, withJobs, limit, delay, retry]);
+  }, [q, withJobs, limit, delay, lastContact, retry]);
 
   useEffect(() => () => controllerRef.current?.abort(), []);
 

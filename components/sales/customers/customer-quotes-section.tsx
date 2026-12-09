@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { date as formatDate, money } from "@/lib/sales/format";
+import { date as formatDate, daysAgoText, money } from "@/lib/sales/format";
 import { ownerOf } from "@/lib/sales/labels";
 import type { QuoteView } from "@/lib/sales/data/quotes";
 import { QuoteActions } from "@/components/sales/ui/quote-actions";
@@ -12,14 +12,14 @@ import { EmptyState, SkeletonRows } from "@/components/sales/ui/states";
 import { toneText, tokens } from "@/components/sales/ui/tokens";
 
 /**
- * הצעות שמחכות לתשובה (spec §4.7, full mode only): "{n} ימים · {סכום} · הצעה {מס׳}" with the three always-visible
+ * הצעות שמחכות לתשובה (spec §4.7, full mode only): "{יום אחד|יומיים|n ימים} · {סכום} · הצעה {מס׳}" with the three always-visible
  * quote buttons (RP6). A manager sees every rep's quotes on the customer ("של X" on others'). Rows collapse
  * at once and come back if the PATCH fails or is undone.
  */
 
 function QuoteLine({ quote, showOwner }: { quote: QuoteView; showOwner: boolean }) {
   const parts: { key: string; node: ReactNode }[] = [
-    { key: "days", node: <span className={cn("tabular-nums", quote.is_stale && toneText.warning)}>{quote.days_waiting} ימים</span> },
+    { key: "days", node: <span className={cn("tabular-nums", quote.is_stale && toneText.warning)}>{daysAgoText(quote.days_waiting) ?? "—"}</span> },
   ];
   if (quote.amount !== null) parts.push({ key: "amount", node: <span className="tabular-nums">{money(quote.amount, quote.currency)}</span> });
   if (quote.quote_no) parts.push({ key: "no", node: <span>הצעה <bdi dir="ltr">{quote.quote_no}</bdi></span> });

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { salesListParams } from "@/app/api/admin/sales-daily-log/_route-utils";
 import { requireSalesScope } from "@/lib/auth/sales-session";
-import { isSalesActivityScope } from "@/lib/data/sales-activity-feed";
+import { fetchSalesActivityFeed, isSalesActivityScope, SALES_ACTIVITY_FEED_MAX_LIMIT } from "@/lib/data/sales-activity-feed";
 import { fetchSalesReportData, type SalesReportScope } from "@/lib/data/sales-log";
 import { resolveSalesActivityPeriod } from "@/lib/sales/activity-period";
 import { salesErrorResponse } from "@/lib/sales/route-error";
@@ -12,8 +12,28 @@ export const maxDuration = 60;
 
 /**
  * Excel of the activity report, same filters as GET /api/sales/activities:
- * ?scope=mine|my_customers|team &period=... &clientRef= &status= &eventType= &client= (plus the legacy list filters).
+ * ?scope=mine|my_customers|team &period=... &clientRef= &status= &eventType= &client= (plus the legacy list filters),
+ * and the activity screen's &outcome= &loggerId= &ownerId= (team) &due= &search=, resolved through the activity feed
+ * so the file holds exactly the rows on screen (spec §4.5, §9).
  */
+
+/** Feed pages read to resolve the screen-only filters (200 rows each). */
+const EXPORT_FEED_MAX_PAGES = 50;
+
+async function screenFilterIds(
+  viewer: { id: string; canViewTeam: boolean },
+  params: Parameters<typeof fetchSalesActivityFeed>[1],
+): Promise<{ ids: Set<string>; truncated: boolean }> {
+  const ids = new Set<string>();
+  let offset = 0;
+  for (let page = 0; page < EXPORT_FEED_MAX_PAGES; page += 1) {
+    const result = await fetchSalesActivityFeed(viewer, { ...params, summary: false, limit: SALES_ACTIVITY_FEED_MAX_LIMIT, offset });
+    for (const row of result.rows) ids.add(String(row.id));
+    offset += result.rows.length;
+    if (result.rows.length < SALES_ACTIVITY_FEED_MAX_LIMIT || offset >= Number(result.count ?? 0)) return { ids, truncated: false };
+  }
+  return { ids, truncated: true };
+}
 export async function GET(request: Request) {
   try {
     const user = await requireSalesScope("sales_export");
@@ -38,7 +58,30 @@ export async function GET(request: Request) {
       ...(scopeParam === "my_customers" ? { accountManagerSalesUserId: user.id } : {}),
       ...(clientRef ? { clientRef } : {}),
     };
-    const report = await fetchSalesReportData(filters, scope);
+    const screen = {
+      outcome: url.searchParams.get("outcome"),
+      loggerId: url.searchParams.get("loggerId"),
+      ownerId: scopeParam === "team" ? url.searchParams.get("ownerId") : null,
+      due: url.searchParams.get("due"),
+      search: url.searchParams.get("search"),
+    };
+    const resolved = Object.values(screen).some(Boolean)
+      ? await screenFilterIds(
+        { id: user.id, canViewTeam: user.scopes.includes("sales_team_view") },
+        {
+          scope: scopeParam,
+          period,
+          dateFrom: period ? null : url.searchParams.get("dateFrom"),
+          dateTo: period ? null : url.searchParams.get("dateTo"),
+          clientRef: clientRef ?? null,
+          status: url.searchParams.get("status"),
+          eventType: url.searchParams.get("eventType"),
+          ...screen,
+        },
+      )
+      : null;
+    // The feed already applied the screen's search; the legacy list search must not narrow the rows a second time.
+    const report = await fetchSalesReportData(resolved ? { ...filters, search: null } : filters, scope, resolved ? { onlyIds: resolved.ids, idsTruncated: resolved.truncated } : {});
     const workbook = await createSalesWorkbook(report, {
       scope: scopeParam === "team" ? "admin" : scopeParam === "my_customers" ? "my_customers" : "personal",
       ownerName: user.full_name,

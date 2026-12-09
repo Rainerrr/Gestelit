@@ -147,6 +147,25 @@ export function periodLabel(period: Period | null, from?: string | null, to?: st
   return PERIODS[period];
 }
 
+/** When the period is, in the empty-state sentence: "היום" · "אתמול" · "השבוע" · "החודש" … else "בתקופה הזו". */
+const PERIOD_WHEN: Partial<Record<Period, string>> = {
+  today: "היום",
+  yesterday: "אתמול",
+  week: "השבוע",
+  month: "החודש",
+  "90d": "ב-90 הימים האחרונים",
+  quarter: "ברבעון הזה",
+  year: "השנה",
+};
+
+/** Rep / own-scope empty state, following the period chip: "עדיין לא דווח היום על הלקוחות שלך." */
+export function emptyReportText(period: Period | null, scope: ActivityScope) {
+  const when = (period && PERIOD_WHEN[period]) || "בתקופה הזו";
+  // "עדיין" only while the period is still running; yesterday and custom ranges are over (or may be).
+  const still = period !== null && period !== "yesterday" && period !== "custom" ? "עדיין " : "";
+  return scope === "mine" ? `${still}לא דיווחת ${when}.` : `${still}לא דווח ${when} על הלקוחות שלך.`;
+}
+
 export const typeLabel = (type: EventTypeKey) => EVENT_TYPES[type].label;
 export const statusText = (status: StatusKey) => STATUS[status].label;
 export const dueText = (due: Due) => DUE[due].label;

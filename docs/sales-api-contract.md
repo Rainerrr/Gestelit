@@ -203,6 +203,7 @@ type SalesProfileActivity = SalesActivityLog & {
   touch_no: number | null;
   touch_label: string | null;     // "שיחה 3"
   logged_by_viewer: boolean;
+  outcome: "talked"|"no_answer"|"meeting_set"|"quote_sent"|"won"|"lost" | null; // NEW (9.12): same rule as the §4.4 feed row
 }
 ```
 - `access: "full"` goes to the owner and to managers. `"limited"` goes to any other rep: show the name, the owner and
@@ -358,6 +359,7 @@ type SalesActivitySummary = {
 };
 type SalesActivityFeedRow = {
   id: string; event_at: string; event_type; status; client_ref: string;
+  outcome: "talked"|"no_answer"|"meeting_set"|"quote_sent"|"won"|"lost" | null; // NEW (9.12), see "Outcome" below
   customer_code: number | null; local_client_id: string | null; customer_name: string; customer_group: string | null;
   contact_person: string | null; contact_occurred: boolean | null; contact_reason: string | null;
   raw_note: string;                 // full note, never truncated
@@ -386,6 +388,12 @@ too); otherwise as the preset stored in `metadata.quickOutcome` (`talked`, `no_a
 otherwise `none`. So the `outcome=won` filter is the same as `status=won`, and `outcome=quote_sent` matches rows logged with
 that preset whose status is not won/lost. KPI tiles: נסגרו = `outcome=won`, הצעות שנשלחו = `outcome=quote_sent`,
 פגישות שנקבעו = `outcome=meeting_set`; each tile's number is `summary.byOutcome[...]` (or `summary.byType` for types).
+
+**`outcome` on each row (NEW, 9.12).** Every feed row, and every §3.3 profile row, carries `outcome` by the same rule
+(`salesActivityOutcome` in `lib/sales/quick-outcomes.ts`), `null` for `none`. Only the preset id is read from `metadata`;
+the rest of `metadata` is not in the feed. The UI shows the outcome pill (e.g. "לא ענה") when `outcome` is set and the
+status pill only when it is `null`, so one entry shows the same pill whatever the filter or screen. The value is not
+money or contact data, so limited-mode rows carry it too.
 
 Touch numbers count every Gestelit entry on the customer of that type, oldest first (key: BINA code, else local id).
 BINA's own CRM history is not synced yet, so a customer's first Gestelit call is "שיחה 1".

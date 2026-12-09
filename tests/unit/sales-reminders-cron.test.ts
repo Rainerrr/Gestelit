@@ -50,7 +50,7 @@ describe("follow-up reminder rule", () => {
       ["a", "follow_up_overdue", "followup:a:2026-12-08:overdue"],
       ["b", "follow_up_due", "followup:b:2026-12-09:due"],
     ]);
-    expect(drafts[0].title).toBe("פולואפ באיחור: הבימה");
+    expect(drafts[0].title).toBe("חזרה באיחור: הבימה");
     expect(drafts[0].link).toBe("/sales/clients/bina%3A9001");
   });
 });

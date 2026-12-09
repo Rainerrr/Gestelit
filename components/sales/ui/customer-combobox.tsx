@@ -7,7 +7,7 @@ import { useSalesSession } from "@/lib/sales/use-sales-session";
 import { useOverlay } from "@/lib/sales/overlay-links";
 import { ownerLine } from "@/lib/sales/labels";
 import { useRecentCustomers } from "@/lib/sales/data/recent-customers";
-import type { Hit } from "@/lib/sales/data/search";
+import { nameMatches, type Hit } from "@/lib/sales/data/search";
 import { CodeChip } from "./cells";
 import { OwnerBadge } from "./pills";
 import { useCustomerSearch } from "./use-customer-search";
@@ -15,7 +15,7 @@ import { tokens } from "./tokens";
 
 /**
  * Customer picker/filter (spec §3.3). From 1 letter, 250ms debounce, apostrophe-normalised; groups "שלי" then
- * "לקוחות אחרים" (≤8 visible each, scroll for more). Owner on every row; a lock on others' customers for reps.
+ * "לקוחות אחרים" (≤8 options in all, name/code matches first). Owner on every row; a lock on others' customers for reps.
  * Keyboard ↑↓ Enter Esc. Never blocks typing.
  */
 
@@ -35,6 +35,8 @@ export type CustomerComboboxProps = {
   id?: string;
 };
 
+const MAX_OPTIONS = 8;
+
 type Option = { kind: "hit"; hit: Hit; group: "mine" | "others" | "recent" } | { kind: "create"; name: string };
 
 export function CustomerCombobox({ mode, value, onChange, placeholder, allowCreate, onCreate, autoFocus, showRecent, className, id }: CustomerComboboxProps) {
@@ -52,8 +54,12 @@ export function CustomerCombobox({ mode, value, onChange, placeholder, allowCrea
   const options = useMemo<Option[]>(() => {
     if (!search.q) return showRecent ? recent.customers.map((hit) => ({ kind: "hit" as const, hit, group: "recent" as const })) : [];
     const out: Option[] = [];
-    for (const hit of search.customers?.mine ?? []) out.push({ kind: "hit", hit, group: "mine" });
-    for (const hit of search.customers?.others ?? []) out.push({ kind: "hit", hit, group: "others" });
+    // ≤8 options matched on the query (spec §4.5, A3): own customers first, then others fill the rest.
+    const matched = nameMatches([...(search.customers?.mine ?? []), ...(search.customers?.others ?? [])], search.q);
+    const mine = matched.filter((hit) => hit.is_mine).slice(0, MAX_OPTIONS);
+    const others = matched.filter((hit) => !hit.is_mine).slice(0, MAX_OPTIONS - mine.length);
+    for (const hit of mine) out.push({ kind: "hit", hit, group: "mine" });
+    for (const hit of others) out.push({ kind: "hit", hit, group: "others" });
     if (canCreate && search.q.length >= 2) out.push({ kind: "create", name: search.q });
     return out;
   }, [search.q, search.customers, showRecent, recent.customers, canCreate]);

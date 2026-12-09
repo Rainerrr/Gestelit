@@ -5,6 +5,9 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { PortalGate } from "@/contexts/PortalContext";
 import { useSalesSession } from "@/lib/sales/use-sales-session";
 import { reportHref } from "@/lib/sales/overlay-links";
+import { useSalesResource } from "@/lib/sales/fetcher";
+import { listDueFollowUps } from "@/lib/sales/data/followups";
+import { listQuotes } from "@/lib/sales/data/quotes";
 import { useSalesNotifications } from "@/components/sales/sales-notifications-bell";
 import { SystemThemeSync } from "./account-menu";
 import { BottomTabs } from "./bottom-tabs";
@@ -45,6 +48,23 @@ function HashRedirects({ pathname }: { pathname: string }) {
   return null;
 }
 
+/** A quote joins the Today queue after this many days without an answer (same rule as היום, spec §4.2). */
+const QUOTE_QUEUE_DAYS = 2;
+
+/**
+ * The "היום" badge (spec §2.1) = overdue + due-today follow-ups + my quotes waiting ≥2 days, i.e. the same count
+ * as "לטיפול עכשיו". Refetches with every sales:invalidate. Until it loads, the bell's reminder count stands in.
+ */
+function useTodayQueueCount(enabled: boolean, fallback: number) {
+  const queue = useSalesResource(enabled ? "shell:today-queue-count" : null, async (signal) => {
+    const [followUps, quotes] = await Promise.all([listDueFollowUps({ signal }), listQuotes({}, signal)]);
+    const due = followUps.items.filter((item) => item.due === "late" || item.due === "today").length;
+    const stale = quotes.stale.filter((quote) => quote.status === "sent" && (quote.is_stale || quote.days_waiting >= QUOTE_QUEUE_DAYS)).length;
+    return due + stale;
+  });
+  return queue.data ?? fallback;
+}
+
 function OfflineBar() {
   const online = useOnline();
   if (online) return null;
@@ -62,7 +82,8 @@ function ShellChrome({ children }: { children: ReactNode }) {
   const session = useSalesSession();
   const isDesktop = useIsDesktop();
   const meta = usePageMeta();
-  const { todayCount } = useSalesNotifications();
+  const { todayCount: reminderCount } = useSalesNotifications();
+  const todayCount = useTodayQueueCount(Boolean(session.user), reminderCount);
 
   const navUser = { isManager: session.isManager };
   const badges = todayCount ? { today: todayCount } : {};

@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { Children, type ReactNode } from "react";
 import Link from "next/link";
 import { Info } from "lucide-react";
 import { Card } from "@/components/ui/card";
@@ -36,28 +36,25 @@ function Interactive({ item, className, children }: { item: KpiItem; className: 
   return <div className={className}>{children}</div>;
 }
 
+const isLongValue = (value: ReactNode) => typeof value === "string" && value.length > 9;
+
 export function KpiStrip({ items, variant = "strip", loading, className, ariaLabel }: KpiStripProps) {
   const shown = items.slice(0, 5);
 
   if (variant === "line") {
     return (
-      <p aria-label={ariaLabel} className={cn("flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[13px] text-muted-foreground", className)}>
-        {shown.map((item, index) => {
+      <DotSeparated ariaLabel={ariaLabel} className={cn("text-[13px] text-muted-foreground", className)}>
+        {shown.map((item) => {
           const content = <><span className="font-medium tabular-nums text-foreground">{loading ? "—" : item.value}</span> {item.label}</>;
-          return (
-            <span key={item.key} className="inline-flex items-center gap-1.5">
-              {index > 0 ? <span aria-hidden>·</span> : null}
-              {item.href ? (
-                <Link href={item.href} className={cn("inline-flex min-h-11 items-center gap-1 underline-offset-2 hover:underline", item.active && "text-primary underline", tokens.focusRing)}>{content}</Link>
-              ) : item.onSelect ? (
-                <button type="button" onClick={item.onSelect} aria-pressed={item.active} className={cn("inline-flex min-h-11 items-center gap-1 underline-offset-2 hover:underline", item.active && "text-primary underline", tokens.focusRing)}>{content}</button>
-              ) : (
-                <span className="inline-flex items-center gap-1">{content}</span>
-              )}
-            </span>
+          return item.href ? (
+            <Link key={item.key} href={item.href} className={cn("inline-flex min-h-11 items-center gap-1 underline-offset-2 hover:underline", item.active && "text-primary underline", tokens.focusRing)}>{content}</Link>
+          ) : item.onSelect ? (
+            <button key={item.key} type="button" onClick={item.onSelect} aria-pressed={item.active} className={cn("inline-flex min-h-11 items-center gap-1 underline-offset-2 hover:underline", item.active && "text-primary underline", tokens.focusRing)}>{content}</button>
+          ) : (
+            <span key={item.key} className="inline-flex items-center gap-1">{content}</span>
           );
         })}
-      </p>
+      </DotSeparated>
     );
   }
 
@@ -85,7 +82,8 @@ export function KpiStrip({ items, variant = "strip", loading, className, ariaLab
             columns === 5 && variant === "strip" && "max-md:last:col-span-2",
           )}
         >
-          <span className={cn(tokens.kpiValue, toneText[item.tone ?? "neutral"], "truncate")}>{loading ? "—" : item.value}</span>
+          {/* Long text values ("4 ימים · שיחה 2") wrap at a smaller size instead of being cut off on a 2×2 phone grid. */}
+          <span className={cn(tokens.kpiValue, toneText[item.tone ?? "neutral"], isLongValue(item.value) ? "text-[17px] leading-snug [overflow-wrap:anywhere] md:text-[20px]" : "truncate")}>{loading ? "—" : item.value}</span>
           <span className="flex items-center gap-1 text-[12px] text-muted-foreground">
             <span className="truncate">{item.label}</span>
             {item.info ? <KpiInfo info={item.info} /> : null}
@@ -95,6 +93,29 @@ export function KpiStrip({ items, variant = "strip", loading, className, ariaLab
         </Interactive>
       ))}
     </Card>
+  );
+}
+
+/**
+ * A wrapping inline list with "·" separators drawn in CSS (not characters): a separator is the leading part of each
+ * item, and the first item of every line has it clipped off, so no line ever starts or ends with "·".
+ * Use it for every muted one-liner (KPI line, per-rep counts).
+ */
+export function DotSeparated({ children, className, ariaLabel }: { children: ReactNode; className?: string; ariaLabel?: string }) {
+  const items = Children.toArray(children).filter(Boolean);
+  return (
+    <div aria-label={ariaLabel} role={ariaLabel ? "group" : undefined} className={cn("overflow-hidden", className)}>
+      <ul className="-ms-4 flex flex-wrap items-center">
+        {items.map((child, index) => (
+          <li
+            key={index}
+            className="relative inline-flex min-w-0 items-center ps-4 before:absolute before:start-[7px] before:top-1/2 before:h-[3px] before:w-[3px] before:-translate-y-1/2 before:rounded-full before:bg-current before:opacity-60 before:content-['']"
+          >
+            {child}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

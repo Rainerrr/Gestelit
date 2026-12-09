@@ -1,13 +1,14 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Loader2, Lock, Plus, Search, Sparkles, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useSalesSession } from "@/lib/sales/use-sales-session";
 import { useOverlay } from "@/lib/sales/overlay-links";
-import { ownerOf } from "@/lib/sales/labels";
+import { NO_OWNER_LABEL, ownerOf } from "@/lib/sales/labels";
 import { binaStatusLabel, relative, shortDate } from "@/lib/sales/format";
 import { rememberRecentCustomer, useRecentCustomers } from "@/lib/sales/data/recent-customers";
 import type { Hit } from "@/lib/sales/data/search";
@@ -36,8 +37,8 @@ const customerHref = (hit: Pick<Hit, "client_ref">) => `/sales/clients/${encodeU
 
 function useSearchModel(query: string, recentLimit: number) {
   const session = useSalesSession();
-  const search = useCustomerSearch(query, { jobs: true });
-  const recent = useRecentCustomers(recentLimit);
+  const search = useCustomerSearch(query, { jobs: true, lastContact: true });
+  const recent = useRecentCustomers(recentLimit, { lastContact: true });
   const options = useMemo<Option[]>(() => {
     if (!search.q) return recent.customers.map((hit) => ({ kind: "customer" as const, hit, group: "recent" as const }));
     const out: Option[] = [];
@@ -118,7 +119,10 @@ function ResultsList({
                     {ownerOf(option.hit.owner_name)}
                     {!session.isManager ? <Lock className="h-3 w-3" aria-label="לקוח של נציג אחר" /> : null}
                   </span>
-                ) : null}
+                ) : (
+                  // No account manager: say so, or the row looks unfinished next to the "של {X}" rows.
+                  <span className="shrink-0 text-[12px] text-muted-foreground">{NO_OWNER_LABEL}</span>
+                )}
                 {session.canWrite ? (
                   <Button
                     type="button"
@@ -301,8 +305,10 @@ function SearchOverlay({ onClose }: { onClose: () => void }) {
     };
   }, []);
 
-  return (
-    <div role="dialog" aria-modal="true" aria-label="חיפוש" dir="rtl" className="fixed inset-0 z-[60] flex flex-col bg-background">
+  // Portalled to <body>: the sticky phone header uses backdrop-blur, and a backdrop-filter ancestor becomes the
+  // containing block of `position: fixed`, which would trap the overlay inside the 52px header.
+  return createPortal(
+    <div role="dialog" aria-modal="true" aria-label="חיפוש" dir="rtl" className="fixed inset-0 z-[60] flex flex-col bg-background text-foreground">
       <div className="flex h-[52px] shrink-0 items-center gap-2 border-b px-2">
         <button type="button" onClick={onClose} aria-label="סגירת החיפוש" className={cn("flex h-11 w-11 items-center justify-center rounded-md", tokens.focusRing)}>
           <ArrowRight className="h-5 w-5" />
@@ -338,7 +344,8 @@ function SearchOverlay({ onClose }: { onClose: () => void }) {
         {!query && model.options.length === 0 ? <p className="px-4 py-6 text-[14px] text-muted-foreground">עדיין אין לקוחות אחרונים. חפשו לקוח.</p> : null}
         <ResultsList model={model} activeIndex={activeIndex} setActiveIndex={setActiveIndex} onSelect={select} onReport={report} listId={listId} phone />
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

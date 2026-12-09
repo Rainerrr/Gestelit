@@ -3,6 +3,7 @@
 import { useMemo, useSyncExternalStore } from "react";
 import { SALES_INVALIDATE_EVENT, useSalesResource } from "@/lib/sales/fetcher";
 import { listActivities, type ActivityList } from "@/lib/sales/data/activity";
+import { listClientIndex } from "@/lib/sales/data/clients";
 import type { Hit } from "@/lib/sales/data/search";
 
 /**
@@ -74,9 +75,20 @@ function loadRecentActivities(): Promise<ActivityList> {
   return promise;
 }
 
-export function useRecentCustomers(limit = 6): { customers: Hit[]; loading: boolean } {
+/** client_ref → client-index last_contact_at for the viewer's own customers (one request, up to 200 rows). */
+const loadOwnLastContacts = (signal: AbortSignal) =>
+  listClientIndex({ view: "mine", limit: 200, counts: false }, signal)
+    .then((list) => new Map(list.rows.map((row) => [row.client_ref, row.last_contact_at ?? null] as const)));
+
+/**
+ * `lastContact`: fill `last_contact_at` from the client index (the same "קשר אחרון" that search results, the
+ * customers list and the customer page show). Without it the hits carry no last contact: the newest activity
+ * here also counts no-answer calls, so it is not the same figure and is never passed on as one.
+ */
+export function useRecentCustomers(limit = 6, options: { lastContact?: boolean } = {}): { customers: Hit[]; loading: boolean } {
   const stored = useSyncExternalStore(subscribe, readStored, () => EMPTY);
   const activities = useSalesResource("recent-customers:mine:50", () => loadRecentActivities());
+  const contacts = useSalesResource(options.lastContact ? "recent-customers:last-contact" : null, loadOwnLastContacts);
 
   const customers = useMemo(() => {
     const fromActivity: Stored[] = [];
@@ -93,7 +105,6 @@ export function useRecentCustomers(limit = 6): { customers: Hit[]; loading: bool
         owner_id: row.ownerId,
         owner_name: row.ownerName,
         is_mine: row.isOwnCustomer ?? false,
-        last_contact_at: row.at,
         at: Date.parse(row.at) || 0,
       });
     }
@@ -102,12 +113,14 @@ export function useRecentCustomers(limit = 6): { customers: Hit[]; loading: bool
       const existing = merged.get(item.client_ref);
       if (!existing || item.at > existing.at) merged.set(item.client_ref, existing ? { ...existing, ...item } : item);
     }
+    const lastContacts = contacts.data;
     return [...merged.values()].sort((a, b) => b.at - a.at).slice(0, limit).map((item) => {
-      const { at, ...hit } = item;
+      const { at, last_contact_at: storedContact, ...hit } = item;
       void at;
-      return hit;
+      void storedContact;
+      return lastContacts ? { ...hit, last_contact_at: lastContacts.get(hit.client_ref) ?? null } : hit;
     });
-  }, [activities.data, stored, limit]);
+  }, [activities.data, contacts.data, stored, limit]);
 
   return { customers, loading: activities.loading && stored.length === 0 };
 }

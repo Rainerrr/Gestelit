@@ -48,7 +48,7 @@ export type TeamRep = {
   lost: number | null;
   /** Open follow-ups past their date, now (not the period). */
   overdue: number | null;
-  /** Percent (0–100), from the rep's quotes in the last 180 days; null = no decided quotes. */
+  /** Percent (0–100) of the period's closed outcomes: won / (won + lost); null = nothing closed in the period. */
   winRate: number | null;
   /** BINA invoices in the period, per currency; null = unavailable. */
   invoiced: CurrencyAmount[] | null;
@@ -76,10 +76,22 @@ export type TeamData = {
   source: "summary" | "activities";
 };
 
+/**
+ * Win % for the period from the same row's נסגרו / לא נסגרו counts, so the column never contradicts them. The
+ * quote-based `quotes.win_rate` of the summary is all-time (180 days) and ignores the period chip, so it is not used.
+ */
+export function periodWinRate(won: number | null, lost: number | null): number | null {
+  if (won === null || lost === null) return null;
+  const closed = won + lost;
+  return closed > 0 ? (won / closed) * 100 : null;
+}
+
 const toAmounts = (rows: TeamRepSummary["invoiced"]): CurrencyAmount[] | null =>
   rows ? rows.map((row) => ({ currency: row.currency || "ILS", amount: Number(row.total_amount ?? 0), count: row.invoice_count })) : null;
 
 function fromSummaryRep(rep: TeamRepSummary, id: string | null): TeamRep {
+  const won = rep.by_outcome?.won ?? 0;
+  const lost = rep.by_outcome?.lost ?? 0;
   return {
     id,
     name: rep.name,
@@ -89,10 +101,10 @@ function fromSummaryRep(rep: TeamRepSummary, id: string | null): TeamRep {
     email: rep.by_type?.email ?? 0,
     meeting_set: rep.by_outcome?.meeting_set ?? 0,
     quote_sent: rep.by_outcome?.quote_sent ?? 0,
-    won: rep.by_outcome?.won ?? 0,
-    lost: rep.by_outcome?.lost ?? 0,
+    won,
+    lost,
     overdue: rep.overdue_follow_ups ?? 0,
-    winRate: rep.quotes?.win_rate ?? null,
+    winRate: periodWinRate(won, lost),
     invoiced: toAmounts(rep.invoiced),
     notContactedThisMonth: rep.contact?.not_contacted_this_month ?? null,
     ownedCustomers: rep.contact?.customers ?? null,
@@ -108,7 +120,8 @@ async function loadFromSummary(period: TeamPeriod, signal: AbortSignal): Promise
     columns: {
       outcomes: true,
       overdue: true,
-      winRate: summary.totals.quotes !== null,
+      // Derived from the period outcome columns, so it shows whenever they do.
+      winRate: true,
       invoiced: summary.totals.invoiced !== null && summary.coverage?.invoices !== "unavailable",
       contact: all.some((rep) => rep.contact !== null),
     },
@@ -218,11 +231,13 @@ const METRIC_FILTERS: Record<MetricKey, Record<string, string>> = {
   quote_sent: { outcome: "quote_sent" },
   won: { outcome: "won" },
   lost: { outcome: "lost" },
-  overdue: { status: "follow_up", due: "overdue" },
+  // due=overdue alone: the server applies the open follow-up statuses (new/open/follow_up), the same set the team
+  // summary counts. An extra status=follow_up would drop new/open rows and land on a smaller number.
+  overdue: { due: "overdue" },
 };
 
 /**
- * `/sales/activity?scope=team&logger={id}&period={same}[&type|outcome|status…]`.
+ * `/sales/activity?scope=team&logger={id}&period={same}[&type|outcome|due…]`.
  * רבעון is sent as an explicit range (period=custom&from&to) so the activity page shows the same rows whether or not
  * it offers a quarter chip. "באיחור" carries no period: the count is open follow-ups past their date now.
  */

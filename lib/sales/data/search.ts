@@ -1,6 +1,7 @@
 import { salesFetch, withQuery } from "@/lib/sales/fetcher";
 import { normalizeQuery } from "@/lib/sales/format";
 import { listJobs, type JobView } from "@/lib/sales/data/jobs";
+import { listClientIndex } from "@/lib/sales/data/clients";
 
 /**
  * Customer search over every customer (contract §3.1, GET /api/sales/clients). Own customers first.
@@ -51,15 +52,44 @@ export function toHit(row: SearchRow): Hit {
 
 export type CustomerSearchResult = { mine: Hit[]; others: Hit[]; ownCount: number; otherCount: number };
 
-export async function searchCustomers(q: string, options: { limit?: number; signal?: AbortSignal } = {}): Promise<CustomerSearchResult> {
-  const json = await salesFetch<{ clients?: SearchRow[]; ownCount?: number; otherCount?: number }>(
-    withQuery("/api/sales/clients", { search: normalizeQuery(q), limit: options.limit ?? 40 }),
-    { signal: options.signal },
+/**
+ * `lastContact`: also read the viewer's own customers from the client index (same search) to fill
+ * "קשר אחרון" on "הלקוחות שלי" rows (spec §4.1); the directory search does not carry it. Best effort.
+ */
+export async function searchCustomers(q: string, options: { limit?: number; signal?: AbortSignal; lastContact?: boolean } = {}): Promise<CustomerSearchResult> {
+  const search = normalizeQuery(q);
+  const contacts = options.lastContact
+    ? listClientIndex({ view: "mine", search, limit: 50, counts: false }, options.signal)
+      .then((list) => new Map(list.rows.map((row) => [row.client_ref, row.last_contact_at] as const)))
+      .catch(() => null)
+    : Promise.resolve(null);
+  const [json, lastContactByRef] = await Promise.all([
+    salesFetch<{ clients?: SearchRow[]; ownCount?: number; otherCount?: number }>(
+      withQuery("/api/sales/clients", { search, limit: options.limit ?? 40 }),
+      { signal: options.signal },
+    ),
+    contacts,
+  ]);
+  const hits = (json.clients ?? []).map(toHit).map((hit) =>
+    hit.is_mine && !hit.last_contact_at && lastContactByRef?.get(hit.client_ref) ? { ...hit, last_contact_at: lastContactByRef.get(hit.client_ref) ?? null } : hit,
   );
-  const hits = (json.clients ?? []).map(toHit);
   const mine = hits.filter((hit) => hit.is_mine);
   const others = hits.filter((hit) => !hit.is_mine);
   return { mine, others, ownCount: json.ownCount ?? mine.length, otherCount: json.otherCount ?? others.length };
+}
+
+const foldQuery = (text: string) => normalizeQuery(text).replace(/['"]/g, "").toLowerCase();
+
+/**
+ * Hits whose name or customer code contain the query, first; the server also matches group and account manager,
+ * which reads as noise in a picker ("ת" listing every customer of a rep named ת…). Falls back to all hits when
+ * none match by name/code, so a group or owner search still finds something.
+ */
+export function nameMatches(hits: Hit[], q: string): Hit[] {
+  const needle = foldQuery(q);
+  if (!needle) return hits;
+  const matched = hits.filter((hit) => foldQuery(hit.name).includes(needle) || (hit.code != null && String(hit.code).startsWith(needle)));
+  return matched.length ? matched : hits;
 }
 
 /** Job search only for numeric queries of 3+ digits (spec §4.1). Server-scoped: reps get own customers' jobs. */

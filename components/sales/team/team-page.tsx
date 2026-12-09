@@ -25,7 +25,7 @@ import { TeamStaleQuotes } from "./team-stale-quotes";
 import { downloadTeamExport, TEAM_FILTER_SCHEMA, useTeamQuotes, useTeamSummary, type TeamPeriod } from "./use-team-data";
 
 /**
- * צוות (spec §4.8), managers only. PageHeader (no filled button; ✦ שאלו על הצוות outline + ייצוא ghost on desktop)
+ * צוות (spec §4.8), managers only. PageHeader (no filled button; ✦ שאלו על הצוות outline + ייצוא ל-Excel ghost on desktop, the same label as /sales/activity)
  * → period chips → KPI strip → נציגים (rep table / phone rows) → לקוחות בלי קשר החודש → הצעות בלי תגובה →
  * collapsed ranking (#ranking) → footnote. Phone: export is the last element. Reps are sent to /sales.
  */
@@ -98,9 +98,9 @@ export function TeamPage() {
     </Button>
   );
   const exportButton = (
-    <Button key="export" type="button" variant="ghost" className="h-9 gap-1.5" aria-label="ייצוא ל-Excel" disabled={exporting} onClick={() => void handleExport()}>
+    <Button key="export" type="button" variant="ghost" className="h-9 gap-1.5" disabled={exporting} onClick={() => void handleExport()}>
       <Download className="h-4 w-4" aria-hidden />
-      ייצוא
+      ייצוא ל-Excel
     </Button>
   );
   const headerActions = isDesktop ? [...(session.canAskAi ? [askButton] : []), ...(canExport ? [exportButton] : [])] : [];

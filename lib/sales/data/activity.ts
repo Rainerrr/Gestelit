@@ -1,5 +1,6 @@
 import { salesFetch, SalesApiError, withQuery, invalidateSales } from "@/lib/sales/fetcher";
 import { israelDate, addDays } from "@/lib/sales/dates";
+import { salesActivityOutcome } from "@/lib/sales/quick-outcomes";
 import {
   isOutcomeKey,
   type ActivityScope,
@@ -7,6 +8,7 @@ import {
   type OutcomeKey,
   type Period,
   type StatusKey,
+  touchLabelText,
 } from "@/lib/sales/labels";
 
 /**
@@ -77,10 +79,15 @@ export function clientRefOf(row: { client_ref?: unknown; customer_code?: unknown
   return local ? `local:${local}` : null;
 }
 
+/**
+ * The outcome pill of a row. Feed and profile rows carry `outcome` (contract §4.4: won / lost from the status,
+ * else the stored preset), which wins even when null, so one entry shows the same pill on every screen. Raw log rows
+ * without it (dashboard `recent`) get the same rule from status + metadata.quickOutcome.
+ */
 function outcomeOf(row: RawRow): OutcomeKey | null {
+  if ("outcome" in row) return isOutcomeKey(row.outcome) ? row.outcome : null;
   const metadata = (row.metadata && typeof row.metadata === "object" ? row.metadata : {}) as Record<string, unknown>;
-  const candidate = row.outcome ?? row.quick_outcome ?? metadata.quickOutcome ?? metadata.outcome;
-  return isOutcomeKey(candidate) ? candidate : null;
+  return salesActivityOutcome({ status: row.status, quick_outcome: row.quick_outcome ?? metadata.quickOutcome ?? metadata.outcome });
 }
 
 /**
@@ -112,7 +119,7 @@ export function toActivityView(row: RawRow): ActivityView {
     ownerId: str(row.owner_sales_user_id),
     ownerName: str(row.owner_name),
     touchNo: num(row.touch_no),
-    touchLabel: str(row.touch_label),
+    touchLabel: touchLabelText(str(row.touch_label)),
     loggedByViewer,
     isOwnCustomer: bool(row.is_own_customer),
     canEdit: bool(row.can_edit) ?? loggedByViewer,
@@ -141,7 +148,11 @@ export type ActivityFilters = {
   type?: string | null;
   status?: string | null;
   outcome?: OutcomeKey | null;
-  /** Open follow-ups by callback date (contract §4.4 `due`): late = overdue. Team "באיחור" = status follow_up + due late. */
+  /**
+   * Open follow-ups by callback date (contract §4.4 `due`): late = overdue. The server applies the open statuses
+   * (new/open/follow_up) itself, so "overdue follow-up" everywhere (rep queue, Team "באיחור", manager Today, bell) is
+   * `due: "late"` alone. Adding status "follow_up" drops the new/open rows and gives a smaller number.
+   */
   due?: Due | null;
   /** Logger sales user id(s); several are sent comma-separated (max 50). Ignored by the server for scope mine. */
   logger?: string | string[] | null;
@@ -337,7 +348,10 @@ export async function listActivities(filters: ActivityFilters = {}, signal?: Abo
 /** A stable key for useSalesResource. */
 export const activityKey = (filters: ActivityFilters) => `activities:${JSON.stringify(apiParams(filters))}`;
 
-/** Excel export URL with the same filters (contract §4.6; search/logger/owner/sort/paging are not supported there). */
+/**
+ * Excel export URL with the same filters as the screen (spec §4.5, §9): scope, period, customer, status, type,
+ * outcome (KPI tiles), logger, owner, due and search. Only sort and paging are left out (the file holds every row).
+ */
 export function activityExportUrl(filters: ActivityFilters) {
   const params = apiParams(filters);
   return withQuery("/api/sales/export", {
@@ -348,6 +362,11 @@ export function activityExportUrl(filters: ActivityFilters) {
     clientRef: params.clientRef,
     status: params.status,
     eventType: params.eventType,
+    outcome: params.outcome,
+    due: params.due,
+    loggerId: params.loggerId,
+    ownerId: params.ownerId,
+    search: params.search,
   });
 }
 

@@ -93,26 +93,32 @@ export type PersonOption = { id: string; name: string };
 
 /**
  * People for the filter sheet and chip labels.
- * - loggers: who logged in the current set ignoring the logger filter (summary.byLogger of a 1-row request),
- *   fetched only while the sheet is open.
- * - owners (managers only): every active rep from team/summary, fetched while the sheet is open or an owner filter is set.
+ * - loggers: who logged in the current scope, period and customer (summary.byLogger of a 1-row request). The other
+ *   sheet filters (type, status, outcome, due, owner, logger) and search are left out so the list stays stable while
+ *   filters change. Fetched while the sheet is open or a logger filter is set (chip names).
+ * - owners (managers only): every active rep from team/summary, fetched while the sheet is open or a logger/owner
+ *   filter is set; it also names a deep-linked logger whose result is empty.
  * - names: id → name from everything on screen, so chips read "רושם: רוני" right after a deep link.
  */
-export function usePeople({ filters, sheetOpen, isManager, list, needOwnerNames }: {
+export function usePeople({ filters, sheetOpen, isManager, list, needOwnerNames, needLoggerNames }: {
   filters: ActivityFilters | null;
   sheetOpen: boolean;
   isManager: boolean;
   list: ActivityList | undefined;
   needOwnerNames: boolean;
+  needLoggerNames: boolean;
 }) {
-  const optionsRequest = filters && sheetOpen && filters.scope !== "mine" ? { ...filters, logger: null, pageSize: 1 } : null;
+  const wantLoggers = sheetOpen || needLoggerNames;
+  const optionsRequest: ActivityFilters | null = filters && wantLoggers && filters.scope !== "mine"
+    ? { scope: filters.scope, period: filters.period, from: filters.from, to: filters.to, client: filters.client, pageSize: 1 }
+    : null;
   const loggerResource = useSalesResource<ActivityList>(
     optionsRequest ? `logger-options:${activityKey(optionsRequest)}` : null,
     (signal) => listActivities(optionsRequest ?? {}, signal),
   );
   const teamParams = { period: "month" as const };
   const teamResource = useSalesResource(
-    isManager && (sheetOpen || needOwnerNames) ? teamSummaryKey(teamParams) : null,
+    isManager && (sheetOpen || needOwnerNames || needLoggerNames) ? teamSummaryKey(teamParams) : null,
     (signal) => getTeamSummary(teamParams, signal),
   );
 

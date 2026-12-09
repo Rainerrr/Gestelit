@@ -307,7 +307,8 @@ export async function fetchSalesClientIndexList(viewer: { id: string; canViewTea
     }
     if (bucket === "month") query = query.eq("contacted_this_month", false);
     else if (bucket) query = query.eq("dormancy_bucket", bucket);
-    if (sort === "last_contact") query = query.order("last_contact_at", { ascending: true, nullsFirst: false });
+    // Oldest contact first, and never-contacted customers before all of them: they need contact most.
+    if (sort === "last_contact") query = query.order("last_contact_at", { ascending: true, nullsFirst: true });
     if (sort === "invoiced") query = query.order("invoiced_12m_rank", { ascending: false, nullsFirst: false });
     return query.order("customer_name", { ascending: true }).order("client_ref", { ascending: true });
   };

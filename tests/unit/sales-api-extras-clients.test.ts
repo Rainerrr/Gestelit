@@ -17,7 +17,7 @@ vi.mock("@/lib/auth/sales-session", () => ({
 }));
 
 import { fetchSalesClientIndexList, toSalesClientIndexRow } from "@/lib/data/sales-client-index";
-import { buildSalesTeamSummary } from "@/lib/data/sales-team-summary";
+import { buildSalesTeamSummary, isListedSalesRep } from "@/lib/data/sales-team-summary";
 import { GET as getClientIndex } from "@/app/api/sales/client-index/route";
 import { GET as getDormant } from "@/app/api/sales/dormant/route";
 import { PATCH as patchQuote } from "@/app/api/sales/quotes/[id]/route";
@@ -92,7 +92,7 @@ describe("client-index list (spec §9: last contact, open jobs, invoices, owner=
   it("view=mine filters to the viewer and sorts by last contact, oldest first", async () => {
     await fetchSalesClientIndexList({ id: ME, canViewTeam: false }, { view: "mine" });
     expect(indexQuery().calls).toContainEqual(["eq", "account_manager_sales_user_id", ME]);
-    expect(indexQuery().calls).toContainEqual(["order", "last_contact_at", { ascending: true, nullsFirst: false }]);
+    expect(indexQuery().calls).toContainEqual(["order", "last_contact_at", { ascending: true, nullsFirst: true }]);
   });
 
   it("view=dormant: a rep sees own customers in the three buckets; owner= is ignored for reps", async () => {
@@ -262,6 +262,15 @@ describe("team summary per rep", () => {
     expect(moshe).toMatchObject({ activities: 0, quotes: { open: 0, stale: 0, won: 0, lost: 0, win_rate: null } });
     expect(totals).toMatchObject({ activities: 3, overdue_follow_ups: 2, quotes: { open: 3, won: 1, lost: 1, win_rate: 50 } });
     expect(totals.contact?.not_contacted_this_month).toBe(11);
+  });
+
+  it("lists sales-portal users with a sales role, not admin or purchasing users who only have the default role", () => {
+    expect(isListedSalesRep({ is_active: true, portal_role: "sales" }, true)).toBe(true);
+    expect(isListedSalesRep({ is_active: true, portal_role: null }, true)).toBe(true);
+    expect(isListedSalesRep({ is_active: true, portal_role: "admin" }, true)).toBe(false);
+    expect(isListedSalesRep({ is_active: true, portal_role: "purchasing" }, true)).toBe(false);
+    expect(isListedSalesRep({ is_active: true, portal_role: "sales" }, false)).toBe(false);
+    expect(isListedSalesRep({ is_active: false, portal_role: "sales" }, true)).toBe(false);
   });
 
   it("is for managers only", async () => {

@@ -72,6 +72,11 @@ export type SalesActivityFeedRow = SalesActivityPeople & {
   event_at: string;
   event_type: SalesEventType;
   status: SalesStatus;
+  /**
+   * Quick-report outcome the row counts under (salesActivityOutcome): won / lost from the status, otherwise the
+   * preset id stored in metadata.quickOutcome; null when neither. The UI shows it instead of the status pill.
+   */
+  outcome: SalesQuickOutcomeId | null;
   client_ref: string;
   customer_code: number | null;
   local_client_id: string | null;
@@ -129,6 +134,8 @@ const FEED_COLUMNS = [
   "client_ref", "contact_person", "contact_occurred", "raw_note", "ai_summary", "ai_next_action", "next_action_date",
   "estimated_revenue", "actual_revenue", "currency", "status", "source", "customer_group", "account_manager",
   "account_manager_sales_user_id", "created_at", "updated_at",
+  // Only the preset id leaves metadata (never the rest of it, e.g. lostReason).
+  "quick_outcome:metadata->>quickOutcome",
 ].join(",");
 
 type ScopedActivityRow = {
@@ -155,6 +162,7 @@ type ScopedActivityRow = {
   customer_group: string | null;
   account_manager: string | null;
   account_manager_sales_user_id: string | null;
+  quick_outcome: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -315,6 +323,7 @@ export async function fetchSalesActivityFeed(
     event_at: row.event_at,
     event_type: row.event_type,
     status: row.status,
+    outcome: salesActivityOutcome(row),
     client_ref: row.client_ref,
     customer_code: row.customer_code,
     local_client_id: row.local_client_id,

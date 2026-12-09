@@ -938,6 +938,77 @@ async function seedMeetingFeatures(userIds, floor, customers) {
   }
 }
 
+// Customers out of touch for the לחידוש קשר view (spec §4.6): 3–6 months (attention), 6+ months (dormant) and
+// never (unknown), across three reps. Their only contact is old, so they never move into "active" on a rerun.
+const DORMANT_CUSTOMERS = [
+  { code: 7201, name: "דפוס הגליל העליון", repKey: "repA", daysAgo: 120 },
+  { code: 7202, name: "סטודיו קו ונייר", repKey: "repA", daysAgo: 230 },
+  { code: 7203, name: "מרכז הספורט עמק", repKey: "repA", daysAgo: null },
+  { code: 7204, name: "עמותת אור לנוער", repKey: "repC", daysAgo: 150 },
+  { code: 7205, name: "גלריה בנמל", repKey: "repC", daysAgo: 260 },
+  { code: 7206, name: "קפה ברחוב הראשי", repKey: "repB", daysAgo: 100 },
+];
+
+async function seedDormantCustomers(userIds) {
+  await upsert(
+    "bina_client_index",
+    DORMANT_CUSTOMERS.map((c) => ({
+      customer_code: c.code,
+      customer_name: c.name,
+      customer_group: "עסקים",
+      status: "פעיל",
+      bookkeeping_no: `VB-${c.code}`,
+      salesperson: PEOPLE[c.repKey].full_name,
+      opened_at: isoDate(-700),
+      source_filename: "visual-check-seed.xlsx",
+      source_updated_at: ago(3 * DAY),
+    })),
+    "customer_code",
+  );
+  const refs = DORMANT_CUSTOMERS.map((c) => `bina:${c.code}`);
+  const active = await must(
+    db.from("sales_account_assignments").select("id,client_ref").in("client_ref", refs).is("valid_to", null),
+    "dormant assignments read",
+  );
+  const activeByRef = new Map(active.map((a) => [a.client_ref, a.id]));
+  for (const c of DORMANT_CUSTOMERS) {
+    const row = {
+      client_ref: `bina:${c.code}`,
+      customer_code: c.code,
+      sales_user_id: userIds[c.repKey],
+      account_manager_name: PEOPLE[c.repKey].full_name,
+      ownership_source: "bina_index",
+      ownership_confidence: "exact",
+      reason: "visual_check_seed",
+    };
+    const id = activeByRef.get(row.client_ref);
+    if (id) await must(db.from("sales_account_assignments").update(row).eq("id", id), "dormant assignment update");
+    else await must(db.from("sales_account_assignments").insert(row), "dormant assignment insert");
+  }
+  await upsert(
+    "sales_activity_logs",
+    DORMANT_CUSTOMERS.filter((c) => c.daysAgo !== null).map((c) => ({
+      id: uuid(`dormant-activity:${c.code}`),
+      event_type: "call",
+      event_at: new Date(TODAY_UTC - c.daysAgo * DAY + 10 * 3_600_000).toISOString(),
+      salesperson: PEOPLE[c.repKey].full_name,
+      sales_user_id: userIds[c.repKey],
+      customer_name: c.name,
+      customer_code: String(c.code),
+      contact_person: "מנהל/ת הרכש",
+      raw_note: "שיחת היכרות, ביקשו לחזור אליהם בהמשך השנה",
+      status: "done",
+      source: "manual",
+      currency: "ILS",
+      contact_occurred: true,
+      portal_submitted_at: new Date(TODAY_UTC - c.daysAgo * DAY + 18 * 3_600_000).toISOString(),
+    })),
+    "id",
+  );
+  counts.dormant_customers = DORMANT_CUSTOMERS.length;
+}
+
+
 // ---------------------------------------------------------------- main
 const started = Date.now();
 console.log(`seeding ${SUPABASE_URL} (env ${envFile})`);
@@ -949,6 +1020,7 @@ const bina = await seedBina(orders, customers, floor);
 await seedProcurement();
 const floorCounts = await seedJobsAndSessions(orders, floor);
 await seedSalesActivity(customers, userIds);
+await seedDormantCustomers(userIds);
 await seedMeetingFeatures(userIds, floor, customers);
 await seedSyncHealth([
   { source: "DFHazmRashi", storage: "bina_dfhazmrashi", count: orders.length },

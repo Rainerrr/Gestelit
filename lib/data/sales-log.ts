@@ -3,6 +3,7 @@ import { clientOwnershipSource, type ClientOwnershipSource } from "@/lib/sales/o
 import { createServiceSupabase } from "@/lib/supabase/client";
 import { buildHeSearchTerms, heFallbackFilter, heTieredSearch, type HeSearchSpec } from "@/lib/search/hebrew";
 import { contactedThisMonth } from "@/lib/sales/monthly-contact";
+import { salesActivityOutcome, type SalesQuickOutcomeId } from "@/lib/sales/quick-outcomes";
 import {
   defaultSalesContactOccurred,
   isSalesEventType,
@@ -131,7 +132,10 @@ export type SalesActivityPeople = {
   logged_by_viewer: boolean;
 };
 
-export type SalesProfileActivity = SalesActivityLog & SalesActivityPeople;
+export type SalesProfileActivity = SalesActivityLog & SalesActivityPeople & {
+  /** Same as the activity feed's `outcome` (salesActivityOutcome), so a row shows one pill on every screen. */
+  outcome: SalesQuickOutcomeId | null;
+};
 
 export type SalesClientProfile = {
   /**
@@ -1139,6 +1143,7 @@ export async function fetchSalesClientProfile(input: {
       touch_no: touches.get(row.id)?.touch_no ?? null,
       touch_label: touches.get(row.id)?.touch_label ?? null,
       logged_by_viewer: row.sales_user_id === input.salesUserId,
+      outcome: salesActivityOutcome({ status: row.status, quick_outcome: row.metadata?.quickOutcome }),
     };
     if (!full && !decorated.logged_by_viewer) for (const field of ACTIVITY_REVENUE_FIELDS) decorated[field] = null;
     return decorated;
@@ -1521,15 +1526,19 @@ export async function fetchSalesUserDashboard(
 export async function fetchSalesReportData(
   params: SalesListParams = {},
   scope: SalesReportScope = {},
+  /** `onlyIds`: keep just these activities (the activity screen's outcome/logger/owner/due filters, resolved by the caller). */
+  options: { onlyIds?: ReadonlySet<string>; idsTruncated?: boolean } = {},
 ): Promise<SalesReportData> {
   const range = analyticsDateRange(params);
-  const { rows, isTruncated } = await fetchFilteredAnalyticsRows(
+  const fetched = await fetchFilteredAnalyticsRows(
     params,
     range.dateFrom,
     range.dateTo,
     scope,
     Number.POSITIVE_INFINITY,
   );
+  const rows = options.onlyIds ? fetched.rows.filter((row) => options.onlyIds?.has(row.id)) : fetched.rows;
+  const isTruncated = fetched.isTruncated || Boolean(options.idsTruncated);
   const ids = rows.map((row) => row.id);
   const [touches, reasons] = await Promise.all([fetchSalesTouchLabels(ids), fetchSalesContactReasons(ids)]);
   return {

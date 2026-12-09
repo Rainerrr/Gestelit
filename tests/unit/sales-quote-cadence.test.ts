@@ -58,6 +58,13 @@ describe("quote cadence (Q4 default: after 2 days, then every 3 days)", () => {
     expect(salesQuotePatch({ action: "won" }, now, TODAY)).toMatchObject({ status: "won", status_changed_at: now.toISOString() });
     expect(salesQuotePatch({ action: "lost", reason: "מחיר" }, now, TODAY)).toMatchObject({ status: "lost", lost_reason: "מחיר" });
   });
+  it("reopen (undo) restores the previous waiting clock, never a future one", () => {
+    const now = new Date("2026-12-09T08:00:00Z");
+    expect(salesQuotePatch({ action: "reopen", since: "2026-12-01T09:00:00.000Z" }, now, TODAY))
+      .toEqual({ status: "sent", status_changed_at: "2026-12-01T09:00:00.000Z", snooze_until: null, lost_reason: null, last_reminded_on: null });
+    expect(salesQuotePatch({ action: "reopen", since: "2026-12-20T09:00:00.000Z" }, now, TODAY)).toMatchObject({ status_changed_at: now.toISOString() });
+    expect(salesQuotePatch({ action: "reopen" }, now, TODAY)).toMatchObject({ status_changed_at: now.toISOString() });
+  });
   it("win rate is won / (won + lost)", () => {
     expect(quoteWinRate(0, 0)).toBeNull();
     expect(quoteWinRate(1, 2)).toBe(33.3);

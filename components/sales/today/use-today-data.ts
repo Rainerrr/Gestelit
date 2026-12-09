@@ -41,6 +41,43 @@ export function buildQueue(followUps: FollowUpItem[], quotes: QuoteView[]): Queu
   ];
 }
 
+/** Rows the collapsed queue shows before "הצג הכל". */
+export const QUEUE_VISIBLE = 8;
+/**
+ * Rows of the collapsed queue each kind keeps even when overdue follow-ups alone would fill it: due-today
+ * follow-ups (the "לחזור היום" KPI scrolls here) and stale quotes (their one-taps stay on screen, spec §4.2 AC).
+ * Overdue follow-ups get everything else. A kind that has fewer rows gives its slots back.
+ */
+export const QUEUE_TODAY_SLOTS = 2;
+export const QUEUE_QUOTE_SLOTS = 2;
+
+/**
+ * The collapsed queue (expects buildQueue's order): the first `visible` rows to show before "הצג הכל", in kind order
+ * overdue → due today → quotes, each kind keeping its reserved slots. The expanded queue is buildQueue's full list,
+ * so the kinds stay grouped (no overdue row after a quote).
+ */
+export function orderQueue(
+  items: QueueItem[],
+  visible = QUEUE_VISIBLE,
+  slots: { today: number; quote: number } = { today: QUEUE_TODAY_SLOTS, quote: QUEUE_QUOTE_SLOTS },
+): QueueItem[] {
+  if (items.length <= visible) return items;
+  const groups = [
+    items.filter((entry) => entry.kind === "followup" && entry.item.due !== "today"),
+    items.filter((entry) => entry.kind === "followup" && entry.item.due === "today"),
+    items.filter((entry) => entry.kind === "quote"),
+  ];
+  const reserved = [0, slots.today, slots.quote];
+  const take = groups.map((group, index) => Math.min(group.length, reserved[index]));
+  let left = visible - take.reduce((sum, n) => sum + n, 0);
+  groups.forEach((group, index) => {
+    const extra = Math.min(group.length - take[index], left);
+    take[index] += extra;
+    left -= extra;
+  });
+  return groups.flatMap((group, index) => group.slice(0, take[index]));
+}
+
 /** Open jobs that are late or due today: late first (oldest due date first), then today. */
 export function lateOrTodayJobs(rows: JobView[]): JobView[] {
   const dueOf = (job: JobView) => job.due_date ?? job.due_at ?? "";

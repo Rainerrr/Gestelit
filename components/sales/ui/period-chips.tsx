@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { DateRange } from "react-day-picker";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
@@ -35,6 +35,20 @@ export function PeriodChips({ value, presets = DEFAULT_PERIOD_PRESETS, from, to,
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<DateRange | undefined>(undefined);
   const [month, setMonth] = useState<Date>(new Date());
+  const rowRef = useRef<HTMLDivElement>(null);
+
+  // On phone the row scrolls: bring the selected chip into view (a custom range from a link sits at the far end).
+  // Scrolls only the row, never the page.
+  useEffect(() => {
+    const row = rowRef.current;
+    const chip = row?.querySelector<HTMLElement>('[aria-checked="true"]');
+    if (!row || !chip || row.scrollWidth <= row.clientWidth) return;
+    const pad = 16;
+    const box = row.getBoundingClientRect();
+    const rect = chip.getBoundingClientRect();
+    const delta = rect.left < box.left + pad ? rect.left - box.left - pad : rect.right > box.right - pad ? rect.right - box.right + pad : 0;
+    if (delta) row.scrollBy({ left: delta });
+  }, [value, from, to, isDesktop]);
 
   const openCustom = () => {
     const range = from ? { from: parse(from), to: parse(to ?? from) } : undefined;
@@ -67,6 +81,7 @@ export function PeriodChips({ value, presets = DEFAULT_PERIOD_PRESETS, from, to,
   return (
     <Popover open={Boolean(isDesktop) && open} onOpenChange={setOpen}>
       <div
+        ref={rowRef}
         role="radiogroup"
         aria-label="תקופה"
         className={cn("-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none] lg:mx-0 lg:flex-wrap lg:overflow-visible lg:px-0", className)}

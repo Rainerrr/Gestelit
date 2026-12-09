@@ -6,7 +6,7 @@ import { ChevronDown, ChevronLeft, Paperclip, Pencil } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { canEditActivity } from "@/lib/sales/permissions";
 import { useSalesSession } from "@/lib/sales/use-sales-session";
-import { ownerOf, type StatusKey } from "@/lib/sales/labels";
+import { outcomeLabel, ownerOf, statusLabel, type StatusKey } from "@/lib/sales/labels";
 import { relative, dateTime, shortDate } from "@/lib/sales/format";
 import type { ActivityView } from "@/lib/sales/data/activity";
 import { OutcomePill, StatusPill, TouchPill } from "./pills";
@@ -34,11 +34,16 @@ const customerHref = (row: ActivityView) => (row.clientRef ? `/sales/clients/${e
 const ownerDiffers = (row: ActivityView) =>
   Boolean(row.ownerName) && (row.ownerId ? row.ownerId !== row.loggerId : row.ownerName !== row.loggerName);
 
-function CustomerName({ row, className }: { row: ActivityView; className?: string }) {
+function CustomerName({ row, className, stretched }: { row: ActivityView; className?: string; stretched?: boolean }) {
   const href = customerHref(row);
   if (!href) return <span className={cn("truncate font-medium", className)}>{row.customerName}</span>;
   return (
-    <Link href={href} onClick={(event) => event.stopPropagation()} className={cn("truncate font-medium hover:underline", tokens.focusRing, className)}>
+    <Link
+      href={href}
+      onClick={(event) => event.stopPropagation()}
+      // `stretched`: the link covers the whole (relative) row, so the full 44px row opens the customer (H4, H8).
+      className={cn("truncate font-medium hover:underline", stretched && "after:absolute after:inset-0", tokens.focusRing, className)}
+    >
       {row.customerName}
     </Link>
   );
@@ -89,6 +94,16 @@ function Meta({ row, showLogger }: { row: ActivityView; showLogger?: boolean }) 
   );
 }
 
+/**
+ * The edit slot at the row end: the pencil on rows the viewer may edit, an empty spacer of the same width on the rest,
+ * so the timestamp before it sits in one column down the list. No slot when the list has no edit action.
+ */
+function EditSlot({ row, editable, onEdit }: { row: ActivityView; editable: boolean; onEdit?: (row: ActivityView) => void }) {
+  if (!onEdit) return null;
+  if (editable) return <EditButton row={row} onEdit={onEdit} />;
+  return <span aria-hidden className="min-h-11 min-w-11 shrink-0 lg:min-h-8 lg:min-w-8" />;
+}
+
 function EditButton({ row, onEdit }: { row: ActivityView; onEdit: (row: ActivityView) => void }) {
   return (
     <button
@@ -98,7 +113,7 @@ function EditButton({ row, onEdit }: { row: ActivityView; onEdit: (row: Activity
         onEdit(row);
       }}
       aria-label="עריכה"
-      className={cn("flex min-h-11 min-w-11 items-center justify-center rounded text-muted-foreground hover:bg-accent lg:min-h-8 lg:min-w-8", tokens.focusRing)}
+      className={cn("flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent lg:min-h-8 lg:min-w-8", tokens.focusRing)}
     >
       <Pencil className="h-4 w-4" />
     </button>
@@ -113,13 +128,16 @@ export function ActivityRow({ row, variant, showCustomer = true, showLogger, own
   const touch = <TouchPill type={row.type} seq={row.touchNo} label={row.touchLabel} />;
 
   if (variant === "compact") {
+    // "היום 10:42 · גליל · שיחה 3 · דיברתי" (spec §4.2): the outcome (or, for rows without one, a decided status)
+    // as muted meta.
+    const result = row.outcome ? outcomeLabel(row.outcome, row.type) : row.status === "won" || row.status === "lost" || row.status === "follow_up" ? statusLabel(row.status) : null;
     return (
-      <div className="flex min-h-11 min-w-0 items-center gap-2 text-[14px]">
+      <div className="relative flex min-h-11 min-w-0 items-center gap-2 text-[14px]">
         <span className="shrink-0 text-[13px] text-muted-foreground">{when}</span>
-        {showCustomer ? <CustomerName row={row} className="min-w-0 max-w-[45%]" /> : null}
+        {showCustomer ? <CustomerName row={row} stretched className="min-w-0 max-w-[45%]" /> : null}
         <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
           <span aria-hidden>·</span>{touch}
-          {row.outcome ? <><span aria-hidden>·</span><OutcomePill outcome={row.outcome} type={row.type} /></> : null}
+          {result ? <><span aria-hidden>·</span><span className="truncate text-[13px]">{result}</span></> : null}
         </span>
         {showLogger ? <span className="ms-auto shrink-0 truncate text-[12px] text-muted-foreground">{row.loggerName}</span> : null}
       </div>
@@ -141,7 +159,7 @@ export function ActivityRow({ row, variant, showCustomer = true, showLogger, own
         <Note text={row.note} lines={1} className="min-w-0 flex-1" />
         {row.callbackDate ? <span className="shrink-0 text-[13px] tabular-nums text-muted-foreground">{shortDate(row.callbackDate)}</span> : null}
         {showLogger ? <span className="w-24 shrink-0 truncate text-[13px] text-muted-foreground">{row.loggerName}</span> : null}
-        {editable && onEdit ? <EditButton row={row} onEdit={onEdit} /> : null}
+        <EditSlot row={row} editable={editable} onEdit={onEdit} />
       </div>
     );
   }
@@ -176,8 +194,8 @@ export function ActivityRow({ row, variant, showCustomer = true, showLogger, own
           {touch}
           <StatusOrOutcome row={row} editable={editable} onStatus={onStatus} />
         </span>
-        <span className="text-[13px] text-muted-foreground">{when}</span>
-        {editable && onEdit ? <EditButton row={row} onEdit={onEdit} /> : null}
+        <span className="shrink-0 text-[13px] text-muted-foreground">{when}</span>
+        <EditSlot row={row} editable={editable} onEdit={onEdit} />
       </div>
       <Note text={row.note} lines={2} />
       <Meta row={row} />

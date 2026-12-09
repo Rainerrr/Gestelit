@@ -7,6 +7,8 @@ import { isAiSessionId } from "@/lib/ai/http";
 
 export const dynamic = "force-dynamic";
 
+const MODEL_NOT_CONFIGURED = new Set(["OPENAI_API_KEY_MISSING", "OPENAI_MODEL_MISSING"]);
+
 export async function POST(request: Request) {
   try {
     const user = await requireSalesScope("sales_ai_query");
@@ -33,6 +35,10 @@ export async function POST(request: Request) {
     return NextResponse.json(answer);
   } catch (error) {
     const code = error instanceof Error ? error.message : "SALES_AI_FAILED";
+    // No model configured (e.g. a local stack without a key): a known outage, not a server crash.
+    if (MODEL_NOT_CONFIGURED.has(code)) {
+      return NextResponse.json({ error: "SALES_AI_UNAVAILABLE" }, { status: 503 });
+    }
     const status = code === "SALES_UNAUTHORIZED"
       ? 401
       : code === "SALES_FORBIDDEN" ? 403

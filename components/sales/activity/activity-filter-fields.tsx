@@ -11,7 +11,10 @@ import type { PersonOption } from "./use-activity-feed";
 
 /**
  * Fields of the "סינון" sheet (spec §4.5): סוג · מצב · תוצאה · רושם (multi; manager, or rep in "הלקוחות שלי") ·
- * מנהל לקוח (manager, team scope). Filters apply live. סיבת פנייה is not offered: GET activities has no such filter.
+ * מנהל לקוח (manager, team scope). Filters apply live.
+ * SPEC DEVIATION (§4.5 "סיבת פנייה" group): not offered. GET /api/sales/activities has no contact_reason filter
+ * (the column is free text, read in a second query after paging), and filtering one page in the browser would make
+ * the counts and pages wrong. Add the group once the feed accepts `reason=` (server filter on contact_reason).
  */
 
 function Group({ label, children }: { label: string; children: ReactNode }) {

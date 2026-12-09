@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { activityKey, createActivity, listActivities } from "@/lib/sales/data/activity";
+import { activityKey, createActivity, listActivities, toActivityView } from "@/lib/sales/data/activity";
 import { listClientIndex, listDormant, toClientRow } from "@/lib/sales/data/clients";
 import { getCalendarStatus } from "@/lib/sales/data/calendar";
 import { getTeamSummary } from "@/lib/sales/data/team";
@@ -114,5 +114,28 @@ describe("calendar and team adapters (contract §7, §5.9)", () => {
     await getTeamSummary({ period: "quarter" });
     expect(query(calls[0].url)).toEqual({ period: "90" });
     expect(query(calls[1].url)).toMatchObject({ period: "custom" });
+  });
+});
+
+describe("activity outcome pill: one entry, one outcome on every screen", () => {
+  const base = { id: "a1", event_type: "call", status: "follow_up", customer_name: "גליל", event_at: "2026-12-08T10:00:00Z" };
+
+  it("a feed row (no metadata) and the profile row for the same entry give the same outcome", () => {
+    const feed = toActivityView({ ...base, outcome: "no_answer" });
+    const profile = toActivityView({ ...base, outcome: "no_answer", metadata: { quickOutcome: "no_answer" } });
+    expect(feed.outcome).toBe("no_answer");
+    expect(profile.outcome).toBe("no_answer");
+  });
+
+  it("the server's outcome wins, even when null", () => {
+    // A "won" preset whose status was edited back: the server says no outcome, so the status pill shows.
+    expect(toActivityView({ ...base, status: "open", outcome: null, metadata: { quickOutcome: "won" } }).outcome).toBeNull();
+  });
+
+  it("raw log rows without `outcome` follow the server rule (won/lost from the status, else the preset)", () => {
+    expect(toActivityView({ ...base, metadata: { quickOutcome: "no_answer" } }).outcome).toBe("no_answer");
+    expect(toActivityView({ ...base, status: "won", metadata: {} }).outcome).toBe("won");
+    expect(toActivityView({ ...base, status: "open", metadata: { quickOutcome: "won" } }).outcome).toBeNull();
+    expect(toActivityView({ ...base, metadata: { quickOutcome: "bogus" } }).outcome).toBeNull();
   });
 });

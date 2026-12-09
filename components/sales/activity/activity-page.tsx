@@ -31,6 +31,7 @@ import {
   dueOf,
   dueText,
   effectivePeriod,
+  emptyReportText,
   periodLabel,
   periodPresets,
   searchText,
@@ -95,7 +96,14 @@ export function ActivityPage() {
 
   const [sheetOpen, setSheetOpen] = useState(false);
   const feed = useActivityFeed(filters, { page: values.page ?? 1, append: phoneList });
-  const people = usePeople({ filters, sheetOpen, isManager, list: feed.list, needOwnerNames: showOwner && Boolean(values.owner) });
+  const people = usePeople({
+    filters,
+    sheetOpen,
+    isManager,
+    list: feed.list,
+    needOwnerNames: showOwner && Boolean(values.owner),
+    needLoggerNames: showLogger && values.logger.length > 0,
+  });
 
   /* ---------- Customer filter ---------- */
   const [picked, setPicked] = useState<Hit | null>(null);
@@ -229,7 +237,7 @@ export function ActivityPage() {
   else
     empty = (
       <EmptyState
-        text="עדיין לא דווח השבוע על הלקוחות שלך."
+        text={emptyReportText(period, scope)}
         action={session.canWrite ? <Button className="h-11 md:h-9" onClick={() => overlay.open("report")}>דיווח מהיר</Button> : undefined}
       />
     );

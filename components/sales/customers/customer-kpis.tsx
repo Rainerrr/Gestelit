@@ -2,7 +2,7 @@
 
 import { israelDate } from "@/lib/sales/dates";
 import { count as formatCount, dayKey, money, moneyCompact, since, touchLabel } from "@/lib/sales/format";
-import { HAS_COLLECTIONS } from "@/lib/sales/labels";
+import { HAS_COLLECTIONS, NEVER_CONTACTED_LABEL } from "@/lib/sales/labels";
 import type { ActivityView } from "@/lib/sales/data/activity";
 import type { ClientProfileView } from "@/lib/sales/data/clients";
 import type { JobView } from "@/lib/sales/data/jobs";
@@ -35,7 +35,7 @@ function lastContactRow(rows: ActivityView[]) {
 
 function lastContactValue(profile: ClientProfileView) {
   const at = profile.touch.lastHumanContactAt;
-  if (!at) return "—";
+  if (!at) return NEVER_CONTACTED_LABEL;
   const row = lastContactRow(profile.activities.rows);
   const label = row ? row.touchLabel || touchLabel(row.type, row.touchNo) : null;
   return label ? `${since(at)} · ${label}` : since(at);

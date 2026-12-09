@@ -12,19 +12,24 @@ import { usePortal } from "@/contexts/PortalContext";
 /**
  * Account menu (spec §2.1 / §4.0): [לקוחות (manager, phone)] · הגדרות · ערכת צבע: לפי המכשיר / בהיר / כהה · יציאה.
  * The app's ThemeProvider has enableSystem=false (not a sales file), so "לפי המכשיר" is kept here: the choice is
- * remembered in localStorage and the light/dark class follows the device's prefers-color-scheme.
+ * remembered in localStorage and the light/dark class follows the device's prefers-color-scheme. It is also the
+ * default when nothing was chosen yet.
  */
 
 type ThemeMode = "system" | "light" | "dark";
 const MODE_KEY = "gestelit:sales:theme-mode";
 const MODE_EVENT = "sales:theme-mode";
 
+/**
+ * No sales choice stored: follow the device (spec §4.12 "no forced light"). next-themes' own key cannot tell a choice
+ * apart, since the sign-in page sets it to light for everyone.
+ */
 const readMode = (): ThemeMode => {
   try {
     const value = window.localStorage.getItem(MODE_KEY);
-    return value === "system" || value === "dark" || value === "light" ? value : "light";
+    return value === "dark" || value === "light" ? value : "system";
   } catch {
-    return "light";
+    return "system";
   }
 };
 const subscribeMode = (listener: () => void) => {
@@ -70,8 +75,9 @@ export function SystemThemeSync() {
   return null;
 }
 
-const MODES: { value: ThemeMode; label: string }[] = [
-  { value: "system", label: "לפי המכשיר" },
+/** The menu is narrow: "מכשיר" keeps the three cells single-line and equal; the full "לפי המכשיר" is the accessible name. */
+const MODES: { value: ThemeMode; label: string; name?: string }[] = [
+  { value: "system", label: "מכשיר", name: "לפי המכשיר" },
   { value: "light", label: "בהיר" },
   { value: "dark", label: "כהה" },
 ];
@@ -119,8 +125,10 @@ export function AccountMenu({ trigger, showClients, align = "end", side }: {
                   type="button"
                   role="radio"
                   aria-checked={mode === option.value}
+                  aria-label={option.name}
+                  title={option.name}
                   onClick={() => choose(option.value)}
-                  className={cn("flex min-h-10 items-center justify-center gap-1 rounded border text-[13px]", mode === option.value ? "border-primary bg-primary/10 text-primary" : "border-border hover:bg-accent")}
+                  className={cn("flex min-h-10 items-center justify-center gap-1 whitespace-nowrap rounded border text-[13px]", mode === option.value ? "border-primary bg-primary/10 text-primary" : "border-border hover:bg-accent")}
                 >
                   {mode === option.value ? <Check className="h-3.5 w-3.5" aria-hidden /> : null}
                   {option.label}

@@ -1,16 +1,23 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { KpiStrip, type KpiItem } from "@/components/sales/ui/kpi-strip";
+import { tokens } from "@/components/sales/ui/tokens";
+import { cn } from "@/lib/utils";
 import { count, money, moneyCompact } from "@/lib/sales/format";
 import { activityHref, splitInvoiced, type TeamData, type TeamPeriod } from "./use-team-data";
 
 /**
  * Team KPI strip (spec §4.8). Desktop (RTL start → end): פעילויות · פגישות שנקבעו · הצעות שנשלחו · נסגרו · לא נסגרו ·
  * חשבוניות; each count links to the team activity table with that filter. The strip holds at most 5 tiles (H1), so
- * when invoices are available "לא נסגרו" rides on the נסגרו tile as its sub line (the rep table keeps its own link).
- * Phone: 3 tiles (נסגרו · פגישות שנקבעו · פעילויות); "עוד" reveals invoices and לא נסגרו.
+ * when invoices are available "לא נסגרו" rides on the נסגרו tile as its sub line. That tile is then not one link:
+ * its number links to outcome=won and the sub line to outcome=lost, so each text lands on its own filter.
+ * Phone: 3 tiles in the desktop order (פעילויות · פגישות שנקבעו · נסגרו); "עוד" appends a second strip with
+ * לא נסגרו and invoices, so the first three never move and no grid cell is left empty.
  */
+
+const subLink = cn("rounded-sm underline-offset-2 hover:underline", tokens.focusRing);
 
 export function TeamKpis({ data, period, loading }: { data: TeamData | undefined; period: TeamPeriod; loading: boolean }) {
   const [more, setMore] = useState(false);
@@ -33,18 +40,30 @@ export function TeamKpis({ data, period, loading }: { data: TeamData | undefined
     sub: invoiced?.others.length ? invoiced.others.map((row) => money(row.amount, row.currency)).join(" · ") : undefined,
   };
 
+  const lostCount = totals?.lost;
+  // נסגרו with "לא נסגרו" as its sub line: two separate links inside a plain tile (KpiStrip wraps an href tile whole).
+  const wonWithLost: KpiItem = won.href && lostCount !== null && lostCount !== undefined && lost.href
+    ? {
+      ...won,
+      href: undefined,
+      value: <Link href={won.href} aria-label={`${won.value} ${won.label}`} className={subLink}>{won.value}</Link>,
+      sub: <Link href={lost.href} aria-label={`${count(lostCount)} ${lost.label}`} className={subLink}>לא נסגרו: {count(lostCount)}</Link>,
+    }
+    : { ...won, sub: lostCount !== null && lostCount !== undefined ? `לא נסגרו: ${count(lostCount)}` : undefined };
+
   const desktop: KpiItem[] = showInvoiced
-    ? [activities, meetingSet, quoteSent, { ...won, sub: totals?.lost !== null && totals?.lost !== undefined ? `לא נסגרו: ${count(totals.lost)}` : undefined }, invoicedItem]
+    ? [activities, meetingSet, quoteSent, wonWithLost, invoicedItem]
     : [activities, meetingSet, quoteSent, won, lost];
 
-  const phoneBase = [won, meetingSet, activities];
-  const phone = more ? [...phoneBase, lost, ...(showInvoiced ? [invoicedItem] : [])] : phoneBase;
+  const phoneBase = [activities, meetingSet, won];
+  const phoneMore = [lost, ...(showInvoiced ? [invoicedItem] : [])];
 
   return (
     <>
       <div className="max-lg:hidden"><KpiStrip items={desktop} loading={loading} ariaLabel="תוצאות הצוות" /></div>
       <div className="space-y-2 lg:hidden">
-        <KpiStrip items={phone} variant={phone.length > 3 ? "grid" : "strip"} loading={loading} ariaLabel="תוצאות הצוות" />
+        <KpiStrip items={phoneBase} variant="strip" loading={loading} ariaLabel="תוצאות הצוות" />
+        {more ? <KpiStrip items={phoneMore} variant="strip" loading={loading} ariaLabel="תוצאות נוספות" /> : null}
         {!more ? (
           <button
             type="button"

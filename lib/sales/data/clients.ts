@@ -1,7 +1,7 @@
 import type { BinaClientIndexRow, SalesClientProfile } from "@/lib/data/sales-log";
 import { salesFetch, withQuery } from "@/lib/sales/fetcher";
 import { toActivityView, type ActivityView } from "@/lib/sales/data/activity";
-import type { ClientView, DormancyBucket } from "@/lib/sales/labels";
+import { touchLabelText, type ClientView, type DormancyBucket } from "@/lib/sales/labels";
 
 /**
  * Customers adapter (contract §3.2, §3.3, §5.3, §5.4). Not in the spec's §3.2 list; added by P0 so P4/P5 read
@@ -79,7 +79,7 @@ export function toClientRow(row: Raw, mineDefault: boolean | null = null): Clien
     is_mine: isOwn,
     access: row.access === "full" || row.access === "limited" ? row.access : null,
     last_contact_at: str(row.last_contact_at) ?? str(row.last_human_contact_at),
-    last_touch_label: str(row.last_contact_touch_label),
+    last_touch_label: touchLabelText(str(row.last_contact_touch_label)),
     last_contact_type: str(row.last_contact_type),
     contacted_this_month: bool(row.contacted_this_month),
     next_action_date: str(row.next_action_date),

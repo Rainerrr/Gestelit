@@ -34,10 +34,12 @@ const DialogContent = React.forwardRef<
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
     /** Hide the close button (X) when true */
     hideCloseButton?: boolean;
+    /** Screen-reader name of the X button (the UI is Hebrew-first). */
+    closeLabel?: string;
     /** Keep the mobile bottom-sheet layout active through tablet widths. */
     desktopBreakpoint?: "sm" | "lg";
   }
->(({ className, children, hideCloseButton, desktopBreakpoint = "sm", ...props }, ref) => {
+>(({ className, children, hideCloseButton, closeLabel = "סגירה", desktopBreakpoint = "sm", ...props }, ref) => {
   const contentChildren = React.Children.toArray(children);
   const useWideMobileLayout = desktopBreakpoint === "lg";
   const headerChild = contentChildren.find(
@@ -103,7 +105,7 @@ const DialogContent = React.forwardRef<
             )}
           >
             <X className="h-4 w-4" />
-            <span className="sr-only">Close</span>
+            <span className="sr-only">{closeLabel}</span>
           </DialogPrimitive.Close>
         )}
       </DialogPrimitive.Content>

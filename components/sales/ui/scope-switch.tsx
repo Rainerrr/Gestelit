@@ -26,7 +26,8 @@ export function ScopeSwitch<V extends string>({ options, value, onChange, ariaLa
             className={cn(
               "whitespace-nowrap rounded px-3 text-[14px] transition-colors lg:text-[13px]",
               tokens.focusRing,
-              selected ? "bg-primary font-medium text-primary-foreground" : "text-foreground hover:bg-accent",
+              // Same light selected look as a selected chip (H2: a scope switch is never a second filled button).
+              selected ? "bg-primary/10 font-medium text-primary ring-1 ring-inset ring-primary/50" : "text-foreground hover:bg-accent",
             )}
           >
             {option.label}

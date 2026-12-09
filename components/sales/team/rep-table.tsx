@@ -29,6 +29,8 @@ type Column = {
   width: number | string;
   /** Tailwind visibility for the channel collapse. */
   visibility?: string;
+  /** Tooltip explaining how the value is computed. */
+  hint?: string;
 };
 
 const CHANNEL = "hidden min-[1200px]:table-cell";
@@ -47,7 +49,7 @@ function buildColumns(data: TeamData): Column[] {
     columns.outcomes && { key: "quote_sent", header: "הצעות", noun: "הצעות שנשלחו", width: 64 },
     columns.outcomes && { key: "won", header: "נסגרו", noun: "נסגרו", width: 60 },
     columns.outcomes && { key: "lost", header: "לא נסגרו", noun: "לא נסגרו", width: 64 },
-    columns.winRate && { key: "winRate", header: "אחוז זכייה", width: 72 },
+    columns.winRate && { key: "winRate", header: "אחוז זכייה", width: 72, hint: "נסגרו מתוך נסגרו + לא נסגרו, בתקופה שנבחרה" },
     columns.invoiced && { key: "invoiced", header: "חשבוניות", width: 112 },
     columns.overdue && { key: "overdue", header: "באיחור", noun: "חזרות באיחור", width: 64 },
   ];
@@ -127,7 +129,10 @@ function Cell({ column, rep, period }: { column: Column; rep: TeamRep; period: T
       );
     }
     case "breakdown": return <Breakdown rep={rep} period={period} />;
-    case "winRate": return rep.winRate === null ? <span className="text-muted-foreground">—</span> : <span className="tabular-nums">{Math.round(rep.winRate)}%</span>;
+    case "winRate": {
+      if (rep.winRate === null) return <span className="text-muted-foreground" title="אין עסקאות שנסגרו בתקופה">—</span>;
+      return <span className="tabular-nums" title={`${count(rep.won)} מתוך ${count((rep.won ?? 0) + (rep.lost ?? 0))}`}>{Math.round(rep.winRate)}%</span>;
+    }
     case "invoiced": return <InvoicedValue rep={rep} />;
     case "overdue": return <OverdueValue rep={rep} period={period} />;
     default: return <MetricLink rep={rep} metric={column.key} period={period} noun={column.noun ?? column.header} />;
@@ -198,6 +203,7 @@ export function RepTable({ data, period, loading, error, onRetry, emptyAction }:
                     <button
                       type="button"
                       onClick={() => handleSort(column.key)}
+                      title={column.hint}
                       className={cn("inline-flex items-center gap-1 rounded text-balance hover:text-foreground", active && "text-foreground", tokens.focusRing)}
                     >
                       {column.header}

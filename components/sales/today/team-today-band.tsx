@@ -7,15 +7,33 @@ import { tokens } from "@/components/sales/ui/tokens";
 import { cn } from "@/lib/utils";
 import { count } from "@/lib/sales/format";
 import type { ActivityList } from "@/lib/sales/data/activity";
-import { activityHref, loggerCounts } from "./use-today-data";
+import { activityHref, loggerCounts, type LoggerCount } from "./use-today-data";
 
 /**
  * "הצוות היום" (spec §4.3 block 1): 4 tiles, each a link to the pre-filtered team activity table for today, and
- * under it a muted one-liner "רוני 9 · משה 7 · שרה 5" (each name → that rep's activity today) + "לכל הצוות ←".
+ * under it a muted one-liner "רוני 9 · משה 7 · שרה 5 · לכל הצוות ←" (each name → that rep's activity today).
  * Desktop: one strip. Phone: the 2×2 grid (one surface).
  */
 
 const today = (extra: Record<string, string> = {}) => activityHref({ scope: "team", period: "today", ...extra });
+
+const sepItem = "relative inline-flex items-center ps-3";
+const sep = "absolute start-0 w-3 text-center";
+const nameLink = cn("inline-flex min-h-11 items-center gap-1 hover:text-foreground hover:underline lg:min-h-8", tokens.focusRing);
+
+function RepName({ rep }: { rep: LoggerCount }) {
+  const body = <>{rep.name} <span className="tabular-nums text-foreground">{rep.count}</span></>;
+  if (!rep.id) return <span className="inline-flex min-h-11 items-center gap-1 lg:min-h-8">{body}</span>;
+  return <Link href={today({ logger: rep.id })} className={nameLink}>{body}</Link>;
+}
+
+function AllTeamLink() {
+  return (
+    <Link href="/sales/team?period=today" className={cn("inline-flex min-h-11 items-center text-primary hover:underline lg:min-h-8", tokens.focusRing)}>
+      לכל הצוות ←
+    </Link>
+  );
+}
 
 export function TeamTodayBand({ data, loading, refreshing, error, onRetry }: {
   data: ActivityList | undefined;
@@ -45,27 +63,28 @@ export function TeamTodayBand({ data, loading, refreshing, error, onRetry }: {
       ) : (
         <>
           <KpiStrip items={items} variant="grid" loading={loading} ariaLabel="הצוות היום" />
-          <p className="flex flex-wrap items-center gap-x-1.5 text-[13px] text-muted-foreground">
-            {reps.map((rep, index) => (
-              <span key={rep.id ?? rep.name} className="inline-flex items-center gap-1.5">
-                {index > 0 ? <span aria-hidden>·</span> : null}
-                {rep.id ? (
-                  <Link
-                    href={today({ logger: rep.id })}
-                    className={cn("inline-flex min-h-11 items-center gap-1 hover:text-foreground hover:underline lg:min-h-8", tokens.focusRing)}
-                  >
-                    {rep.name} <span className="tabular-nums text-foreground">{rep.count}</span>
-                  </Link>
-                ) : (
-                  <span className="inline-flex min-h-11 items-center gap-1 lg:min-h-8">{rep.name} <span className="tabular-nums text-foreground">{rep.count}</span></span>
-                )}
-              </span>
-            ))}
-            {reps.length ? <span aria-hidden className="px-1">·</span> : null}
-            <Link href="/sales/team?period=today" className={cn("inline-flex min-h-11 items-center text-primary hover:underline lg:min-h-8", tokens.focusRing)}>
-              לכל הצוות ←
-            </Link>
-          </p>
+          {/*
+            One-liner: each item carries its own leading "·" in a 12px start gutter, and the list is pulled 12px past
+            the inline start of an overflow-x-clip box, so the first item of every wrapped line loses its "·" (no
+            dangling separators). "לכל הצוות ←" is glued to the last name so it never sits alone on a line.
+          */}
+          <div className="overflow-x-clip">
+            <ul aria-label="פעילויות היום לפי נציג" className="-ms-3 flex flex-wrap items-center text-[13px] text-muted-foreground">
+              {reps.map((rep, index) => (
+                <li key={rep.id ?? rep.name} className={cn(sepItem, index === reps.length - 1 && "whitespace-nowrap")}>
+                  <span aria-hidden className={sep}>·</span>
+                  <RepName rep={rep} />
+                  {index === reps.length - 1 ? <span aria-hidden className="w-3 text-center">·</span> : null}
+                  {index === reps.length - 1 ? <AllTeamLink /> : null}
+                </li>
+              ))}
+              {reps.length ? null : (
+                <li className={sepItem}>
+                  <AllTeamLink />
+                </li>
+              )}
+            </ul>
+          </div>
         </>
       )}
     </section>

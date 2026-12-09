@@ -11,8 +11,10 @@ import {
   STATUS,
   STATUS_KEYS,
   MINE_LABEL,
+  NO_OWNER_LABEL,
   outcomeLabel,
   ownerOf,
+  touchLabelText,
   type DormancyBucket,
   type Due,
   type OutcomeKey,
@@ -88,13 +90,13 @@ export function OutcomePill({ outcome, type }: { outcome: OutcomeKey; type?: str
 
 /** "שיחה 3" (or the touch label the backend returned). */
 export function TouchPill({ type, seq, label }: { type: string; seq?: number | null; label?: string | null }) {
-  return <Pill tone="neutral" dot={false} className="bg-transparent px-0 text-foreground">{label || touchLabel(type, seq)}</Pill>;
+  return <Pill tone="neutral" dot={false} className="bg-transparent px-0 text-foreground">{touchLabelText(label) || touchLabel(type, seq)}</Pill>;
 }
 
 /** "שלי" for own customers; "של X" for others (lock icon is added by the caller for reps). */
 export function OwnerBadge({ mine, name }: { mine: boolean; name?: string | null }) {
   if (mine) return <Pill tone="primary" dot={false}>{MINE_LABEL}</Pill>;
-  if (!name) return <span className="text-[13px] text-muted-foreground">—</span>;
+  if (!name) return <span className="truncate text-[13px] text-muted-foreground">{NO_OWNER_LABEL}</span>;
   return <span className="truncate text-[13px] text-muted-foreground">{ownerOf(name)}</span>;
 }
 

@@ -58,7 +58,7 @@ export function BottomTabs({ tabs, activeKey, onReport, reportContext, canReport
                 <span>{tab.label}</span>
                 {tab.badge ? (
                   <span className="absolute top-2 ms-6 min-w-4 rounded-full bg-primary px-1 text-center text-[10px] font-semibold leading-4 text-primary-foreground" aria-label={`${tab.badge} לטיפול`}>
-                    {tab.badge > 9 ? "9+" : tab.badge}
+                    <bdi dir="ltr">{tab.badge > 9 ? "9+" : tab.badge}</bdi>
                   </span>
                 ) : null}
               </Link>

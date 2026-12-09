@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activityHref, dormantHref, sortValue, splitInvoiced, type TeamRep } from "@/components/sales/team/use-team-data";
+import { activityHref, dormantHref, periodWinRate, sortValue, splitInvoiced, type TeamRep } from "@/components/sales/team/use-team-data";
 import { periodBounds } from "@/lib/sales/data/activity";
 
 const rep = (patch: Partial<TeamRep> = {}): TeamRep => ({
@@ -24,9 +24,9 @@ describe("team cell links (spec §4.8)", () => {
     expect(params(activityHref({ period: "month" }, "u1", "lost")).get("outcome")).toBe("lost");
   });
 
-  it("overdue links to open follow-ups past their date, without a period", () => {
+  it("overdue links to open follow-ups past their date, without a period or a status (same set the summary counts)", () => {
     const query = params(activityHref({ period: "week" }, "u1", "overdue"));
-    expect(query.get("status")).toBe("follow_up");
+    expect(query.has("status")).toBe(false);
     expect(query.get("due")).toBe("overdue");
     expect(query.has("period")).toBe(false);
   });
@@ -59,5 +59,20 @@ describe("team helpers", () => {
     expect(sortValue(rep(), "breakdown")).toBe(52);
     expect(sortValue(rep({ winRate: null }), "winRate")).toBe(-1);
     expect(sortValue(rep(), "name")).toBe("יוסי");
+  });
+});
+
+describe("period win rate (round 2: matches נסגרו / לא נסגרו)", () => {
+  it("is won / (won + lost) of the same row", () => {
+    expect(periodWinRate(2, 1)).toBeCloseTo(66.67, 1);
+    expect(periodWinRate(5, 4)).toBeCloseTo(55.56, 1);
+    expect(periodWinRate(13, 8)).toBeCloseTo(61.9, 1);
+    expect(periodWinRate(3, 0)).toBe(100);
+  });
+
+  it("is null (shown as —) when nothing closed in the period or outcomes are unavailable", () => {
+    expect(periodWinRate(0, 1)).toBe(0);
+    expect(periodWinRate(0, 0)).toBeNull();
+    expect(periodWinRate(null, null)).toBeNull();
   });
 });

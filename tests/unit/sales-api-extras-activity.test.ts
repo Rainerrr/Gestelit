@@ -176,8 +176,10 @@ describe("activity list filters and summary for the whole filtered set", () => {
     state.tables.mart_sales_touch_sequence = () => ({ data: [] });
   });
   const feedQueries = () => state.queries.filter((q) => q.table === "mart_sales_activity_scoped");
-  const listQuery = () => feedQueries().find((q) => !String(q.calls.find((c) => c[0] === "select")?.[1]).includes("quick_outcome"))!;
-  const summaryQueries = () => feedQueries().filter((q) => String(q.calls.find((c) => c[0] === "select")?.[1]).includes("quick_outcome"));
+  // The summary reads only the counting columns; the list starts with the row id.
+  const isSummary = (q: { calls: Call[] }) => String(q.calls.find((c) => c[0] === "select")?.[1]).startsWith("sales_user_id,");
+  const listQuery = () => feedQueries().find((q) => !isSummary(q))!;
+  const summaryQueries = () => feedQueries().filter(isSummary);
 
   it("counts every matching row, not just the page", async () => {
     const result = await fetchSalesActivityFeed({ id: ME, canViewTeam: true }, { scope: "team", limit: 50 });
@@ -228,6 +230,28 @@ describe("activity list filters and summary for the whole filtered set", () => {
     expect(calls).toContainEqual(["eq", "event_type", "email"]);
     expect(calls).toContainEqual(["eq", "sales_user_id", OTHER]);
     expect(calls).toContainEqual(["eq", "metadata->>quickOutcome", "quote_sent"]);
+  });
+
+  it("each row carries its outcome (preset id, or won/lost from the status) and never the rest of metadata", async () => {
+    const result = await fetchSalesActivityFeed({ id: ME, canViewTeam: true }, { scope: "team", limit: 10, summary: false });
+    const select = String(listQuery().calls.find((c) => c[0] === "select")?.[1]);
+    expect(select).toContain("quick_outcome:metadata->>quickOutcome");
+    expect(select.split(",")).not.toContain("metadata");
+    const byId = new Map(result.rows.map((row) => [row.id, row]));
+    expect(byId.get("f0")!.outcome).toBe("won"); // status won
+    expect(byId.get("f3")!.outcome).toBe("talked"); // preset
+    expect(byId.get("f1")!.outcome).toBeNull(); // neither
+    for (const row of result.rows) {
+      expect(row).not.toHaveProperty("quick_outcome");
+      expect(row).not.toHaveProperty("metadata");
+    }
+  });
+
+  it("a no-answer entry has the same outcome in the filtered feed as in the profile", async () => {
+    const noAnswer = { ...feedRows[1], id: "na", status: "follow_up", quick_outcome: "no_answer" };
+    state.tables.mart_sales_activity_scoped = () => ({ data: [noAnswer], count: 1 });
+    const result = await fetchSalesActivityFeed({ id: ME, canViewTeam: false }, { scope: "mine", eventType: "call", summary: false });
+    expect(result.rows[0]).toMatchObject({ status: "follow_up", outcome: "no_answer" });
   });
 
   it("a rep still cannot ask for team scope", async () => {

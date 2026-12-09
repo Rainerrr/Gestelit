@@ -10,6 +10,7 @@ import { useToast } from "./toast";
 /**
  * The three quote one-taps (spec §3.3, RP6; always visible): נכנסה עבודה · לא נסגר · דחה ליומיים.
  * Optimistic: onDone fires at once (the row collapses), the PATCH follows; toast "סומן: …" with ביטול (= reopen).
+ * Pass `since` (the quote's status_changed_at) so ביטול restores the waiting clock: the days count stays as it was.
  * A failed PATCH (e.g. 403 for a manager on another rep's quote) shows "אין הרשאה לעדכן" and calls onRestore.
  */
 
@@ -19,8 +20,10 @@ const ACTIONS: { action: Exclude<QuoteAction, "reopen">; label: string; done: st
   { action: "snooze", label: "דחה ליומיים", done: "נדחה ליומיים" },
 ];
 
-export function QuoteActions({ quoteId, onDone, onRestore, size = "md", className }: {
+export function QuoteActions({ quoteId, since, onDone, onRestore, size = "md", className }: {
   quoteId: string;
+  /** The quote's status_changed_at before the tap; ביטול puts it back (days waiting unchanged). */
+  since?: string | null;
   onDone?: (action: QuoteAction) => void;
   /** Called when the change failed or was undone, so the row can come back. */
   onRestore?: () => void;
@@ -40,7 +43,7 @@ export function QuoteActions({ quoteId, onDone, onRestore, size = "md", classNam
         actions: [{
           label: "ביטול",
           onClick: () => {
-            updateQuote(quoteId, "reopen").then(() => onRestore?.(), (error: unknown) => {
+            updateQuote(quoteId, "reopen", null, { since }).then(() => onRestore?.(), (error: unknown) => {
               toast({ text: error instanceof SalesApiError ? error.message : "הפעולה נכשלה", tone: "danger" });
             });
           },

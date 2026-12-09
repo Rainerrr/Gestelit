@@ -153,7 +153,7 @@ export function CustomerPage({ clientRef }: { clientRef: string }) {
         );
       }
       : undefined,
-    onAsk: full && session.canAskAi ? () => overlay.open("ask", { client: clientRef, scope: clientRef }) : undefined,
+    onAsk: full && session.canAskAi ? () => overlay.open("ask", { client: clientRef }) : undefined,
     activityHref: full ? `/sales/activity?client=${encodeURIComponent(clientRef)}&period=year` : undefined,
   };
 
@@ -175,7 +175,7 @@ export function CustomerPage({ clientRef }: { clientRef: string }) {
 
   const jobsSection = (variant: "compact" | "item") => (
     <CustomerJobsSection
-      customerName={name}
+      customerCode={code}
       hasCode={code !== null}
       rows={jobs.data?.rows}
       truncated={jobs.data?.truncated}
@@ -213,43 +213,47 @@ export function CustomerPage({ clientRef }: { clientRef: string }) {
     />
   );
 
+  // Limited mode keeps a 760px column, but inside the regular 1120px page frame and at its start (right) edge, so
+  // the back link and h1 line up with every other page (AppPage `narrow` would centre it instead).
   return (
-    <AppPage narrow={limited}>
-      <CustomerHeader profile={data} actions={actions} />
-      {limited ? <LimitedNotice ownerName={data.ownership.accountManager} /> : null}
-      {kpis}
+    <AppPage>
+      <div className={cn("space-y-6", limited && "max-w-[760px]")}>
+        <CustomerHeader profile={data} actions={actions} />
+        {limited ? <LimitedNotice ownerName={data.ownership.accountManager} /> : null}
+        {kpis}
 
-      {limited ? history : phone ? (
-        <div className="space-y-4">
-          <CustomerPhoneSegments
-            value={segment}
-            onChange={(next) => set({ seg: next === "history" ? null : next })}
-            counts={{ jobs: code === null ? 0 : jobs.data ? jobStats(jobs.data.rows).open : null, quotes: waiting?.length ?? null }}
-          />
-          <div id={`segment-panel-${segment}`} role="tabpanel" aria-labelledby={`segment-${segment}`}>
-            {segment === "history" ? history : null}
-            {segment === "jobs" ? jobsSection("item") : null}
-            {segment === "quotes" ? quotesSection : null}
-            {segment === "more" ? <CustomerMoreSections profile={data} defaultOpen /> : null}
+        {limited ? history : phone ? (
+          <div className="space-y-4">
+            <CustomerPhoneSegments
+              value={segment}
+              onChange={(next) => set({ seg: next === "history" ? null : next })}
+              counts={{ jobs: code === null ? 0 : jobs.data ? jobStats(jobs.data.rows).open : null, quotes: waiting?.length ?? null }}
+            />
+            <div id={`segment-panel-${segment}`} role="tabpanel" aria-labelledby={`segment-${segment}`}>
+              {segment === "history" ? history : null}
+              {segment === "jobs" ? jobsSection("item") : null}
+              {segment === "quotes" ? quotesSection : null}
+              {segment === "more" ? <CustomerMoreSections profile={data} defaultOpen /> : null}
+            </div>
           </div>
-        </div>
-      ) : (
-        <div className={cn("grid gap-6 lg:grid-cols-12")}>
-          <div className="min-w-0 lg:col-span-7">{history}</div>
-          <aside className="min-w-0 space-y-6 lg:col-span-5" aria-label="עבודות והצעות">
-            {jobsSection("compact")}
-            {quotesSection}
-            <CustomerMoreSections profile={data} />
-          </aside>
-        </div>
-      )}
+        ) : (
+          <div className={cn("grid gap-6 lg:grid-cols-12")}>
+            <div className="min-w-0 lg:col-span-7">{history}</div>
+            <aside className="min-w-0 space-y-6 lg:col-span-5" aria-label="עבודות והצעות">
+              {jobsSection("compact")}
+              {quotesSection}
+              <CustomerMoreSections profile={data} />
+            </aside>
+          </div>
+        )}
 
-      {full && session.canWrite ? (
-        <>
-          <FollowUpDialog open={followUpOpen} onOpenChange={setFollowUpOpen} clientRef={clientRef} customerName={name} />
-          <QuoteDialog open={quoteOpen} onOpenChange={setQuoteOpen} clientRef={clientRef} customerName={name} />
-        </>
-      ) : null}
+        {full && session.canWrite ? (
+          <>
+            <FollowUpDialog open={followUpOpen} onOpenChange={setFollowUpOpen} clientRef={clientRef} customerName={name} />
+            <QuoteDialog open={quoteOpen} onOpenChange={setQuoteOpen} clientRef={clientRef} customerName={name} />
+          </>
+        ) : null}
+      </div>
     </AppPage>
   );
 }

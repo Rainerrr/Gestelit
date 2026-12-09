@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { activityLinkFor, askSuggestions, periodFromQuestion, pickCustomer, tableCustomer, tableDaySpan } from "@/components/sales/ai/ai-suggestions";
-import { filterJobsByDue, isDueThisWeek, jobHref, sortJobs } from "@/components/sales/jobs/jobs-columns";
+import { filterJobsByDue, isDueThisWeek, jobHref, sortJobs, splitStageProgress } from "@/components/sales/jobs/jobs-columns";
 import type { AiTableArtifact } from "@/lib/ai/tables/types";
 import type { JobView } from "@/lib/sales/data/jobs";
 import type { Hit } from "@/lib/sales/data/search";
@@ -39,6 +39,15 @@ describe("jobs page helpers (spec §4.9)", () => {
   it("links a job row to the customer's jobs section", () => {
     expect(jobHref({ customer_code: 7016 })).toBe("/sales/clients/bina%3A7016?seg=jobs#jobs");
     expect(jobHref({ customer_code: null })).toBeNull();
+  });
+
+  it("keeps the floor-stage progress count whole, apart from the station text", () => {
+    expect(splitStageProgress("בייצור בתחנה אופסט, 0/100")).toEqual({ text: "בייצור בתחנה אופסט", progress: "0/100" });
+    expect(splitStageProgress("בייצור בתחנה למינציה, 0/1,000")).toEqual({ text: "בייצור בתחנה למינציה", progress: "0/1,000" });
+    expect(splitStageProgress("בייצור בתחנה דפוס, רחב, 1,250/12,000")).toEqual({ text: "בייצור בתחנה דפוס, רחב", progress: "1,250/12,000" });
+    expect(splitStageProgress("הושלם בייצור, 2,500/2,500")).toEqual({ text: "הושלם בייצור", progress: "2,500/2,500" });
+    expect(splitStageProgress("שוחרר לרצפה, ממתין בתחנה אופסט")).toEqual({ text: "שוחרר לרצפה, ממתין בתחנה אופסט", progress: null });
+    expect(splitStageProgress("מתוכנן לשחרור לרצפה ב-15 בדצמבר 2026")).toEqual({ text: "מתוכנן לשחרור לרצפה ב-15 בדצמבר 2026", progress: null });
   });
 });
 

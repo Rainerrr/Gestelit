@@ -57,6 +57,28 @@ export function jobHref(job: Pick<JobView, "customer_code">): string | null {
   return `/sales/clients/${encodeURIComponent(`bina:${job.customer_code}`)}?seg=jobs#jobs`;
 }
 
+/** "בייצור בתחנה כריכה, 120/250" → ["בייצור בתחנה כריכה", "120/250"]; labels without progress keep it null. */
+export function splitStageProgress(label: string): { text: string; progress: string | null } {
+  const match = /^(.*?),\s+(\d[\d,.]*\/\d[\d,.]*)$/u.exec(label);
+  return match ? { text: match[1], progress: match[2] } : { text: label, progress: null };
+}
+
+/**
+ * Floor stage ("where is the job?"): wraps to two lines before it truncates, and the progress count sits in its own
+ * LTR <bdi> that never shrinks (bottom-aligned, so it ends the last line), so a cut only ever shortens the station
+ * text ("0/100" is never split into "100…").
+ */
+function JobStageCell({ job }: { job: JobView }) {
+  const stage = floorStateLabel(job);
+  const { text, progress } = splitStageProgress(stage);
+  return (
+    <span title={stage} className="flex min-w-0 items-end gap-1 whitespace-normal leading-5 text-muted-foreground">
+      <span className="line-clamp-2 min-w-0 break-words">{progress ? `${text},` : text}</span>
+      {progress ? <bdi dir="ltr" className="shrink-0 whitespace-nowrap tabular-nums">{progress}</bdi> : null}
+    </span>
+  );
+}
+
 export function JobDueCell({ job }: { job: JobView }) {
   const day = jobDueDay(job);
   if (!day) return <span className="text-muted-foreground">—</span>;
@@ -77,7 +99,7 @@ export const jobsColumns: DataColumn<JobView>[] = [
   {
     key: "customer",
     header: "לקוח",
-    width: "22%",
+    width: "18%",
     cell: (job) => <span title={job.customer_name ?? undefined}>{job.customer_name ?? "—"}</span>,
   },
   {
@@ -88,11 +110,9 @@ export const jobsColumns: DataColumn<JobView>[] = [
   {
     key: "stage",
     header: "שלב ברצפה",
-    width: 184,
-    cell: (job) => {
-      const stage = floorStateLabel(job);
-      return <span title={stage} className="text-muted-foreground">{stage}</span>;
-    },
+    // A share, not a fixed width: ~268px at 1440 (one line for nearly every stage), ~200px at the 1093 floor.
+    width: "25%",
+    cell: (job) => <JobStageCell job={job} />,
   },
   {
     key: "status",

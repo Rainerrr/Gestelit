@@ -104,7 +104,7 @@ export function QuoteDialog({ open, onOpenChange, clientRef, customerName }: {
                     aria-checked={currency === item.value}
                     aria-label={item.value}
                     onClick={() => setCurrency(item.value)}
-                    className={cn("min-w-10 rounded px-2 text-[15px]", tokens.focusRing, currency === item.value ? "bg-primary text-primary-foreground" : "hover:bg-accent")}
+                    className={cn("min-w-10 rounded border px-2 text-[15px]", tokens.focusRing, currency === item.value ? tokens.chipSelected : "border-transparent hover:bg-accent")}
                   >
                     {item.label}
                   </button>

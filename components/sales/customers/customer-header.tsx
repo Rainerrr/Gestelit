@@ -5,6 +5,8 @@ import Link from "next/link";
 import { Mail, Phone } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { monthsText } from "@/lib/sales/format";
+import { NO_OWNER_LABEL } from "@/lib/sales/labels";
 import type { ClientProfileView } from "@/lib/sales/data/clients";
 import { CodeChip } from "@/components/sales/ui/cells";
 import { PageHeader, type OverflowItem } from "@/components/sales/ui/page-header";
@@ -18,11 +20,11 @@ import { toneText, tokens } from "@/components/sales/ui/tokens";
 
 export const BACK_TO_CLIENTS = { href: "/sales/clients", label: "לקוחות" } as const;
 
-/** "לא היה קשר {n} חודשים" from 30 days without contact; amber over 90 days (H14). */
+/** "לא היה קשר חודש / חודשיים / {n} חודשים" from 30 days without contact; amber over 90 days (H14). */
 function silenceText(days: number | null) {
   if (days === null || days < 30) return null;
   const months = Math.max(1, Math.floor(days / 30));
-  return { text: `לא היה קשר ${months} חודשים`, warn: days > 90 };
+  return { text: `לא היה קשר ${monthsText(months)}`, warn: days > 90 };
 }
 
 export type CustomerActions = {
@@ -43,7 +45,7 @@ export function CustomerHeader({ profile, actions }: { profile: ClientProfileVie
   const email = full ? client.email : null;
 
   const meta: { key: string; node: ReactNode }[] = [];
-  meta.push({ key: "owner", node: <span className="font-medium text-foreground">מנהל/ת לקוח: {owner ?? "—"}</span> });
+  meta.push({ key: "owner", node: <span className="font-medium text-foreground">{owner ? `מנהל/ת לקוח: ${owner}` : NO_OWNER_LABEL}</span> });
   if (full && client.customer_group) meta.push({ key: "group", node: <>קבוצה: {client.customer_group}</> });
   if (full && client.area) meta.push({ key: "area", node: <>{client.area}</> });
   if (silence) meta.push({ key: "silence", node: <span className={silence.warn ? toneText.warning : undefined}>{silence.text}</span> });

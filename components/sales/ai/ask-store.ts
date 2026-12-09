@@ -19,9 +19,9 @@ export type AskTurn = {
   question?: string;
   answer?: AskAnswer;
   link?: string | null;
+  /** User turns: why this question got no answer. Each failed question keeps its own error line. */
+  failure?: AskErrorKind;
 };
-
-export type AskFailure = { kind: AskErrorKind; question: string };
 
 export type AskState = {
   userId: string | null;
@@ -29,10 +29,9 @@ export type AskState = {
   sessionId: string | null;
   /** Question in flight. */
   pending: string | null;
-  failure: AskFailure | null;
 };
 
-const EMPTY: AskState = { userId: null, turns: [], sessionId: null, pending: null, failure: null };
+const EMPTY: AskState = { userId: null, turns: [], sessionId: null, pending: null };
 
 let state: AskState = EMPTY;
 let controller: AbortController | null = null;
@@ -101,14 +100,14 @@ async function resolveLink(turnId: string, question: string, answer: AskAnswer, 
   update((current) => ({ turns: current.turns.map((turn) => (turn.id === turnId ? { ...turn, link } : turn)) }));
 }
 
-/** Sends a question (retry = the last user turn is already in the conversation). One request at a time. */
-export async function sendAskQuestion(raw: string, context: AskContext, options: { retry?: boolean } = {}) {
+/** Sends a question as a new user turn. One request at a time. */
+export async function sendAskQuestion(raw: string, context: AskContext) {
   const question = raw.trim();
   if (!question || controller) return;
-  const prior = state.turns.map(({ role, content }) => ({ role, content }));
-  const history = options.retry ? prior.slice(0, -1) : prior;
-  if (!options.retry) update((current) => ({ turns: [...current.turns, { id: nextId(), role: "user", content: question }] }));
-  update({ pending: question, failure: null });
+  // Failed questions stay on screen with their error, but the model never sees them as unanswered history.
+  const history = state.turns.filter((turn) => !turn.failure).map(({ role, content }) => ({ role, content }));
+  const userTurnId = nextId();
+  update((current) => ({ turns: [...current.turns, { id: userTurnId, role: "user", content: question }], pending: question }));
 
   const own = new AbortController();
   controller = own;
@@ -125,7 +124,8 @@ export async function sendAskQuestion(raw: string, context: AskContext, options:
   } catch (error) {
     if (own.signal.aborted || state.userId !== ownerAtStart) return;
     // A timeout surfaces as an abort we did not ask for.
-    update({ failure: { kind: isAbortError(error) ? "failed" : askErrorKind(error), question } });
+    const failure = isAbortError(error) ? "failed" : askErrorKind(error);
+    update((current) => ({ turns: current.turns.map((turn) => (turn.id === userTurnId ? { ...turn, failure } : turn)) }));
   } finally {
     if (controller === own) {
       controller = null;
@@ -134,6 +134,11 @@ export async function sendAskQuestion(raw: string, context: AskContext, options:
   }
 }
 
-export function dismissAskFailure() {
-  update({ failure: null });
+/** "נסה שוב" under a failed question: the failed turn leaves the thread and the question is sent again at the end. */
+export async function retryAskQuestion(turnId: string, context: AskContext) {
+  if (controller) return;
+  const turn = state.turns.find((item) => item.id === turnId && item.role === "user" && item.failure);
+  if (!turn) return;
+  update((current) => ({ turns: current.turns.filter((item) => item.id !== turnId) }));
+  await sendAskQuestion(turn.content, context);
 }

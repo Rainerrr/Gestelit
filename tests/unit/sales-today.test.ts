@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   activityHref,
   buildQueue,
+  orderQueue,
   lateOrTodayJobs,
   loggedWithin30Days,
   loggerCounts,
@@ -36,6 +37,31 @@ describe("Today queue (spec §4.2)", () => {
 
   it("keeps only open quotes waiting at least 2 days", () => {
     expect(staleQuotes([quote("a", 1), quote("b", 3), quote("c", 5, "lost")]).map((q) => q.id)).toEqual(["b"]);
+  });
+
+  const lateFollowUps = (n: number) => Array.from({ length: n }, (_, i) => followUp(`l${i}`, "late", `2026-11-${String(i + 1).padStart(2, "0")}`));
+  const ids = (items: ReturnType<typeof buildQueue>) => items.map((entry) => entry.item.id);
+
+  const todayFollowUps = (n: number) => Array.from({ length: n }, (_, i) => followUp(`t${i}`, "today", "2026-12-09"));
+  const firstEight = (items: ReturnType<typeof buildQueue>) => ids(orderQueue(items).slice(0, 8));
+
+  it("collapsed queue keeps 2 due-today and 2 quote slots in the first 8 when overdue rows overflow", () => {
+    const queue = buildQueue([...lateFollowUps(14), ...todayFollowUps(2)], [quote("q1", 9), quote("q2", 5), quote("q3", 3)]);
+    expect(firstEight(queue)).toEqual(["l0", "l1", "l2", "l3", "t0", "t1", "q1", "q2"]);
+  });
+
+  it("the collapsed queue keeps kind order and holds only the visible rows", () => {
+    const queue = buildQueue([...lateFollowUps(14), ...todayFollowUps(3)], [quote("q1", 9), quote("q2", 5), quote("q3", 3)]);
+    expect(ids(orderQueue(queue))).toEqual(["l0", "l1", "l2", "l3", "t0", "t1", "q1", "q2"]);
+  });
+
+  it("collapsed queue gives unused slots back, overdue first", () => {
+    expect(firstEight(buildQueue(lateFollowUps(12), [quote("q1", 4)]))).toEqual(["l0", "l1", "l2", "l3", "l4", "l5", "l6", "q1"]);
+    expect(firstEight(buildQueue(lateFollowUps(2), Array.from({ length: 9 }, (_, i) => quote(`q${i}`, 20 - i)))))
+      .toEqual(["l0", "l1", "q0", "q1", "q2", "q3", "q4", "q5"]);
+    expect(firstEight(buildQueue(todayFollowUps(10), [quote("q1", 4)]))).toEqual(["t0", "t1", "t2", "t3", "t4", "t5", "t6", "q1"]);
+    const short = buildQueue(lateFollowUps(5), [quote("q1", 4)]);
+    expect(orderQueue(short)).toBe(short);
   });
 });
 

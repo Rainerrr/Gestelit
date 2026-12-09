@@ -5,6 +5,7 @@ import {
   MANAGER_SCHEMA,
   REP_SCHEMA,
   effectivePeriod,
+  emptyReportText,
   periodPresets,
   toAdapterFilters,
   type ActivitySchema,
@@ -75,5 +76,16 @@ describe("activity filters", () => {
   it("role defaults are not written to the URL; changing a filter resets the page", () => {
     expect(applyFilterPatch(MANAGER_SCHEMA, new URLSearchParams(""), { scope: "team", period: "week" })).toBe("");
     expect(applyFilterPatch(REP_SCHEMA, new URLSearchParams("page=3"), { type: "call" }, { resetKeys: ["page"] })).toBe("type=call");
+  });
+});
+
+describe("empty state follows the period (round 2)", () => {
+  it("names the selected period", () => {
+    expect(emptyReportText("today", "my-customers")).toBe("עדיין לא דווח היום על הלקוחות שלך.");
+    expect(emptyReportText("week", "my-customers")).toBe("עדיין לא דווח השבוע על הלקוחות שלך.");
+    expect(emptyReportText("month", "mine")).toBe("עדיין לא דיווחת החודש.");
+    expect(emptyReportText("yesterday", "my-customers")).toBe("לא דווח אתמול על הלקוחות שלך.");
+    expect(emptyReportText("custom", "my-customers")).toBe("לא דווח בתקופה הזו על הלקוחות שלך.");
+    expect(emptyReportText(null, "mine")).toBe("לא דיווחת בתקופה הזו.");
   });
 });

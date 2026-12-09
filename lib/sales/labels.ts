@@ -25,6 +25,15 @@ export function eventTypeLabel(type: string | null | undefined) {
   return (type && EVENT_TYPES[type as EventTypeKey]?.label) || "פעילות";
 }
 
+/**
+ * Touch labels from the backend ("פולואפ 1", BINA's touch-sequence wording) in the sales UI's words: the follow-up
+ * type is "חזרה" everywhere (spec §4.5), so "פולואפ 1" → "חזרה 1". Other labels pass through unchanged.
+ */
+export function touchLabelText(label: string | null | undefined): string | null {
+  if (!label) return null;
+  return label.replace(/^פולואפ(?=\s|$)/, EVENT_TYPES.follow_up.label);
+}
+
 export function isChannelType(value: unknown): value is ChannelType {
   return typeof value === "string" && (CHANNEL_TYPES as readonly string[]).includes(value);
 }
@@ -179,11 +188,16 @@ export function isActivityScope(value: unknown): value is ActivityScope {
 
 /* ---------- Customers ---------- */
 
+/** A customer with no logged contact: the one wording for the list cell, the phone row, the KPI and the dormancy chip. */
+export const NEVER_CONTACTED_LABEL = "בלי קשר מתועד";
+/** A customer without an account manager: the one wording wherever an owner would show. */
+export const NO_OWNER_LABEL = "ללא מנהל לקוח";
+
 export type DormancyBucket = "attention" | "dormant" | "unknown" | "active";
 export const DORMANCY: Record<DormancyBucket, { label: string; tone: Tone }> = {
   attention: { label: "3–6 חודשים", tone: "warning" },
   dormant: { label: "מעל 6 חודשים", tone: "warning" },
-  unknown: { label: "אף פעם", tone: "neutral" },
+  unknown: { label: NEVER_CONTACTED_LABEL, tone: "neutral" },
   active: { label: "בקשר", tone: "success" },
 };
 

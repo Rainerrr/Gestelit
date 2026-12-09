@@ -125,6 +125,17 @@ export function askHref(q?: string | null, currentPath = "/sales", options: { ph
   return overlayHref("ask", currentPath, { q: q?.trim() || null, scope: options.scope, client: options.client });
 }
 
+/**
+ * The ask scope a page hands to ✦ (spec §4.10): a customer page → its client_ref, צוות → team, else none.
+ * Old-style ?ask=1 links that carry their own params still win (callers pass those explicitly).
+ */
+export function askContextForPath(pathname: string): Pick<AskParams, "client" | "scope"> {
+  const customer = /^\/sales\/clients\/([^/]+)$/.exec(pathname);
+  if (customer) return { client: decodeURIComponent(customer[1]) };
+  if (pathname === "/sales/team" || pathname.startsWith("/sales/team/")) return { scope: "team" };
+  return {};
+}
+
 /** Current route without overlay params. */
 export function closeOverlayHref(currentPath: string) {
   const { path, query } = splitPath(currentPath);

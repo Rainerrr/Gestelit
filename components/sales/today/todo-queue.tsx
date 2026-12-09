@@ -8,15 +8,14 @@ import { EmptyState, InlineError, SkeletonRows } from "@/components/sales/ui/sta
 import { TaskRow } from "@/components/sales/ui/task-row";
 import { tokens } from "@/components/sales/ui/tokens";
 import { cn } from "@/lib/utils";
-import { useAttentionCount, type QueueItem } from "./use-today-data";
+import { orderQueue, QUEUE_VISIBLE, useAttentionCount, type QueueItem } from "./use-today-data";
 
 /**
  * "לטיפול עכשיו" / "שלי לטיפול" (spec §4.2, §4.3): follow-ups and stale quotes as TaskRows on one surface.
- * Shows 8, then "הצג הכל ({n})" expands in place. Empty: the rep gets the check sentence + the dormant link;
+ * Shows 8 (due-today follow-ups and stale quotes keep up to 2 of them each, see orderQueue), then "הצג הכל ({n})"
+ * shows the whole queue grouped by kind (overdue → today → quotes). Empty: the rep gets the check sentence + the dormant link;
  * the manager variant collapses to one muted line.
  */
-
-const VISIBLE = 8;
 
 function RepEmpty() {
   const attention = useAttentionCount(true);
@@ -49,7 +48,8 @@ export function TodoQueue({
   id?: string;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const shown = expanded ? items : items.slice(0, VISIBLE);
+  // Expanded: the whole queue in kind order (overdue → today → quotes); collapsed: the reserved-slot selection.
+  const shown = expanded ? items : orderQueue(items, QUEUE_VISIBLE);
   const hiddenCount = items.length - shown.length;
 
   const body = () => {

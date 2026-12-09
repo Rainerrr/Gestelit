@@ -147,7 +147,18 @@ export function ClientsPage() {
 
   const counts = data?.counts ?? null;
   const total = data?.total ?? 0;
-  const context = counts ? (
+  // Focused list (manager drill-down owner=, or bucket=month): the view-chip counts and "N שלך" describe a
+  // different set (the viewer's own customers, the >90-day buckets), so they are hidden and one muted line
+  // counts exactly the rows shown, e.g. "אבי מזרחי · 3 בלי קשר החודש".
+  const focused = Boolean(owner) || bucket === "month";
+  const focusCount = data
+    ? q ? `${formatCount(total)} תוצאות`
+      : bucket === "month" ? `${formatCount(total)} בלי קשר החודש`
+      : view === "dormant" ? `${formatCount(total)} לחידוש קשר`
+      : total === 1 ? "לקוח אחד" : `${formatCount(total)} לקוחות`
+    : null;
+  const focusLine = focused && focusCount ? (owner ? `${ownerName ?? "…"} · ${focusCount}` : focusCount) : null;
+  const context = focusLine ? <span className="tabular-nums">{focusLine}</span> : counts ? (
     <span className="tabular-nums">
       {formatCount(counts.mine)} שלך · {formatCount(counts.all ?? total)} בסך הכול
     </span>
@@ -169,6 +180,8 @@ export function ClientsPage() {
     );
   else if (view === "mine")
     empty = <EmptyState text="אין לקוחות על שמך." action={<Button variant="outline" className="h-11 lg:h-9" onClick={() => handleViewChange("all")}>לכל הלקוחות</Button>} />;
+  else if (bucket === "month")
+    empty = <EmptyState text="כל הלקוחות בקשר החודש." />;
   else if (view === "dormant" && !owner)
     empty = <EmptyState text="כל הלקוחות שלך בקשר בשלושת החודשים האחרונים." />;
 
@@ -181,56 +194,61 @@ export function ClientsPage() {
   const loading = !ready || list.loading;
 
   return (
-    <AppPage>
-      <PageHeader
-        title="לקוחות"
-        context={context}
-        actions={session.canManageClients ? [
-          <Button key="new" asChild variant="outline" className="max-lg:hidden">
-            <Link href={newClientLink(q || undefined)} scroll={false}><Plus />לקוח חדש</Link>
-          </Button>,
-        ] : []}
-      />
+    <AppPage className="max-lg:space-y-3">
+      {/* On phone the header is sr-only (0 height): no section gap above the search (lg:space-y-6 only). */}
+      <div className="lg:space-y-6">
+        <PageHeader
+          title="לקוחות"
+          context={context}
+          actions={session.canManageClients ? [
+            <Button key="new" asChild variant="outline" className="max-lg:hidden">
+              <Link href={newClientLink(q || undefined)} scroll={false}><Plus />לקוח חדש</Link>
+            </Button>,
+          ] : []}
+        />
 
-      <div className="space-y-3">
-        <label className="relative block">
-          <span className="sr-only">חיפוש לפי שם, קוד או מנהל לקוח</span>
-          <Search className="pointer-events-none absolute start-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-muted-foreground" aria-hidden />
-          <input
-            type="search"
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") commitSearch(text);
-              if (event.key === "Escape" && text) handleClearSearch();
-            }}
-            placeholder="חיפוש לפי שם, קוד או מנהל לקוח"
-            enterKeyHint="search"
-            autoComplete="off"
-            className={cn(
-              "h-12 w-full rounded-lg border border-input bg-background pe-12 ps-11 shadow-sm placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden",
-              tokens.input, tokens.focusRing,
-            )}
-          />
-          {text ? (
-            <button type="button" onClick={handleClearSearch} aria-label="ניקוי החיפוש" className={cn("absolute end-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-accent", tokens.focusRing)}>
-              <X className="h-4 w-4" />
-            </button>
+        <div className="space-y-3">
+          <label className="relative block">
+            <span className="sr-only">חיפוש לפי שם, קוד או מנהל לקוח</span>
+            <Search className="pointer-events-none absolute start-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-muted-foreground" aria-hidden />
+            <input
+              type="search"
+              value={text}
+              onChange={(event) => setText(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") commitSearch(text);
+                if (event.key === "Escape" && text) handleClearSearch();
+              }}
+              placeholder="חיפוש לפי שם, קוד או מנהל לקוח"
+              enterKeyHint="search"
+              autoComplete="off"
+              className={cn(
+                "h-12 w-full rounded-lg border border-input bg-background pe-12 ps-11 shadow-sm placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden",
+                tokens.input, tokens.focusRing,
+              )}
+            />
+            {text ? (
+              <button type="button" onClick={handleClearSearch} aria-label="ניקוי החיפוש" className={cn("absolute end-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-accent", tokens.focusRing)}>
+                <X className="h-4 w-4" />
+              </button>
+            ) : null}
+          </label>
+
+          <div className="flex items-center justify-between gap-2">
+            <ClientViewChips className="min-w-0 flex-1" view={view} onViewChange={handleViewChange} counts={focused ? null : counts} />
+            {refreshing ? <RefreshingHint className="shrink-0" /> : null}
+          </div>
+          {/* bucket=month is its own filter (ActiveFilterChip), not one of the >90-day buckets: no sub-chips then. */}
+          {view === "dormant" && bucket !== "month" ? (
+            <DormantBucketChips
+              bucket={bucket as DormantBucketChip | null}
+              onBucketChange={handleBucketChange}
+              counts={counts?.buckets ?? null}
+            />
           ) : null}
-        </label>
-
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <ClientViewChips view={view} onViewChange={handleViewChange} counts={counts} />
-          {refreshing ? <RefreshingHint /> : null}
+          <ActiveFilterChips chips={chips} onClearAll={() => clear(["owner", "bucket"])} />
+          {focusLine ? <p className={cn(tokens.meta, "tabular-nums lg:hidden")}>{focusLine}</p> : null}
         </div>
-        {view === "dormant" ? (
-          <DormantBucketChips
-            bucket={bucket === "month" ? null : (bucket as DormantBucketChip | null)}
-            onBucketChange={handleBucketChange}
-            counts={counts?.buckets ?? null}
-          />
-        ) : null}
-        <ActiveFilterChips chips={chips} onClearAll={() => clear(["owner", "bucket"])} />
       </div>
 
       <div className="space-y-3">

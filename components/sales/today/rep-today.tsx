@@ -28,7 +28,10 @@ import {
  * → queue → late jobs → recent → the KPI line last (the only money on phone).
  */
 
-/** "דווח על:" + recent customers + "לקוח אחר…" + voice chip. One tap to a pre-filled report (spec §5). */
+/**
+ * "דווח על:" + voice chip + "לקוח אחר…" (first, so they show on phone without scrolling) + recent customers.
+ * One tap to a pre-filled report (spec §5).
+ */
 export function ReportChips({ className }: { className?: string }) {
   const overlay = useOverlay();
   const handlePick = (hit: Hit) => overlay.open("report", { client: hit.client_ref });
@@ -39,15 +42,15 @@ export function ReportChips({ className }: { className?: string }) {
       label="דווח על:"
       onPick={handlePick}
       className={className}
-      trailing={(
+      leading={(
         <>
-          <button type="button" onClick={handleOther} className={cn(tokens.chip, tokens.chipIdle, tokens.focusRing)}>
-            <Plus className="h-4 w-4" aria-hidden />
-            לקוח אחר…
-          </button>
           <button type="button" onClick={handleVoice} aria-label="הקלטת דיווח" className={cn(tokens.chip, tokens.chipIdle, tokens.focusRing)}>
             <Mic className="h-4 w-4" aria-hidden />
             קולי
+          </button>
+          <button type="button" onClick={handleOther} className={cn(tokens.chip, tokens.chipIdle, tokens.focusRing)}>
+            <Plus className="h-4 w-4" aria-hidden />
+            לקוח אחר…
           </button>
         </>
       )}

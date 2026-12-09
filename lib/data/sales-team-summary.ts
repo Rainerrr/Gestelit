@@ -61,6 +61,15 @@ function emptyRep(id: string | null, name: string, isActive: boolean): SalesTeam
   };
 }
 
+/**
+ * Who gets a rep row even with no numbers: an active sales-portal user with a current sales role. Every sales_users
+ * row gets the default sales_rep role on insert, so admin and purchasing portal users are left out here; they still
+ * get a row when they logged activity, own customers or have follow-ups (the rows below add them).
+ */
+export function isListedSalesRep(user: { is_active: boolean; portal_role: string | null }, hasSalesRole: boolean) {
+  return user.is_active && hasSalesRole && user.portal_role !== "purchasing" && user.portal_role !== "admin";
+}
+
 /** Pure assembly (exported for tests). */
 export function buildSalesTeamSummary(input: {
   users: Array<{ id: string; full_name: string; is_active: boolean; listed: boolean }>;
@@ -212,7 +221,7 @@ export async function fetchSalesTeamSummary(viewerId: string, period: SalesActiv
     id: user.id,
     full_name: user.full_name,
     is_active: user.is_active,
-    listed: user.is_active && user.portal_role !== "purchasing" && activeRoles.has(user.id),
+    listed: isListedSalesRep(user, activeRoles.has(user.id)),
   }));
   const summary = buildSalesTeamSummary({
     users: userRows,

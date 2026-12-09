@@ -84,6 +84,9 @@ const GROUPS: { key: "late" | "today" | "quote"; label: string; match: (row: Sal
   { key: "quote", label: "הצעות", match: (row) => row.type === "quote_follow_up" },
 ];
 
+/** Reminders written before the wording change say "פולואפ"; the sales UI says "חזרה" everywhere. */
+const displayTitle = (title: string) => title.replace(/^פולואפ (באיחור|להיום)/, "חזרה $1");
+
 /** "/sales/clients/<ref>" → ref. */
 const clientRefFromLink = (link: string | null) => {
   const match = link ? /^\/sales\/clients\/([^/?#]+)/.exec(link) : null;
@@ -121,7 +124,7 @@ export function SalesNotificationsBell({ className }: { className?: string }) {
           <Bell className="h-5 w-5 lg:h-4 lg:w-4" />
           {unread > 0 ? (
             <span aria-hidden className="absolute end-0.5 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-semibold leading-none text-white">
-              {unread > 9 ? "9+" : unread}
+              <bdi dir="ltr">{unread > 9 ? "9+" : unread}</bdi>
             </span>
           ) : null}
         </Button>
@@ -150,7 +153,7 @@ export function SalesNotificationsBell({ className }: { className?: string }) {
                         }}
                         className={cn("min-w-0 flex-1 hover:underline", !row.read_at && "font-medium")}
                       >
-                        <span className="block text-[14px]">{row.title}</span>
+                        <span className="block text-[14px]">{displayTitle(row.title)}</span>
                         {row.body ? <span className="mt-0.5 block truncate text-[12px] font-normal text-muted-foreground">{row.body}</span> : null}
                       </Link>
                       {group.key !== "quote" && session.canWrite ? (

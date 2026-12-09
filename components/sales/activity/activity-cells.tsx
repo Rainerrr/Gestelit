@@ -39,14 +39,24 @@ export function ActivityDate({ at }: { at: string }) {
 
 const OPEN_STATUSES = new Set(["new", "open", "follow_up"]);
 
-/** Callback date; red with a dot when an open follow-up is past its date (H14: colour + text). */
+/**
+ * Callback date (H14: colour + text). On an open follow-up: past its date = red dot + the date; due today = amber
+ * dot + "היום" (the Today / Jobs treatment), the date in the title. Otherwise plain text.
+ */
 export function CallbackDate({ row, prefix }: { row: ActivityView; prefix?: string }) {
   if (!row.callbackDate) return <span className="text-muted-foreground">—</span>;
-  const text = prefix ? `${prefix} ${shortDate(row.callbackDate)}` : shortDate(row.callbackDate);
+  const withPrefix = (value: string) => (prefix ? `${prefix} ${value}` : value);
+  const text = withPrefix(shortDate(row.callbackDate));
   const diff = daysFromToday(row.callbackDate);
-  if (OPEN_STATUSES.has(String(row.status)) && diff !== null && diff < 0)
-    return <DueDot due="late" label={text} className="tabular-nums" />;
-  return <span className="tabular-nums" title={dateTime(row.callbackDate)}>{text}</span>;
+  const open = OPEN_STATUSES.has(String(row.status)) && diff !== null;
+  if (open && diff < 0) return <DueDot due="late" label={text} className="whitespace-nowrap tabular-nums" />;
+  if (open && diff === 0)
+    return (
+      <span title={dateTime(row.callbackDate)} className="inline-flex">
+        <DueDot due="today" label={withPrefix("היום")} className="whitespace-nowrap" />
+      </span>
+    );
+  return <span className="whitespace-nowrap tabular-nums" title={dateTime(row.callbackDate)}>{text}</span>;
 }
 
 /** מצב column: the outcome when the row has one, else the status (spec §4.5). Never a button here. */

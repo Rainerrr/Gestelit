@@ -19,10 +19,14 @@ export async function listTeamQuotes(signal?: AbortSignal): Promise<TeamQuotesRe
   return salesFetch<TeamQuotesResponse>("/api/sales/quotes/team", { signal });
 }
 
-export async function updateQuote(id: string, action: QuoteAction, reason?: string | null): Promise<QuoteView> {
+/**
+ * `options.since` (reopen only): the quote's previous status_changed_at, so an undo restores the waiting clock
+ * instead of restarting it (spec §4.2: the quote comes back exactly as before).
+ */
+export async function updateQuote(id: string, action: QuoteAction, reason?: string | null, options: { since?: string | null } = {}): Promise<QuoteView> {
   try {
     const json = await salesFetch<{ quote: QuoteView }>(`/api/sales/quotes/${encodeURIComponent(id)}`, {
-      method: "PATCH", json: { action, reason: reason || undefined },
+      method: "PATCH", json: { action, reason: reason || undefined, since: action === "reopen" && options.since ? options.since : undefined },
     });
     invalidateSales();
     return json.quote;

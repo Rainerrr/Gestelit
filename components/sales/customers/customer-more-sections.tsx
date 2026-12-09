@@ -19,6 +19,14 @@ const within90 = (value: string | null) => Boolean(value) && dayKey(value) >= ad
 
 type Line = { key: string; title: string; when: string | null; value: string; sortKey: string };
 
+/** BINA delivery states in Hebrew (same wording as the admin BINA dashboard); never show the raw enum. */
+const DELIVERY_STATE_LABELS: Record<string, string> = {
+  returned_or_received: "חזר / התקבל",
+  sent_open: "יצא ופתוח",
+  draft_or_unknown: "טיוטה / לא ידוע",
+};
+const deliveryStateLabel = (state: string) => DELIVERY_STATE_LABELS[state] ?? binaStatusLabel(state);
+
 function InvoicesAndDeliveries({ profile }: { profile: ClientProfileView }) {
   const lines: Line[] = [
     ...profile.invoices.filter((invoice) => within90(invoice.invoice_at)).map((invoice) => ({
@@ -32,7 +40,7 @@ function InvoicesAndDeliveries({ profile }: { profile: ClientProfileView }) {
       key: `d-${delivery.bina_id}`,
       title: delivery.delivery_no ? `משלוח ${delivery.delivery_no}` : "משלוח",
       when: delivery.delivery_at,
-      value: delivery.delivery_state ? binaStatusLabel(delivery.delivery_state) : delivery.total_amount !== null ? money(delivery.total_amount) : "—",
+      value: delivery.delivery_state ? deliveryStateLabel(delivery.delivery_state) : delivery.total_amount !== null ? money(delivery.total_amount) : "—",
       sortKey: delivery.delivery_at ?? "",
     })),
   ].sort((a, b) => b.sortKey.localeCompare(a.sortKey));
@@ -44,7 +52,7 @@ function InvoicesAndDeliveries({ profile }: { profile: ClientProfileView }) {
         <li key={line.key} className="flex min-h-11 items-center gap-3 px-3 py-2 text-[15px] lg:text-sm">
           <span className="min-w-0 flex-1 truncate">{line.title}</span>
           <span className="shrink-0 text-[13px] tabular-nums text-muted-foreground">{formatDate(line.when)}</span>
-          <span className="w-24 shrink-0 text-end tabular-nums">{line.value}</span>
+          <span className="w-28 shrink-0 truncate text-end tabular-nums" title={line.value}>{line.value}</span>
         </li>
       ))}
     </ul>

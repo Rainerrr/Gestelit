@@ -8,7 +8,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { cn } from "@/lib/utils";
 import { useOverlay } from "@/lib/sales/overlay-links";
 import { useSalesSession } from "@/lib/sales/use-sales-session";
-import { money, relative } from "@/lib/sales/format";
+import { daysText, money, relative } from "@/lib/sales/format";
 import { SalesApiError } from "@/lib/sales/fetcher";
 import { markFollowUpDone, restoreFollowUp, snoozeFollowUp, type FollowUpItem } from "@/lib/sales/data/followups";
 import { clientRefOf } from "@/lib/sales/data/activity";
@@ -21,6 +21,7 @@ import { tokens } from "./tokens";
 /**
  * A to-do row on Today / Team (spec §3.3). Follow-up: customer, due pill, note line, "דווח" (with resolves)
  * + ⋯ (טופל · דחה למחר · דחה לשבוע · פתיחת הלקוח). Quote: customer, "הצעה {מס׳} · {סכום} · {n} ימים בלי תשובה"
+ * (daysText: "יום אחד", "יומיים"; "נשלחה היום" at 0)
  * and the three quote buttons. Optimistic collapse + toast with undo.
  */
 
@@ -38,9 +39,13 @@ export type TaskRowProps = (FollowUpProps | QuoteProps) & {
 
 const customerHref = (ref: string | null) => (ref ? `/sales/clients/${encodeURIComponent(ref)}` : null);
 
+/**
+ * The customer name is the row's link, stretched over the whole row (spec §4.2 "row → customer", H4/H8): the row
+ * needs `relative`, and the row's own buttons sit above the stretched area (`relative z-[1]`).
+ */
 function CustomerLink({ name, href }: { name: string; href: string | null }) {
   if (!href) return <span className="truncate font-medium">{name}</span>;
-  return <Link href={href} className={cn("truncate font-medium hover:underline", tokens.focusRing)}>{name}</Link>;
+  return <Link href={href} className={cn("truncate font-medium after:absolute after:inset-0 hover:underline", tokens.focusRing)}>{name}</Link>;
 }
 
 function FollowUpRow({ item, showRep, onReport, onResolved, className }: FollowUpProps & Omit<TaskRowProps, "kind" | "item">) {
@@ -77,7 +82,9 @@ function FollowUpRow({ item, showRep, onReport, onResolved, className }: FollowU
   const dueText = item.due === "late" ? `הייתה אמורה ${item.dueDate ? relative(item.dueDate) : "קודם"}` : "היום";
 
   return (
-    <div className={cn("flex min-h-[76px] flex-col gap-1.5 py-3 lg:min-h-11 lg:flex-row lg:items-center lg:gap-3 lg:py-2", className)}>
+    // Phone: customer + due line beside a compact "דווח" and ⋯, then the note (what the rep must do) on its own line
+    // under them, across the row, up to 2 lines. Desktop (lg): one line, the note inline after the due text.
+    <div className={cn("relative grid min-h-[76px] grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 py-2.5 lg:flex lg:min-h-11 lg:flex-row lg:gap-3 lg:py-2", className)}>
       <div className="min-w-0 flex-1 space-y-0.5">
         <div className="flex min-w-0 items-center gap-2 text-[15px] lg:text-sm">
           <CustomerLink name={item.customerName} href={href} />
@@ -85,15 +92,15 @@ function FollowUpRow({ item, showRep, onReport, onResolved, className }: FollowU
           {showRep && item.loggerName ? <span className="truncate text-[13px] text-muted-foreground">{item.loggerName}</span> : null}
         </div>
         <p className="truncate text-[13px] text-muted-foreground">
-          חזרה · {dueText}{item.note ? <> · &quot;{item.note}&quot;</> : null}
+          חזרה · {dueText}{item.note ? <span className="max-lg:hidden"> · &quot;{item.note}&quot;</span> : null}
         </p>
       </div>
-      <div className="flex shrink-0 items-center gap-1.5">
+      <div className="relative z-[1] flex shrink-0 items-center gap-0.5 lg:gap-1.5">
         {session.canWrite ? (
           <Button
             type="button"
             variant="outline"
-            className="h-11 px-4 text-[14px] lg:h-9 lg:text-[13px]"
+            className="h-11 px-2.5 text-[14px] lg:h-9 lg:px-4 lg:text-[13px]"
             onClick={() => (onReport ? onReport(item) : overlay.open("report", { client: item.clientRef, resolves: item.id }))}
           >
             דווח
@@ -101,7 +108,7 @@ function FollowUpRow({ item, showRep, onReport, onResolved, className }: FollowU
         ) : null}
         <Popover open={menuOpen} onOpenChange={setMenuOpen}>
           <PopoverTrigger asChild>
-            <Button type="button" variant="ghost" size="icon" className="h-11 w-11 lg:h-9 lg:w-9" aria-label={`פעולות נוספות: ${item.customerName}`}>
+            <Button type="button" variant="ghost" size="icon" className="h-11 w-9 lg:h-9 lg:w-9" aria-label={`פעולות נוספות: ${item.customerName}`}>
               <MoreHorizontal />
             </Button>
           </PopoverTrigger>
@@ -115,6 +122,7 @@ function FollowUpRow({ item, showRep, onReport, onResolved, className }: FollowU
           </PopoverContent>
         </Popover>
       </div>
+      {item.note ? <p className="col-span-2 line-clamp-2 text-[13px] leading-5 text-foreground/80 lg:hidden">&quot;{item.note}&quot;</p> : null}
     </div>
   );
 }
@@ -123,20 +131,21 @@ function QuoteRow({ item, showRep, onResolved, className }: QuoteProps & Omit<Ta
   const [hidden, setHidden] = useState(false);
   if (hidden) return null;
   const ref = item.client_ref || clientRefOf(item as unknown as { customer_code: number | null });
-  const parts = [
-    `הצעה ${item.quote_no ?? ""}`.trim(),
-    item.amount != null ? money(item.amount, item.currency) : null,
-    `${item.days_waiting} ימים בלי תשובה`,
-  ].filter(Boolean);
+  // H15: the Latin quote number and the amount are isolated, so bidi keeps "הצעה {מס׳} · {סכום} · {n} ימים בלי תשובה"
+  // in reading order (one plain string let "Q-8132" pull the numbers after it into one LTR run).
   return (
-    <div className={cn("flex min-h-[76px] flex-col gap-2 py-3 lg:min-h-11 lg:flex-row lg:items-center lg:gap-3 lg:py-2", className)}>
+    <div className={cn("relative flex min-h-[76px] flex-col gap-2 py-3 lg:min-h-11 lg:flex-row lg:items-center lg:gap-3 lg:py-2", className)}>
       <div className="min-w-0 flex-1 space-y-0.5">
         <div className="flex min-w-0 items-center gap-2 text-[15px] lg:text-sm">
           <CustomerLink name={item.customer_name} href={customerHref(ref)} />
           <Pill tone="info" className="shrink-0">הצעה</Pill>
           {showRep && item.owner_name ? <span className="truncate text-[13px] text-muted-foreground">{item.owner_name}</span> : null}
         </div>
-        <p className="truncate text-[13px] text-muted-foreground">{parts.join(" · ")}</p>
+        <p className="truncate text-[13px] text-muted-foreground">
+          הצעה{item.quote_no ? <> <bdi dir="ltr">{item.quote_no}</bdi></> : null}
+          {item.amount != null ? <> · <bdi dir="ltr">{money(item.amount, item.currency)}</bdi></> : null}
+          {" · "}<bdi>{item.days_waiting > 0 ? `${daysText(item.days_waiting)} בלי תשובה` : "נשלחה היום"}</bdi>
+        </p>
       </div>
       <QuoteActions
         quoteId={item.id}
@@ -145,7 +154,8 @@ function QuoteRow({ item, showRep, onResolved, className }: QuoteProps & Omit<Ta
           onResolved?.(item.id);
         }}
         onRestore={() => setHidden(false)}
-        className="shrink-0"
+        since={item.status_changed_at}
+        className="relative z-[1] shrink-0"
       />
     </div>
   );

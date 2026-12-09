@@ -6,7 +6,8 @@ import type { CustomerSection } from "./customer-kpis";
 
 /**
  * Phone segments of the customer page (spec §4.7, full mode only): היסטוריה · עבודות · הצעות · עוד, start → end.
- * Sticky under the 52px phone header, h-11, four equal parts that fit at 390.
+ * Sticky under the 52px phone header, four equal 44px parts that fit at 390. The selected part uses the chip-selected
+ * style (outline tint, not a filled surface) so the page's filled "דווח" stays the only solid primary (H2).
  */
 
 const SEGMENTS: { key: CustomerSection; label: string }[] = [
@@ -23,7 +24,7 @@ export function CustomerPhoneSegments({ value, onChange, counts }: {
 }) {
   return (
     <div className="sticky top-[52px] z-20 -mx-4 bg-background/95 px-4 py-2 backdrop-blur">
-      <div role="tablist" aria-label="חלקי כרטיס הלקוח" className="grid h-11 grid-cols-4 rounded-md border border-input bg-background p-0.5">
+      <div role="tablist" aria-label="חלקי כרטיס הלקוח" className="grid grid-cols-4 gap-0.5 rounded-md border border-input bg-background p-0.5">
         {SEGMENTS.map((segment) => {
           const selected = segment.key === value;
           const count = counts[segment.key];
@@ -37,13 +38,13 @@ export function CustomerPhoneSegments({ value, onChange, counts }: {
               aria-controls={`segment-panel-${segment.key}`}
               onClick={() => !selected && onChange(segment.key)}
               className={cn(
-                "flex min-w-0 items-center justify-center gap-1 rounded px-1 text-[14px] transition-colors",
+                "flex h-11 min-w-0 items-center justify-center gap-1 rounded border px-1 text-[14px] transition-colors",
                 tokens.focusRing,
-                selected ? "bg-primary font-medium text-primary-foreground" : "text-foreground hover:bg-accent",
+                selected ? tokens.chipSelected : "border-transparent text-foreground hover:bg-accent",
               )}
             >
               <span className="truncate">{segment.label}</span>
-              {count ? <span className={cn("tabular-nums text-[12px]", selected ? "text-primary-foreground/80" : "text-muted-foreground")}>{count}</span> : null}
+              {count ? <span className={cn("tabular-nums text-[12px]", selected ? "text-primary" : "text-muted-foreground")}>{count}</span> : null}
             </button>
           );
         })}

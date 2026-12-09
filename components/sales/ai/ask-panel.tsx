@@ -18,7 +18,7 @@ import { listJobs } from "@/lib/sales/data/jobs";
 import { findCustomerByRef } from "@/lib/sales/data/search";
 import { useRecentCustomers } from "@/lib/sales/data/recent-customers";
 import { askSuggestions, type AskScope } from "./ai-suggestions";
-import { claimAskConversation, dismissAskFailure, sendAskQuestion, useAskState, type AskTurn } from "./ask-store";
+import { claimAskConversation, retryAskQuestion, sendAskQuestion, useAskState, type AskTurn } from "./ask-store";
 import { useDictation } from "./use-dictation";
 
 /**
@@ -40,6 +40,12 @@ const FAILURE_TEXT = {
 
 const inheritedScope = (value: string | null | undefined): AskScope =>
   value === "personal" || value === "mine" ? "personal" : "team";
+
+/** BINA customer code of a "bina:<code>" client ref; local customers have no BINA jobs. */
+const binaCustomerCode = (clientRef: string | null | undefined): number | null => {
+  const match = clientRef ? /^bina:(\d{1,9})$/.exec(clientRef) : null;
+  return match ? Number(match[1]) : null;
+};
 
 export type AskPanelProps = {
   variant: "sheet" | "page";
@@ -141,11 +147,14 @@ export function AskPanel({ variant, q, scope, client, title, closeButton, onQues
 
   /* ---------- Suggestions (only while the conversation is empty) ---------- */
   const { customers: recent } = useRecentCustomers(1);
-  const pageCustomer = useSalesResource(empty && client ? `ask-client|${client}` : null, (signal) => findCustomerByRef(client as string, signal));
+  // The customer's name is also the sheet's "על:" context line, so it loads for the whole conversation.
+  const pageCustomer = useSalesResource(client ? `ask-client|${client}` : null, (signal) => findCustomerByRef(client as string, signal));
   const jobScope = isManager ? (effectiveScope === "team" ? "all" : "mine") : null;
+  // From a customer page the job suggestion is one of THIS customer's open jobs (none for a local customer).
+  const clientCode = binaCustomerCode(client);
   const latestJob = useSalesResource(
-    empty && !session.loading ? `ask-job|${jobScope ?? "-"}` : null,
-    (signal) => listJobs({ open: true, limit: 1, scope: jobScope }, signal),
+    empty && !session.loading && (!client || clientCode !== null) ? `ask-job|${jobScope ?? "-"}|${clientCode ?? "-"}` : null,
+    (signal) => listJobs({ open: true, limit: 1, scope: jobScope, customerCode: clientCode }, signal),
   );
   const customerName = client ? pageCustomer.data?.name ?? null : recent[0]?.name ?? null;
   const job = latestJob.data?.rows[0];
@@ -187,8 +196,10 @@ export function AskPanel({ variant, q, scope, client, title, closeButton, onQues
     />
   ) : null;
 
+  const contextName = client ? pageCustomer.data?.name ?? null : null;
   const body = (
     <div className="space-y-6">
+      {contextName ? <p className="-mb-3 text-[13px] text-muted-foreground">על: <bdi>{contextName}</bdi></p> : null}
       {empty ? (
         <div className="space-y-3">
           <p className="text-[17px] font-semibold">מה תרצו לדעת?</p>
@@ -198,16 +209,28 @@ export function AskPanel({ variant, q, scope, client, title, closeButton, onQues
         </div>
       ) : null}
 
-      {state.turns.map((turn) => (
-        <article
-          key={turn.id}
-          ref={turn === lastTurn && turn.role === "assistant" ? latestRef : undefined}
-          aria-label={turn.role === "user" ? "שאלה" : "תשובה"}
-          className={cn("scroll-mt-20", turn.role === "user" && "ms-auto w-fit max-w-[88%] rounded-2xl rounded-es-sm bg-muted px-3.5 py-2 text-[15px] lg:text-sm")}
-        >
-          {turn.role === "user" ? <p className="whitespace-pre-wrap">{turn.content}</p> : <AssistantTurn turn={turn} onAsk={ask} busy={busy} />}
-        </article>
-      ))}
+      {state.turns.map((turn) => {
+        if (turn.role === "assistant") {
+          return (
+            <article key={turn.id} ref={turn === lastTurn ? latestRef : undefined} aria-label="תשובה" className="scroll-mt-20">
+              <AssistantTurn turn={turn} onAsk={ask} busy={busy} />
+            </article>
+          );
+        }
+        // The user's own question sits on the right (start in RTL), as in the owner's other Hebrew chats.
+        return (
+          <div key={turn.id} className="space-y-1">
+            <article aria-label="שאלה" className="me-auto w-fit max-w-[88%] scroll-mt-20 rounded-2xl rounded-es-sm bg-muted px-3.5 py-2 text-[15px] lg:text-sm">
+              <p className="whitespace-pre-wrap">{turn.content}</p>
+            </article>
+            {turn.failure === "blocked" ? (
+              <p role="alert" className="py-1 text-[14px] text-muted-foreground">{FAILURE_TEXT.blocked}</p>
+            ) : turn.failure ? (
+              <InlineError className="py-1" text={FAILURE_TEXT[turn.failure]} onRetry={() => void retryAskQuestion(turn.id, context)} />
+            ) : null}
+          </div>
+        );
+      })}
 
       {busy ? (
         <p role="status" className="flex items-center gap-2 text-[13px] text-muted-foreground">
@@ -216,20 +239,6 @@ export function AskPanel({ variant, q, scope, client, title, closeButton, onQues
         </p>
       ) : null}
 
-      {state.failure ? (
-        state.failure.kind === "blocked" ? (
-          <p role="alert" className="text-[14px] text-muted-foreground">{FAILURE_TEXT.blocked}</p>
-        ) : (
-          <InlineError
-            text={FAILURE_TEXT[state.failure.kind]}
-            onRetry={() => {
-              const question = state.failure?.question;
-              dismissAskFailure();
-              if (question) void sendAskQuestion(question, context, { retry: true });
-            }}
-          />
-        )
-      ) : null}
       <div ref={bottomRef} aria-hidden className="h-px scroll-mb-[calc(176px+env(safe-area-inset-bottom))] lg:scroll-mb-28" />
     </div>
   );

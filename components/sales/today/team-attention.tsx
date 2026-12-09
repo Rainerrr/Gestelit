@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { DueDot } from "@/components/sales/ui/pills";
@@ -15,7 +16,11 @@ import { activityHref, type LoggerCount } from "./use-today-data";
  * "בצוות: דורש תשומת לב ({n})" (spec §4.3 block 4): the team's stale quotes with the rep's name and the three
  * working quote buttons, then overdue follow-ups grouped by rep: "יוסי לוי · 3 חזרות באיחור [הצג]" → the team
  * activity table with logger + status=follow_up + due=overdue (the same filter the count came from).
+ * Progressive disclosure (H6): only the oldest 3 quotes show (each carries 3 buttons, ~150px on phone) before the
+ * per-rep lines, which stay visible; "הצג את כל ההצעות ({n})" inserts the rest in place above them.
  */
+
+export const TEAM_QUOTES_VISIBLE = 3;
 
 function OverdueRepRow({ rep }: { rep: LoggerCount }) {
   const href = rep.id ? activityHref({ scope: "team", logger: rep.id, status: "follow_up", due: "overdue" }) : null;
@@ -47,6 +52,9 @@ export function TeamAttention({ quotes, overdue, loading, refreshing, quotesErro
   const total = quotes.length + overdue.reduce((sum, rep) => sum + rep.count, 0);
   const empty = !loading && quotes.length === 0 && overdue.length === 0;
   const failed = quotesError || overdueError;
+  const [expanded, setExpanded] = useState(false);
+  const shownQuotes = expanded ? quotes : quotes.slice(0, TEAM_QUOTES_VISIBLE);
+  const hiddenQuotes = quotes.length - shownQuotes.length;
 
   const body = () => {
     if (loading) return <div className={tokens.surface}><SkeletonRows count={3} variant="item" /></div>;
@@ -64,7 +72,7 @@ export function TeamAttention({ quotes, overdue, loading, refreshing, quotesErro
       <>
         {quotes.length || overdue.length ? (
           <ul className={cn(tokens.surface, tokens.rowDivider)}>
-            {quotes.map((quote) => (
+            {shownQuotes.map((quote) => (
               <li key={`quote:${quote.id}`} className="px-3">
                 <TaskRow kind="quote" item={quote} showRep />
               </li>
@@ -75,6 +83,15 @@ export function TeamAttention({ quotes, overdue, loading, refreshing, quotesErro
               </li>
             ))}
           </ul>
+        ) : null}
+        {hiddenQuotes > 0 ? (
+          <button
+            type="button"
+            onClick={() => setExpanded(true)}
+            className={cn("inline-flex min-h-11 items-center text-[14px] text-primary hover:underline lg:min-h-9 lg:text-[13px]", tokens.focusRing)}
+          >
+            הצג את כל ההצעות ({quotes.length})
+          </button>
         ) : null}
         {failed ? <InlineError onRetry={onRetry} /> : null}
       </>

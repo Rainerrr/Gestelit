@@ -72,7 +72,8 @@
     --popover-foreground: 210 40% 98%;
 
     --primary: 271 65% 70%;
-    --primary-foreground: 0 0% 100%;
+    /* Dark text on the light purple fill: 6.4:1 (white on it was 2.9:1, below WCAG AA). */
+    --primary-foreground: 271 60% 10%;
 
     --secondary: 215 27% 16%;
     --secondary-foreground: 210 40% 98%;
