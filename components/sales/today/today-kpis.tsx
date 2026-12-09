@@ -6,7 +6,8 @@ import { KpiStrip, type KpiItem } from "@/components/sales/ui/kpi-strip";
 import { UnavailableValue } from "@/components/sales/ui/cells";
 import { tokens } from "@/components/sales/ui/tokens";
 import { cn } from "@/lib/utils";
-import { count, money, moneyCompact } from "@/lib/sales/format";
+import { count, money } from "@/lib/sales/format";
+import { moneyShort } from "@/lib/format/display";
 import type { MonthInvoiced } from "./use-today-data";
 
 /**
@@ -54,17 +55,18 @@ const invoicedRows = (data: MonthInvoiced | undefined) => (data?.rows ?? []).fil
 export function invoicedText(data: MonthInvoiced | undefined, compact: boolean) {
   if (!data) return null;
   const rows = invoicedRows(data);
-  if (!rows.length) return compact ? moneyCompact(0) : money(0);
-  return rows.map((row) => (compact ? moneyCompact(row.total_amount, row.currency) : money(row.total_amount, row.currency))).join(" · ");
+  // compact = the phone line only: "48 אלף ₪", never "K" (admin spec R6).
+  if (!rows.length) return compact ? moneyShort(0) : money(0);
+  return rows.map((row) => (compact ? moneyShort(row.total_amount, row.currency) : money(row.total_amount, row.currency))).join(" · ");
 }
 
-/** Phone: "14 דיווחים השבוע · 3 לחזור היום · 2 הצעות ממתינות · 48K ₪ חשבוניות החודש", the page's last line. */
+/** Phone: "14 דיווחים השבוע · 3 לחזור היום · 2 הצעות ממתינות · 48 אלף ₪ חשבוניות החודש", the page's last line. */
 export function RepKpiLine({ values, invoiced, className }: { values: RepKpiValues; invoiced: MonthInvoiced | undefined; className?: string }) {
   const items: KpiItem[] = [
     { key: "week", label: "דיווחים השבוע", value: valueOf(values.weekReports), href: "/sales/activity?scope=mine&period=week" },
     { key: "callback", label: "לחזור היום", value: valueOf(values.callbackToday), onSelect: scrollToQueue },
     { key: "quotes", label: "הצעות ממתינות", value: valueOf(values.quotesWaiting), onSelect: scrollToQueue },
-    { key: "invoiced", label: "חשבוניות החודש", value: invoicedText(invoiced, true) ?? "—" },
+    { key: "invoiced", label: "חשבוניות החודש", value: invoicedText(invoiced, true) ?? "—", title: invoicedText(invoiced, false) ?? undefined },
   ];
   return <KpiStrip items={items} variant="line" loading={values.loading} ariaLabel="המספרים שלי" className={className} />;
 }

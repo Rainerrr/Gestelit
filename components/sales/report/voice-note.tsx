@@ -46,7 +46,7 @@ export function VoiceNote({ value, onChange, voice, highlightKey = 0, disabled, 
   if (voice.phase === "recording") {
     return (
       <div className="flex min-h-[104px] items-center gap-3 rounded-md border border-input bg-background px-3 py-3" role="status" aria-live="polite">
-        <span aria-hidden className="h-3 w-3 shrink-0 animate-pulse rounded-full bg-red-500" />
+        <span aria-hidden className="h-3 w-3 shrink-0 animate-pulse rounded-full bg-late" />
         <span className="w-12 shrink-0 text-[15px] tabular-nums" dir="ltr">{clock(voice.elapsed)}</span>
         <span aria-hidden className="relative h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-muted">
           <span className="absolute inset-y-0 start-0 rounded-full bg-primary/60 transition-[width] duration-100" style={{ width: `${Math.max(4, Math.round(voice.level * 100))}%` }} />

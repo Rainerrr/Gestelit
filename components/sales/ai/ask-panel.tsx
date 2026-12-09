@@ -3,13 +3,14 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Loader2, Mic, Send, Square } from "lucide-react";
+import { Mic, Send, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { AnswerText } from "@/components/ai/answer-text";
-import { AiTableArtifacts } from "@/components/ai/table-artifact";
+import { AssistantAnswerView } from "@/components/ai/assistant-answer";
+import { AskProgress } from "@/components/ai/ask-progress";
+import type { AssistantAnswer } from "@/components/ai/assistant-types";
 import { ScopeSwitch } from "@/components/sales/ui/scope-switch";
-import { Footnote, InlineError } from "@/components/sales/ui/states";
-import { tokens } from "@/components/sales/ui/tokens";
+import { InlineError } from "@/components/sales/ui/states";
+import { kit, tokens } from "@/components/kit/tokens";
 import { useIsDesktop } from "@/components/sales/ui/use-breakpoint";
 import { cn } from "@/lib/utils";
 import { useSalesResource } from "@/lib/sales/fetcher";
@@ -25,6 +26,10 @@ import { useDictation } from "./use-dictation";
  * The chat of "שאלו את הנתונים" (spec §4.10), shared by the desktop AskSheet (variant "sheet") and /sales/ai
  * (variant "page"). Scope is inherited from the opening page; managers switch שלי / הצוות. Answers about
  * activity get "פתיחה בטבלה ←" into the activity table with the "מסונן לפי שאלה" chip.
+ *
+ * Answers render through the admin ✦ answer (components/ai/assistant-answer.tsx, admin spec §4.5, P8) so sales and
+ * admin answers look identical: headline / table with Excel first, then prose, ≤3 dashed follow-up chips, sources in
+ * one line; no "גבולות המידע" box (A8). Waiting shows the elapsed timer (A9). The sales chat API is unchanged.
  */
 
 const SCOPE_OPTIONS: { value: AskScope; label: string }[] = [
@@ -63,44 +68,38 @@ export type AskPanelProps = {
   onQuestionConsumed?: () => void;
 };
 
-function Suggestion({ text, onPick, disabled, compact }: { text: string; onPick: (text: string) => void; disabled?: boolean; compact?: boolean }) {
+/** A ✦ suggestion: the dashed primary chip reserved for "tap to ask" (admin spec §1.5). */
+function Suggestion({ text, onPick, disabled }: { text: string; onPick: (text: string) => void; disabled?: boolean }) {
   return (
     <button
       type="button"
       disabled={disabled}
       onClick={() => onPick(text)}
-      className={cn(
-        "flex w-full items-center justify-between gap-3 rounded-lg border border-border bg-background text-start transition-colors hover:border-primary/40 hover:bg-primary/5 disabled:opacity-50",
-        compact ? "min-h-10 px-3 py-1.5 text-[13px]" : "min-h-11 px-3.5 py-2 text-[15px] lg:text-sm",
-        tokens.focusRing,
-      )}
+      className={cn(kit.askChip, "h-auto min-h-11 w-full justify-start whitespace-normal py-2 text-start text-[15px] disabled:opacity-50 lg:min-h-9 lg:text-sm", tokens.focusRing)}
     >
+      <span aria-hidden className="text-primary">✦</span>
       <span>{text}</span>
-      <span aria-hidden className="shrink-0 text-primary">←</span>
     </button>
   );
 }
 
+/** The sales answer in the shared ✦ answer shape (§4.5); the legacy markdown is the body until headlines arrive. */
+const toAssistantAnswer = (turn: AskTurn): AssistantAnswer => ({
+  answer: turn.content,
+  suggestedQuestions: turn.answer?.suggestedQuestions,
+  tables: turn.answer?.tables,
+  sessionId: turn.answer?.sessionId,
+  confidence: turn.answer?.confidence,
+});
+
 function AssistantTurn({ turn, onAsk, busy }: { turn: AskTurn; onAsk: (text: string) => void; busy: boolean }) {
-  const answer = turn.answer;
-  const followUps = (answer?.suggestedQuestions ?? []).slice(0, 3);
-  const limits = answer?.couldNotVerify ?? [];
   return (
     <div className="space-y-3">
-      <AnswerText text={turn.content} />
-      <AiTableArtifacts tables={answer?.tables} />
+      <AssistantAnswerView answer={toAssistantAnswer(turn)} onAsk={(input) => onAsk(input.prompt)} disabled={busy} />
       {turn.link ? (
         <Button asChild variant="outline" className="h-11 lg:h-9">
           <Link href={turn.link}>פתיחה בטבלה ←</Link>
         </Button>
-      ) : null}
-      {followUps.length ? (
-        <div className="space-y-1.5">
-          {followUps.map((question) => <Suggestion key={question} text={question} onPick={onAsk} disabled={busy} compact />)}
-        </div>
-      ) : null}
-      {limits.length ? (
-        <Footnote info={<ul className="list-disc space-y-1 ps-4">{limits.map((item) => <li key={item}>{item}</li>)}</ul>}>גבולות המידע</Footnote>
       ) : null}
     </div>
   );
@@ -220,7 +219,7 @@ export function AskPanel({ variant, q, scope, client, title, closeButton, onQues
         // The user's own question sits on the right (start in RTL), as in the owner's other Hebrew chats.
         return (
           <div key={turn.id} className="space-y-1">
-            <article aria-label="שאלה" className="me-auto w-fit max-w-[88%] scroll-mt-20 rounded-2xl rounded-es-sm bg-muted px-3.5 py-2 text-[15px] lg:text-sm">
+            <article aria-label="שאלה" className="me-auto w-fit max-w-[88%] scroll-mt-20 rounded-lg bg-sunken px-3.5 py-2 text-[15px] lg:text-sm">
               <p className="whitespace-pre-wrap">{turn.content}</p>
             </article>
             {turn.failure === "blocked" ? (
@@ -232,12 +231,7 @@ export function AskPanel({ variant, q, scope, client, title, closeButton, onQues
         );
       })}
 
-      {busy ? (
-        <p role="status" className="flex items-center gap-2 text-[13px] text-muted-foreground">
-          <Loader2 className="h-4 w-4 animate-spin text-primary" aria-hidden />
-          מחפש בנתונים…
-        </p>
-      ) : null}
+      {busy && state.pendingAt ? <AskProgress startedAt={state.pendingAt} stages={[]} /> : null}
 
       <div ref={bottomRef} aria-hidden className="h-px scroll-mb-[calc(176px+env(safe-area-inset-bottom))] lg:scroll-mb-28" />
     </div>
@@ -253,7 +247,7 @@ export function AskPanel({ variant, q, scope, client, title, closeButton, onQues
       )}
     >
       {dictation.error ? <p className="mb-1.5 text-[12px] text-muted-foreground">{dictation.error}</p> : null}
-      <div className="flex items-end gap-1 rounded-xl border border-input bg-card p-1 focus-within:ring-2 focus-within:ring-ring">
+      <div className="flex items-end gap-1 rounded-lg border border-input bg-card p-1 focus-within:ring-2 focus-within:ring-ring">
         {dictation.supported ? (
           <button
             type="button"

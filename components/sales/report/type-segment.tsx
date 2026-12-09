@@ -30,7 +30,7 @@ export function TypeSegment({ value, onChange, disabled, labelId }: {
             className={cn(
               "flex h-12 items-center justify-center gap-1.5 rounded-md text-[15px] transition-colors lg:h-10 lg:text-sm",
               // Selected = primary tint (not a fill): the send button stays the screen's only filled purple (H2).
-              selected ? "bg-background font-medium text-primary shadow-sm ring-1 ring-primary/40" : "text-foreground hover:bg-background",
+              selected ? "bg-background font-medium text-primary ring-1 ring-primary/40" : "text-foreground hover:bg-background",
               tokens.focusRing,
             )}
           >

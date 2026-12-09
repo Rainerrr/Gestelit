@@ -31,7 +31,7 @@ export function AskSheet({ open, q, scope, client, onClose }: AskSheetProps) {
           dir="rtl"
           aria-describedby={undefined}
           onOpenAutoFocus={(event) => event.preventDefault()}
-          className="fixed inset-y-0 left-0 z-50 flex h-full w-full flex-col border-r bg-background shadow-lg outline-none data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:slide-out-to-left data-[state=open]:slide-in-from-left data-[state=closed]:duration-200 data-[state=open]:duration-300 sm:max-w-[440px]"
+          className="fixed inset-y-0 left-0 z-50 flex h-full w-full flex-col border-r bg-background shadow-float outline-none data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:slide-out-to-left data-[state=open]:slide-in-from-left data-[state=closed]:duration-200 data-[state=open]:duration-300 sm:max-w-[440px]"
         >
           {open ? (
             <AskPanel

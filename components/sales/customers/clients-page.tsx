@@ -19,18 +19,27 @@ import { PageHeader } from "@/components/sales/ui/page-header";
 import { EmptyState, Footnote, RefreshingHint } from "@/components/sales/ui/states";
 import { tokens } from "@/components/sales/ui/tokens";
 import { useIsMdUp } from "@/components/sales/ui/use-breakpoint";
-import { ClientViewChips, DormantBucketChips, type DormantBucketChip } from "./client-view-chips";
+import { ExportButton } from "@/components/kit/data/export-button";
+import { xlsxFilename } from "@/lib/export/xlsx-filename";
+import { ClientViewChips, DormantBucketChips, UNASSIGNED_LABEL, type ClientsPageView, type DormantBucketChip } from "./client-view-chips";
 import { clientColumns, clientHref, COLUMN_BY_SORT, SORT_BY_COLUMN } from "./clients-columns";
 import { ClientsMobileRow } from "./clients-mobile-row";
+import { AssignForbidden, ASSIGN_PAGE_SIZE, listAllAssignable, listAssignable, type AssignableRow } from "./assign-api";
+import { AssignAction, UnassignedClientsTable, useBulkAssign } from "./unassigned-clients";
+import "./unassigned-badge";
 
 /**
  * לקוחות (spec §4.6): one list for הלקוחות שלי · לחידוש קשר · כל הלקוחות. Every filter lives in the URL
  * (view, bucket, q, owner, sort, page). Rep default "שלי", manager default "כל הלקוחות". Typing a search
  * switches to כל הלקוחות, own customers first. Read-only page: no filled button (H2).
+ *
+ * Owners (admin spec §5.22, replaces /admin/sales-customers): viewers whom /api/admin/sales-customers lets in
+ * (admin today; sales_team_view once the route allows it) also get "ממתינים לשיוך ({n})" (?view=unassigned) and
+ * checkboxes on כל הלקוחות, with "שיוך n נבחרים" in the selection bar, the page's one filled button.
  */
 
 const SCHEMA = {
-  view: { kind: "enum", values: ["mine", "dormant", "all"] },
+  view: { kind: "enum", values: ["mine", "dormant", "all", "unassigned"] },
   bucket: { kind: "enum", values: ["attention", "dormant", "unknown", "month"] },
   q: { kind: "string" },
   owner: { kind: "string" },
@@ -54,10 +63,25 @@ export function ClientsPage() {
   const isManager = session.isManager;
 
   const roleDefault: ClientView = isManager ? "all" : "mine";
-  const view: ClientView = values.view ?? roleDefault;
+
+  /* ---------- Assignment (owners only): one GET tells whether the viewer may assign, the reps and the count ---------- */
+  const mayProbe = ready && (isManager || session.user?.portal_role === "admin");
+  const probe = useSalesResource(mayProbe ? "clients:assign-probe" : null, (signal) =>
+    listAssignable({ owner: "unassigned", offset: 0 }, signal).catch((error: unknown) => {
+      if (error instanceof AssignForbidden) return null;
+      throw error;
+    }));
+  const canAssign = Boolean(probe.data);
+  const probePending = mayProbe && probe.data === undefined && !probe.error;
+  const wantsUnassigned = values.view === "unassigned";
+  // A viewer the route turns away lands on the role default (no error: the view is simply not theirs).
+  const unassigned = wantsUnassigned && (canAssign || probePending);
+  const pageView: ClientsPageView = unassigned ? "unassigned" : values.view && values.view !== "unassigned" ? values.view : roleDefault;
+  const view: ClientView = pageView === "unassigned" ? roleDefault : pageView;
+
   const q = values.q?.trim() ?? "";
-  const bucket = view === "dormant" ? values.bucket ?? null : null;
-  const owner = isManager && view !== "mine" ? values.owner ?? null : null;
+  const bucket = view === "dormant" && !unassigned ? values.bucket ?? null : null;
+  const owner = isManager && view !== "mine" && !unassigned ? values.owner ?? null : null;
   // A rep may not order every customer by invoices (the order alone would reveal other reps' money).
   const requestedSort = values.sort && !(values.sort === "invoiced" && !isManager && view === "all") ? values.sort : null;
   const sort: ClientSort = requestedSort ?? defaultSortFor(view);
@@ -69,7 +93,26 @@ export function ClientsPage() {
     view, bucket, owner, search: q ? normalizeQuery(q) : null, sort: requestedSort, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE,
   }), [view, bucket, owner, q, requestedSort, page]);
   const baseKey = JSON.stringify({ ...params, offset: 0 });
-  const list = useSalesResource(ready ? `client-index:${JSON.stringify(params)}` : null, (signal) => listClientIndex(params, signal));
+  const list = useSalesResource(ready && !unassigned ? `client-index:${JSON.stringify(params)}` : null, (signal) => listClientIndex(params, signal));
+  const unassignedPage = Math.max(1, values.page ?? 1);
+  const unassignedList = useSalesResource(
+    unassigned && canAssign ? `clients:unassigned:${JSON.stringify({ q, page: unassignedPage })}` : null,
+    (signal) => listAssignable({ owner: "unassigned", search: q || null, offset: (unassignedPage - 1) * ASSIGN_PAGE_SIZE }, signal),
+  );
+  const refetchAssignments = () => {
+    probe.refetch();
+    unassignedList.refetch();
+    list.refetch();
+  };
+
+  /* ---------- Bulk assign on כל הלקוחות (owners) ---------- */
+  const [selected, setSelected] = useState<{ key: string; keys: Set<string> }>({ key: "", keys: new Set() });
+  const selectionKey = `${baseKey}|${page}`;
+  const selectedKeys = selected.key === selectionKey ? selected.keys : new Set<string>();
+  const bulk = useBulkAssign(() => {
+    setSelected({ key: "", keys: new Set() });
+    refetchAssignments();
+  });
 
   /* ---------- Phone "טען עוד" ---------- */
   const [extra, setExtra] = useState<Extra>({ key: baseKey, rows: [], loading: false, error: null });
@@ -99,10 +142,11 @@ export function ClientsPage() {
   const commitSearch = useCallback((value: string) => {
     const trimmed = value.trim();
     lastCommitted.current = trimmed;
-    // RP1: typing a search moves to every customer (own first); clearing keeps the current view.
-    const toAll = trimmed && !values.q && view !== "all";
+    // RP1: typing a search moves to every customer (own first); clearing keeps the current view. ממתינים לשיוך
+    // searches within itself.
+    const toAll = trimmed && !values.q && view !== "all" && !unassigned;
     set({ q: trimmed || null, ...(toAll ? { view: roleDefault === "all" ? null : "all", bucket: null } : {}) });
-  }, [roleDefault, set, values.q, view]);
+  }, [roleDefault, set, values.q, view, unassigned]);
   useEffect(() => {
     if (text.trim() === (values.q ?? "").trim()) return;
     const timer = setTimeout(() => commitSearch(text), SEARCH_DEBOUNCE_MS);
@@ -121,7 +165,7 @@ export function ClientsPage() {
   const ownerName = ownerNameFromRows ?? owners.data?.owners?.find((item) => item.sales_user_id === owner)?.owner_name ?? null;
 
   /* ---------- Handlers ---------- */
-  const handleViewChange = (next: ClientView) => set({ view: next === roleDefault ? null : next, bucket: null, sort: null });
+  const handleViewChange = (next: ClientsPageView) => set({ view: next === roleDefault ? null : next, bucket: null, sort: null, ...(next === "unassigned" ? { owner: null } : {}) });
   const handleBucketChange = (next: DormantBucketChip | null) => set({ bucket: next });
   const handleSortChange = ({ key }: { key: string }) => {
     const next = SORT_BY_COLUMN[key];
@@ -158,7 +202,14 @@ export function ClientsPage() {
       : total === 1 ? "לקוח אחד" : `${formatCount(total)} לקוחות`
     : null;
   const focusLine = focused && focusCount ? (owner ? `${ownerName ?? "…"} · ${focusCount}` : focusCount) : null;
-  const context = focusLine ? <span className="tabular-nums">{focusLine}</span> : counts ? (
+  const unassignedCount = probe.data?.unassignedCount ?? null;
+  const unassignedTotal = unassignedList.data?.total ?? null;
+  const context = unassigned ? (
+    <span className="tabular-nums">
+      {q && unassignedTotal !== null ? `${formatCount(unassignedTotal)} תוצאות · ` : ""}
+      {unassignedCount !== null ? `${formatCount(unassignedCount)} ${UNASSIGNED_LABEL}` : UNASSIGNED_LABEL} · אף נציג לא רואה אותם עד שישויכו
+    </span>
+  ) : focusLine ? <span className="tabular-nums">{focusLine}</span> : counts ? (
     <span className="tabular-nums">
       {formatCount(counts.mine)} שלך · {formatCount(counts.all ?? total)} בסך הכול
     </span>
@@ -185,6 +236,9 @@ export function ClientsPage() {
   else if (view === "dormant" && !owner)
     empty = <EmptyState text="כל הלקוחות שלך בקשר בשלושת החודשים האחרונים." />;
 
+  let unassignedEmpty = <EmptyState text="כל הלקוחות משויכים לנציג." action={<Button variant="outline" className="h-11 lg:h-9" onClick={() => handleViewChange("all")}>לכל הלקוחות</Button>} />;
+  if (q) unassignedEmpty = <EmptyState text={`אין לקוח ממתין לשיוך בשם '${q}'.`} />;
+
   const error = list.error ? list.error.message : extra.key === baseKey && extra.error ? extra.error : null;
   const handleRetry = () => {
     if (list.error) list.refetch();
@@ -205,6 +259,21 @@ export function ClientsPage() {
               <Link href={newClientLink(q || undefined)} scroll={false}><Plus />לקוח חדש</Link>
             </Button>,
           ] : []}
+          exportSlot={unassigned && canAssign ? (
+            <ExportButton<AssignableRow>
+              label="ייצוא ל-Excel"
+              filename={xlsxFilename("לקוחות ממתינים לשיוך", { search: q || null })}
+              details={{ title: "לקוחות ממתינים לשיוך", filters: q ? { "חיפוש": q } : undefined, source: "ספריית הלקוחות (BINA + האפליקציה)" }}
+              total={unassignedTotal ?? undefined}
+              fetchAll={(onProgress) => listAllAssignable({ owner: "unassigned", search: q || null }, onProgress)}
+              columns={[
+                { key: "customer", header: "לקוח", cell: (row) => row.name },
+                { key: "code", header: "קוד", exportType: "id", cell: (row) => (row.code === null ? "" : String(row.code)) },
+                { key: "source_rep", header: "נציג ב-BINA", cell: (row) => row.source_rep ?? "" },
+              ]}
+            />
+          ) : undefined}
+          screen={{ screen: "salesClients", filters: { view: pageView, ...(q ? { q } : {}) }, counts: unassigned ? { unassigned: unassignedCount ?? 0 } : counts ? { mine: counts.mine, needsContact: counts.needs_contact } : {} }}
         />
 
         <div className="space-y-3">
@@ -223,7 +292,7 @@ export function ClientsPage() {
               enterKeyHint="search"
               autoComplete="off"
               className={cn(
-                "h-12 w-full rounded-lg border border-input bg-background pe-12 ps-11 shadow-sm placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden",
+                "h-12 w-full rounded-lg border border-input bg-background pe-12 ps-11 placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden",
                 tokens.input, tokens.focusRing,
               )}
             />
@@ -235,11 +304,17 @@ export function ClientsPage() {
           </label>
 
           <div className="flex items-center justify-between gap-2">
-            <ClientViewChips className="min-w-0 flex-1" view={view} onViewChange={handleViewChange} counts={focused ? null : counts} />
-            {refreshing ? <RefreshingHint className="shrink-0" /> : null}
+            <ClientViewChips
+              className="min-w-0 flex-1"
+              view={pageView}
+              onViewChange={handleViewChange}
+              counts={focused ? null : counts}
+              unassigned={canAssign ? { count: unassignedCount } : null}
+            />
+            {(unassigned ? unassignedList.refreshing : refreshing) ? <RefreshingHint className="shrink-0" /> : null}
           </div>
           {/* bucket=month is its own filter (ActiveFilterChip), not one of the >90-day buckets: no sub-chips then. */}
-          {view === "dormant" && bucket !== "month" ? (
+          {view === "dormant" && !unassigned && bucket !== "month" ? (
             <DormantBucketChips
               bucket={bucket as DormantBucketChip | null}
               onBucketChange={handleBucketChange}
@@ -252,6 +327,19 @@ export function ClientsPage() {
       </div>
 
       <div className="space-y-3">
+        {unassigned ? (
+          <UnassignedClientsTable
+            page={unassignedList.data ?? undefined}
+            pageNumber={unassignedPage}
+            onPage={(next) => set({ page: next }, { resetKeys: [] })}
+            loading={probePending || unassignedList.loading}
+            refreshing={unassignedList.refreshing}
+            error={unassignedList.error ? "לא הצלחנו לטעון את הלקוחות לשיוך." : probe.error ? "לא הצלחנו לבדוק את הלקוחות לשיוך." : null}
+            onRetry={refetchAssignments}
+            empty={unassignedEmpty}
+            onAssigned={refetchAssignments}
+          />
+        ) : (
         <DataTable
           caption="לקוחות"
           columns={columns}
@@ -269,13 +357,37 @@ export function ClientsPage() {
           error={error}
           onRetry={handleRetry}
           empty={empty}
+          selection={canAssign && view === "all" && pager ? {
+            selected: selectedKeys,
+            onChange: (keys) => setSelected({ key: selectionKey, keys }),
+            actions: (
+              <AssignAction
+                count={selectedKeys.size}
+                users={probe.data?.users ?? []}
+                busy={bulk.busy}
+                onAssign={(user) => void bulk.run(
+                  rowsAll.filter((row) => selectedKeys.has(row.client_ref)).map((row) => ({ clientRef: row.client_ref, expectedOwner: row.owner_id })),
+                  user,
+                )}
+              />
+            ),
+            label: (key) => {
+              const row = rowsAll.find((item) => item.client_ref === key);
+              return row ? { type: "customer", label: row.name } : null;
+            },
+          } : undefined}
         />
-        {session.canManageClients ? (
+        )}
+        {session.canManageClients && !unassigned ? (
           <Button asChild variant="outline" className="h-11 w-full lg:hidden">
             <Link href={newClientLink(q || undefined)} scroll={false}><Plus />לקוח חדש</Link>
           </Button>
         ) : null}
-        <Footnote>&quot;קשר אחרון&quot; = הפעילות האחרונה שדווחה באפליקציה.</Footnote>
+        {unassigned ? (
+          <Footnote>השיוך נשמר בהיסטוריה. לקוח ששויך בינתיים על ידי מישהו אחר לא נדרס.</Footnote>
+        ) : (
+          <Footnote>&quot;קשר אחרון&quot; = הפעילות האחרונה שדווחה באפליקציה.</Footnote>
+        )}
       </div>
     </AppPage>
   );

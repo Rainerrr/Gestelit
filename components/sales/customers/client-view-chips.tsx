@@ -8,7 +8,8 @@ import type { ClientIndexCounts } from "@/lib/sales/data/clients";
 import { tokens } from "@/components/sales/ui/tokens";
 
 /**
- * View chips of the customer list (spec §4.6): הלקוחות שלי · לחידוש קשר ({n}) · כל הלקוחות, start → end.
+ * View chips of the customer list (spec §4.6): הלקוחות שלי · לחידוש קשר ({n}) · כל הלקוחות, start → end, and for
+ * viewers who may assign owners (admin spec §5.22) a fourth chip "ממתינים לשיוך ({n})".
  * The dormancy sub-chips (3–6 חודשים · מעל 6 חודשים · אף פעם) render only in לחידוש קשר.
  * Counts come from the client-index response; null counts hide the numbers.
  * Phone: one nowrap row that scrolls sideways (spec §4.6 phone wireframe); desktop wraps as before.
@@ -18,6 +19,9 @@ const ROW = "flex items-center gap-2 overflow-x-auto max-lg:gap-1.5 [scrollbar-w
 // (the 4px vertical padding keeps the focus ring inside the scroll box.)
 
 export type DormantBucketChip = "attention" | "dormant" | "unknown";
+/** The page's views: the sales views plus the admin "ממתינים לשיוך" (served by /api/admin/sales-customers). */
+export type ClientsPageView = ClientView | "unassigned";
+export const UNASSIGNED_LABEL = "ממתינים לשיוך";
 
 const VIEW_ORDER: ClientView[] = ["mine", "dormant", "all"];
 const BUCKET_ORDER: DormantBucketChip[] = ["attention", "dormant", "unknown"];
@@ -68,20 +72,25 @@ function Chip({ selected, label, countValue, onClick, small }: { selected: boole
   );
 }
 
-export function ClientViewChips({ view, onViewChange, counts, className }: {
-  view: ClientView;
+export function ClientViewChips({ view, onViewChange, counts, unassigned, className }: {
+  view: ClientsPageView;
   className?: string;
-  onViewChange: (view: ClientView) => void;
+  onViewChange: (view: ClientsPageView) => void;
   counts: ClientIndexCounts | null;
+  /** Shown only to viewers who may assign owners; count null = unknown (no number). */
+  unassigned?: { count: number | null } | null;
 }) {
   const countFor = (key: ClientView) => (key === "mine" ? counts?.mine : key === "dormant" ? counts?.needs_contact : undefined);
   // Counts arrive after the first paint and widen the chips before the selected one, so they re-run it too.
-  const ref = useSelectedInView(`${view}|${counts?.mine ?? ""}|${counts?.needs_contact ?? ""}`);
+  const ref = useSelectedInView(`${view}|${counts?.mine ?? ""}|${counts?.needs_contact ?? ""}|${unassigned?.count ?? ""}`);
   return (
     <div ref={ref} role="radiogroup" aria-label="תצוגת לקוחות" className={cn(ROW, className)}>
       {VIEW_ORDER.map((key) => (
         <Chip key={key} selected={view === key} label={CLIENT_VIEWS[key]} countValue={countFor(key)} onClick={() => view !== key && onViewChange(key)} />
       ))}
+      {unassigned ? (
+        <Chip selected={view === "unassigned"} label={UNASSIGNED_LABEL} countValue={unassigned.count} onClick={() => view !== "unassigned" && onViewChange("unassigned")} />
+      ) : null}
     </div>
   );
 }

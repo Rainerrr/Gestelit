@@ -1,4 +1,5 @@
 import type { AiTableArtifact } from "@/lib/ai/tables/types";
+import { ASK_LIMIT_MS } from "@/components/ai/ask-progress";
 import { salesFetch, SalesApiError } from "@/lib/sales/fetcher";
 import type { AskScope } from "./ai-suggestions";
 
@@ -41,7 +42,8 @@ export function askErrorKind(error: unknown): AskErrorKind {
   return "failed";
 }
 
-const TIMEOUT_MS = 75_000;
+/** The same 180 s client limit as the admin dock (admin spec A9; was 75 s). */
+const TIMEOUT_MS = ASK_LIMIT_MS;
 
 export async function askData(request: AskRequest, signal?: AbortSignal): Promise<AskAnswer> {
   const timeout = AbortSignal.timeout(TIMEOUT_MS);

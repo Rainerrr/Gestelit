@@ -6,7 +6,7 @@ import {
 } from "@/app/admin/sales-daily-log/_components/sales-dashboard-filters";
 
 describe("admin sales dashboard filters", () => {
-  it("labels only filters that are applied beyond the default period", () => {
+  it("labels only filters that are applied beyond the default period, in the one date format", () => {
     expect(getAppliedFilterChips(DEFAULT_SALES_DASHBOARD_FILTERS)).toEqual([]);
 
     expect(getAppliedFilterChips({
@@ -18,7 +18,7 @@ describe("admin sales dashboard filters", () => {
       eventType: "meeting",
       status: "won",
     })).toEqual([
-      { key: "period", label: "2026-07-01 - 2026-07-31" },
+      { key: "period", label: "1.7.2026–31.7.2026" },
       { key: "salesperson", label: "מתי ברגר" },
       { key: "eventType", label: "פגישה" },
       { key: "status", label: "נסגר" },
@@ -41,7 +41,7 @@ describe("admin sales dashboard filters", () => {
   it("preserves the period and client while switching quick filters", () => {
     const next = getQuickFilterState({
       ...DEFAULT_SALES_DASHBOARD_FILTERS,
-      period: "30",
+      period: "month",
       client: "לקוח לדוגמה",
       status: "open",
     }, {
@@ -49,7 +49,7 @@ describe("admin sales dashboard filters", () => {
       status: "",
     });
 
-    expect(next.period).toBe("30");
+    expect(next.period).toBe("month");
     expect(next.client).toBe("לקוח לדוגמה");
     expect(next.eventType).toBe("meeting");
     expect(next.status).toBe("");

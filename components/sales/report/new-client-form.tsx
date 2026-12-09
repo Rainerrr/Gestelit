@@ -182,7 +182,7 @@ export function NewClientForm({ initialName, onPicked, onCreated, onCancel }: {
     <label className="block space-y-1.5">
       <span className={fieldLabel}>
         {label}
-        {options.required ? <span aria-hidden className="ms-0.5 text-red-600 dark:text-red-400">*</span> : null}
+        {options.required ? <span aria-hidden className="ms-0.5 text-late">*</span> : null}
       </span>
       <input
         type={options.type ?? "text"}
@@ -231,7 +231,7 @@ export function NewClientForm({ initialName, onPicked, onCreated, onCancel }: {
 
           <div className="space-y-1.5">
             <p id={`${baseId}-group`} className={fieldLabel}>
-              קבוצת לקוח<span aria-hidden className="ms-0.5 text-red-600 dark:text-red-400">*</span>
+              קבוצת לקוח<span aria-hidden className="ms-0.5 text-late">*</span>
             </p>
             {groups.status === "ready" && groups.list.length ? (
               <Select value={fields.customer_group || undefined} onValueChange={(value) => set("customer_group", value)}>

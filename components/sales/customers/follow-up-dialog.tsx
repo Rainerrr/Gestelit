@@ -126,7 +126,7 @@ export function FollowUpDialog({ open, onOpenChange, clientRef, customerName }: 
             <span className="text-[13px] text-muted-foreground">הערה</span>
             <Textarea value={note} onChange={(event) => setNote(event.target.value)} rows={3} maxLength={1000} className={tokens.input} />
           </label>
-          {error ? <p role="alert" className="text-[13px] text-red-700 dark:text-red-300">{error}</p> : null}
+          {error ? <p role="alert" className="text-[13px] text-late">{error}</p> : null}
         </div>
         <DialogFooter className="gap-2">
           <Button onClick={() => void handleSave()} disabled={saving} className="h-11 lg:h-9">{saving ? "שומר…" : "שמירה"}</Button>

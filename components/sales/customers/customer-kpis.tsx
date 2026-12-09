@@ -1,7 +1,7 @@
 "use client";
 
 import { israelDate } from "@/lib/sales/dates";
-import { count as formatCount, dayKey, money, moneyCompact, since, touchLabel } from "@/lib/sales/format";
+import { count as formatCount, dayKey, money, since, touchLabel } from "@/lib/sales/format";
 import { HAS_COLLECTIONS, NEVER_CONTACTED_LABEL } from "@/lib/sales/labels";
 import type { ActivityView } from "@/lib/sales/data/activity";
 import type { ClientProfileView } from "@/lib/sales/data/clients";
@@ -51,8 +51,8 @@ function invoicedThisMonth(profile: ClientProfileView) {
     .reduce((sum, invoice) => sum + (invoice.total_amount ?? 0), 0);
 }
 
-/** Money inside a KPI tile: exact under 100K, compact above (H15). */
-const kpiMoney = (value: number, currency = "ILS") => (Math.abs(value) >= 100_000 ? moneyCompact(value, currency) : money(value, currency));
+/** Money inside a KPI tile: exact to the shekel (admin spec R6 overrides H15's compact form; never "K"). */
+const kpiMoney = (value: number, currency = "ILS") => money(value, currency);
 
 export function CustomerKpis({ profile, jobs, jobsUnavailable, quotes, quotesUnavailable, yearTouches, onSelect }: {
   profile: ClientProfileView | undefined;

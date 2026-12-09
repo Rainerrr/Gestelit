@@ -197,7 +197,7 @@ export function JobsPage() {
             placeholder="שם לקוח או מספר פק״ע"
             aria-label="שם לקוח או מספר פק״ע"
             className={cn(
-              "h-12 w-full rounded-lg border border-input bg-background pe-12 ps-11 shadow-sm placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden",
+              "h-12 w-full rounded-lg border border-input bg-background pe-12 ps-11 placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden",
               tokens.input,
               tokens.focusRing,
             )}
