@@ -49,11 +49,13 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "SALES_FORBIDDEN" }, { status: 403 });
     }
     if (error instanceof BinaClientValidationError) {
-      const existingClient = "existingClient" in error
-        ? (error as BinaClientValidationError & { existingClient?: unknown }).existingClient
-        : undefined;
+      // CLIENT_ALREADY_EXISTS (409) and CLIENT_SIMILAR_EXISTS (400) name the existing customer and its owner.
       return NextResponse.json(
-        { error: error.code, existingClient },
+        {
+          error: error.code,
+          ...(error.existingClient ? { existingClient: error.existingClient } : {}),
+          ...(error.similarClients ? { similarClients: error.similarClients } : {}),
+        },
         { status: error.code === "CLIENT_ALREADY_EXISTS" ? 409 : 400 },
       );
     }
