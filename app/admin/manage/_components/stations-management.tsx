@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import {
   Dialog,
   DialogContent,
@@ -14,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import type { Station, StationChecklistItem } from "@/lib/types";
 import type { StationWithStats } from "@/lib/data/admin-management";
-import { ListChecks, Pencil, Trash2 } from "lucide-react";
+import { ListChecks, Pencil, QrCode, Trash2 } from "lucide-react";
 import { StationFormDialog } from "./station-form-dialog";
 import { StationChecklistDialog } from "./station-checklist-dialog";
 import { checkStationActiveSessionAdminApi } from "@/lib/api/admin-management";
@@ -147,13 +148,21 @@ export const StationsManagement = ({
           <h3 className="text-base font-semibold text-foreground">תחנות</h3>
           <p className="text-sm text-muted-foreground">ניהול מכונות והרשאות.</p>
         </div>
-        <StationFormDialog
-          mode="create"
-          stationTypes={normalizedStationTypes}
-          onSubmit={handleAdd}
-          trigger={<Button className="bg-primary text-primary-foreground hover:bg-primary/90 font-medium">הוסף תחנה</Button>}
-          loading={isSubmitting}
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <Button asChild variant="outline" className="gap-2">
+            <Link href="/admin/manage/stations/posters">
+              <QrCode className="h-4 w-4" aria-hidden="true" />
+              פוסטרים עם QR
+            </Link>
+          </Button>
+          <StationFormDialog
+            mode="create"
+            stationTypes={normalizedStationTypes}
+            onSubmit={handleAdd}
+            trigger={<Button className="bg-primary text-primary-foreground hover:bg-primary/90 font-medium">הוסף תחנה</Button>}
+            loading={isSubmitting}
+          />
+        </div>
       </div>
       {isLoading ? (
         <div className="flex flex-col items-center justify-center py-16 gap-3">
