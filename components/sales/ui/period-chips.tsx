@@ -23,7 +23,8 @@ export type PeriodChange = { period: Period; from?: string | null; to?: string |
 const parse = (value?: string | null) => (value ? new Date(`${value}T12:00:00`) : undefined);
 
 export function PeriodChips({ value, presets = DEFAULT_PERIOD_PRESETS, from, to, onChange, className }: {
-  value: Period;
+  /** null = no chip selected (e.g. a due link with no date window). */
+  value: Period | null;
   presets?: readonly Period[];
   from?: string | null;
   to?: string | null;

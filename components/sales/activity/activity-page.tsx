@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { AppPage } from "@/components/sales/ui/app-page";
 import { PageHeader } from "@/components/sales/ui/page-header";
@@ -22,7 +23,7 @@ import { useUrlFilters } from "@/lib/sales/url-state";
 import { canEditActivity } from "@/lib/sales/permissions";
 import { dayHeader } from "@/lib/sales/format";
 import { activityScopeOptions, outcomeLabel, STATUS_KEYS, type ActivityScope, type Period, type StatusKey } from "@/lib/sales/labels";
-import { updateActivity, type ActivityView } from "@/lib/sales/data/activity";
+import { periodBounds, updateActivity, type ActivityView } from "@/lib/sales/data/activity";
 import { findCustomerByRef, type Hit } from "@/lib/sales/data/search";
 import {
   PAGE_SIZE,
@@ -84,8 +85,11 @@ export function ActivityPage() {
   const url = useUrlFilters(schema);
   const values = url.values;
   const scope: ActivityScope = values.scope ?? schema.scope.default;
-  const period = effectivePeriod(values);
-  const filters = useMemo(() => (ready ? toAdapterFilters(values, scope) : null), [ready, values, scope]);
+  // A Today/Team "באיחור" link carries due=overdue and no period: no date window until a period chip is picked.
+  const rawQuery = useSearchParams()?.toString() ?? "";
+  const periodInUrl = useMemo(() => new URLSearchParams(rawQuery).has("period"), [rawQuery]);
+  const period = effectivePeriod(values, periodInUrl);
+  const filters = useMemo(() => (ready ? toAdapterFilters(values, scope, periodInUrl) : null), [ready, values, scope, periodInUrl]);
   const showLogger = scope !== "mine";
   const showOwner = isManager && scope === "team";
 
@@ -108,7 +112,15 @@ export function ActivityPage() {
   };
 
   /* ---------- Filter handlers ---------- */
-  const handlePeriod = (change: PeriodChange) => url.set({ period: change.period, from: change.from ?? null, to: change.to ?? null });
+  const handlePeriod = (change: PeriodChange) => {
+    // "שבוע" is the default and is not written to the URL; with a due filter, a missing period means "no window",
+    // so the week is written as its explicit range instead.
+    if (change.period === "week" && values.due) {
+      const bounds = periodBounds("week");
+      if (bounds) return url.set({ period: "custom", from: bounds.from, to: bounds.to });
+    }
+    url.set({ period: change.period, from: change.from ?? null, to: change.to ?? null });
+  };
 
   const handleScope = (next: ActivityScope) => {
     // "רשמתי אני" ignores the logger filter; only team scope takes an owner. Drop what no longer applies.
@@ -187,7 +199,7 @@ export function ActivityPage() {
   const sessionFailed = !ready && !session.loading && Boolean(session.error);
   const error = sessionFailed || feed.error ? "לא הצלחנו לטעון את הפעילות." : null;
   const handleRetry = () => (sessionFailed ? session.reload() : feed.retry());
-  const narrower = NARROWER_THAN_MONTH.includes(period);
+  const narrower = period !== null && NARROWER_THAN_MONTH.includes(period);
 
   let empty;
   if (hasFilters)

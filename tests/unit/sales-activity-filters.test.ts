@@ -15,7 +15,7 @@ import {
 const parse = (schema: ActivitySchema, query: string) => parseFilters(schema, new URLSearchParams(query));
 const apiQuery = (schema: ActivitySchema, query: string) => {
   const values = parse(schema, query);
-  const filters = toAdapterFilters(values, values.scope ?? schema.scope.default);
+  const filters = toAdapterFilters(values, values.scope ?? schema.scope.default, new URLSearchParams(query).has("period"));
   return JSON.parse(activityKey({ ...filters, pageSize: 50 }).slice("activities:".length)) as Record<string, unknown>;
 };
 
@@ -39,6 +39,16 @@ describe("activity filters", () => {
     });
     expect(periodPresets("quarter")).toContain("quarter");
     expect(periodPresets("week")).not.toContain("quarter");
+  });
+
+  it("Today/Team 'באיחור' link without a period has no date window (counts are not period-bound)", () => {
+    const id = "11111111-2222-3333-4444-555555555555";
+    const q = apiQuery(MANAGER_SCHEMA, `scope=team&logger=${id}&status=follow_up&due=overdue`);
+    expect(q).toMatchObject({ scope: "team", loggerId: id, status: "follow_up", due: "overdue" });
+    expect(q.period).toBeUndefined();
+    expect(effectivePeriod(parse(MANAGER_SCHEMA, "due=overdue"), false)).toBeNull();
+    expect(apiQuery(MANAGER_SCHEMA, "due=overdue&period=month")).toMatchObject({ period: "month" });
+    expect(apiQuery(MANAGER_SCHEMA, "status=follow_up")).toMatchObject({ period: "week" });
   });
 
   it("logger is dropped for 'mine'; owner only with team", () => {

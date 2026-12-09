@@ -98,8 +98,13 @@ export const SHEET_KEYS = ["type", "status", "outcome", "due", "logger", "owner"
 export const dueOf = (value: DueParam | undefined): Due | null =>
   value === "overdue" || value === "late" ? "late" : value === "today" ? "today" : value === "upcoming" ? "upcoming" : null;
 
-/** A custom period without a start date means nothing was picked: treat it as the default week. */
-export function effectivePeriod(values: Pick<ActivityValues, "period" | "from">): Period {
+/**
+ * The period to apply. A custom period without a start date means nothing was picked: treat it as the default week.
+ * A `due` link without a period (Today "בצוות" and the team "באיחור" cell) means no date window at all: "באיחור" is
+ * relative to now, and those counts are not bounded by a period. `periodInUrl` says whether the URL named a period.
+ */
+export function effectivePeriod(values: Pick<ActivityValues, "period" | "from" | "due">, periodInUrl = true): Period | null {
+  if (values.due && !periodInUrl) return null;
   const period = values.period ?? "week";
   return period === "custom" && !values.from ? "week" : period;
 }
@@ -108,8 +113,8 @@ export function effectivePeriod(values: Pick<ActivityValues, "period" | "from">)
 export const searchText = (values: Pick<ActivityValues, "q" | "from_ai">) => (values.from_ai ? null : values.q?.trim() || null);
 
 /** URL values → adapter filters. `logger` is ignored for "רשמתי אני"; `owner` is sent only with team scope. */
-export function toAdapterFilters(values: ActivityValues, scope: ActivityScope): ActivityFilters {
-  const period = effectivePeriod(values);
+export function toAdapterFilters(values: ActivityValues, scope: ActivityScope, periodInUrl = true): ActivityFilters {
+  const period = effectivePeriod(values, periodInUrl);
   return {
     period,
     from: period === "custom" ? values.from ?? null : null,
@@ -128,7 +133,7 @@ export function toAdapterFilters(values: ActivityValues, scope: ActivityScope): 
 }
 
 /** Period chips for this page: the default set, plus "רבעון" while a team link selected it. */
-export function periodPresets(period: Period): readonly Period[] {
+export function periodPresets(period: Period | null): readonly Period[] {
   if (period !== "quarter") return DEFAULT_PERIOD_PRESETS;
   const out = [...DEFAULT_PERIOD_PRESETS];
   out.splice(out.indexOf("90d"), 0, "quarter");
@@ -136,7 +141,8 @@ export function periodPresets(period: Period): readonly Period[] {
 }
 
 /** "שבוע" · "1.11–30.11" (chip and AI-chip label). */
-export function periodLabel(period: Period, from?: string | null, to?: string | null) {
+export function periodLabel(period: Period | null, from?: string | null, to?: string | null) {
+  if (!period) return null;
   if (period === "custom" && from) return `${shortDate(from)}–${shortDate(to ?? from)}`;
   return PERIODS[period];
 }
