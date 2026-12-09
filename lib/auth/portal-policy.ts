@@ -11,7 +11,7 @@ export function landingForRole(role: PortalRole) {
     ? "/admin"
     : role === "purchasing"
       ? "/purchasing"
-      : "/sales/dashboard";
+      : "/sales";
 }
 export function canOpenPage(role: PortalRole, path: string) {
   if (path === "/account") return true;

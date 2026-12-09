@@ -43,7 +43,7 @@ beforeEach(() => {
 });
 describe("module access boundaries", () => {
   it("lands each role in the right workspace", () => {
-    expect(landingForRole("sales")).toBe("/sales/dashboard");
+    expect(landingForRole("sales")).toBe("/sales");
     expect(landingForRole("purchasing")).toBe("/purchasing");
     expect(landingForRole("admin")).toBe("/admin");
   });
