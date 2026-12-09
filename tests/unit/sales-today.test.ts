@@ -117,7 +117,7 @@ describe("invoiced figure", () => {
   it("formats per currency, never summed, compact only on request", () => {
     const value = data([{ currency: "ILS", total_amount: 48210, invoice_count: 3 }, { currency: "USD", total_amount: 1200, invoice_count: 1 }]);
     expect(invoicedText({ ...value, rows: [...value.rows] }, false)).toMatch(/48,210.*₪.*·.*1,200/);
-    expect(invoicedText({ ...value, rows: [...value.rows] }, true)).toMatch(/^48K ₪ · /);
+    expect(invoicedText({ ...value, rows: [...value.rows] }, true)).toMatch(/^48 אלף ₪ · /);
     expect(invoicedText(undefined, false)).toBeNull();
     expect(invoicedText({ ...data([]), rows: [] }, false)).toMatch(/0/);
   });

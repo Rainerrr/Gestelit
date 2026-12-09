@@ -5,7 +5,8 @@ import Link from "next/link";
 import { KpiStrip, type KpiItem } from "@/components/sales/ui/kpi-strip";
 import { tokens } from "@/components/sales/ui/tokens";
 import { cn } from "@/lib/utils";
-import { count, money, moneyCompact } from "@/lib/sales/format";
+import { count, money } from "@/lib/sales/format";
+import { moneyShort } from "@/lib/format/display";
 import { activityHref, splitInvoiced, type TeamData, type TeamPeriod } from "./use-team-data";
 
 /**
@@ -36,9 +37,13 @@ export function TeamKpis({ data, period, loading }: { data: TeamData | undefined
   const invoicedItem: KpiItem = {
     key: "invoiced",
     label: "חשבוניות",
-    value: invoiced ? moneyCompact(invoiced.primary.amount, invoiced.primary.currency) : "—",
+    // Exact to the shekel on desktop (admin spec R6: sales totals are reconciled); "213 אלף ₪" only on phone.
+    value: invoiced ? money(invoiced.primary.amount, invoiced.primary.currency) : "—",
     sub: invoiced?.others.length ? invoiced.others.map((row) => money(row.amount, row.currency)).join(" · ") : undefined,
   };
+  const invoicedPhone: KpiItem = invoiced
+    ? { ...invoicedItem, value: moneyShort(invoiced.primary.amount, invoiced.primary.currency), title: money(invoiced.primary.amount, invoiced.primary.currency) }
+    : invoicedItem;
 
   const lostCount = totals?.lost;
   // נסגרו with "לא נסגרו" as its sub line: two separate links inside a plain tile (KpiStrip wraps an href tile whole).
@@ -56,7 +61,7 @@ export function TeamKpis({ data, period, loading }: { data: TeamData | undefined
     : [activities, meetingSet, quoteSent, won, lost];
 
   const phoneBase = [activities, meetingSet, won];
-  const phoneMore = [lost, ...(showInvoiced ? [invoicedItem] : [])];
+  const phoneMore = [lost, ...(showInvoiced ? [invoicedPhone] : [])];
 
   return (
     <>

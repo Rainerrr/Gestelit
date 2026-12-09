@@ -29,9 +29,11 @@ export type AskState = {
   sessionId: string | null;
   /** Question in flight. */
   pending: string | null;
+  /** When the question in flight was sent (the elapsed timer, A9). */
+  pendingAt: number | null;
 };
 
-const EMPTY: AskState = { userId: null, turns: [], sessionId: null, pending: null };
+const EMPTY: AskState = { userId: null, turns: [], sessionId: null, pending: null, pendingAt: null };
 
 let state: AskState = EMPTY;
 let controller: AbortController | null = null;
@@ -107,7 +109,7 @@ export async function sendAskQuestion(raw: string, context: AskContext) {
   // Failed questions stay on screen with their error, but the model never sees them as unanswered history.
   const history = state.turns.filter((turn) => !turn.failure).map(({ role, content }) => ({ role, content }));
   const userTurnId = nextId();
-  update((current) => ({ turns: [...current.turns, { id: userTurnId, role: "user", content: question }], pending: question }));
+  update((current) => ({ turns: [...current.turns, { id: userTurnId, role: "user", content: question }], pending: question, pendingAt: Date.now() }));
 
   const own = new AbortController();
   controller = own;
@@ -129,7 +131,7 @@ export async function sendAskQuestion(raw: string, context: AskContext) {
   } finally {
     if (controller === own) {
       controller = null;
-      update({ pending: null });
+      update({ pending: null, pendingAt: null });
     }
   }
 }

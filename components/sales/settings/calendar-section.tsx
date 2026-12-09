@@ -119,7 +119,7 @@ export function CalendarSection() {
                   onFocus={(event) => event.currentTarget.select()}
                   className={cn(
                     // flex-1 only in the row layout: in the phone column its 0 basis would collapse the height.
-                    "h-11 w-full min-w-0 shrink-0 rounded-md border border-input bg-muted/40 px-3 font-mono sm:w-auto sm:flex-1 lg:h-9",
+                    "h-11 w-full min-w-0 shrink-0 rounded-md border border-input bg-muted/40 px-3 sm:w-auto sm:flex-1 lg:h-9",
                     tokens.input,
                     tokens.focusRing,
                   )}
@@ -135,7 +135,7 @@ export function CalendarSection() {
 
             <Button
               variant="ghost"
-              className={cn(button, "text-red-700 hover:text-red-800 dark:text-red-300")}
+              className={cn(button, "text-late hover:text-late")}
               disabled={busy}
               onClick={() => setConfirming(true)}
             >
@@ -172,7 +172,7 @@ export function CalendarSection() {
             <AlertDialogAction
               className={cn(
                 buttonVariants({ variant: "outline" }),
-                "h-11 border-red-300 text-red-700 can-hover:hover:bg-red-50 can-hover:hover:text-red-800 dark:border-red-800 dark:text-red-300 dark:can-hover:hover:bg-red-950/40 lg:h-9",
+                "h-11 border-late/40 text-late can-hover:hover:bg-late-tint can-hover:hover:text-late lg:h-9",
               )}
               onClick={() => void handleRevoke()}
             >

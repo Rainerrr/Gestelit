@@ -116,7 +116,7 @@ export function QuoteDialog({ open, onOpenChange, clientRef, customerName }: {
             <span className={fieldLabel}>תיאור</span>
             <Input value={description} onChange={(event) => setDescription(event.target.value)} maxLength={500} className={tokens.input} />
           </label>
-          {error ? <p role="alert" className="text-[13px] text-red-700 dark:text-red-300 sm:col-span-2">{error}</p> : null}
+          {error ? <p role="alert" className="text-[13px] text-late sm:col-span-2">{error}</p> : null}
         </div>
         <DialogFooter className="gap-2">
           <Button onClick={() => void handleSave()} disabled={saving} className="h-11 lg:h-9">{saving ? "שומר…" : "שמירת הצעה"}</Button>
