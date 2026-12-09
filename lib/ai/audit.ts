@@ -88,6 +88,8 @@ export async function logAiMessage(params: {
   role: "user" | "assistant" | "system";
   content: string;
   metadata?: Record<string, unknown>;
+  /** Merged into ai_chat_sessions.metadata (e.g. { has_table: true } for the history's "עם טבלה" chip). */
+  sessionPatch?: Record<string, unknown>;
 }) {
   const supabase = createServiceSupabase();
   const { data, error } = await supabase
@@ -102,9 +104,14 @@ export async function logAiMessage(params: {
     .single();
 
   if (error) throw new Error(`AI_MESSAGE_LOG_FAILED: ${error.message}`);
+  let metadata: Record<string, unknown> | undefined;
+  if (params.sessionPatch && Object.keys(params.sessionPatch).length) {
+    const current = await supabase.from("ai_chat_sessions").select("metadata").eq("id", params.sessionId).maybeSingle();
+    if (!current?.error) metadata = { ...((current?.data?.metadata as Record<string, unknown> | null) ?? {}), ...params.sessionPatch };
+  }
   const touched = await supabase
     .from("ai_chat_sessions")
-    .update({ updated_at: new Date().toISOString() })
+    .update({ updated_at: new Date().toISOString(), ...(metadata ? { metadata } : {}) })
     .eq("id", params.sessionId);
   reportAuditWriteFailure("ai_chat_sessions", touched?.error ?? null);
   return String(data.id);

@@ -1,0 +1,94 @@
+import type { AiToolExtension } from "@/lib/ai/tools/registry";
+import type { AiToolResult } from "@/lib/ai/tools/bina-tools";
+import { validateSalesAnalyticsPlan, type SalesAnalyticsPlan } from "@/lib/ai/query/plan";
+import { runSalesAnalyticsQuery } from "@/lib/ai/query/sales-execute";
+
+/**
+ * build_sales_activity_table (admin spec §4.4/§4.6, "טבלת פעילות לפי איש מכירות + אקסל"): sales activity for the
+ * whole team, read through the same closed plan and RPC as the sales chat, with the TEAM scope of the signed-in
+ * admin (the RPC enforces sales_team_view). Grouped modes are counted in the database, so totals cover every
+ * activity (no 50-row input cap) and match the sales dashboard for the same period.
+ */
+export const SALES_TABLE_MODES = ["list", "by_salesperson", "by_salesperson_type", "by_customer"] as const;
+type Mode = (typeof SALES_TABLE_MODES)[number];
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+export function salesActivityPlan(args: Record<string, unknown>): { mode: Mode; plan: SalesAnalyticsPlan } {
+  const mode: Mode = (SALES_TABLE_MODES as readonly string[]).includes(String(args.mode)) ? (args.mode as Mode) : "by_salesperson";
+  const filters: NonNullable<SalesAnalyticsPlan["filters"]> = [];
+  if (typeof args.from === "string" && ISO_DAY.test(args.from)) filters.push({ column: "event_at", op: "gte", value: args.from });
+  if (typeof args.to === "string" && ISO_DAY.test(args.to)) filters.push({ column: "event_at", op: "lte", value: `${args.to}T23:59:59` });
+  for (const [arg, column] of [["customer", "customer_name"], ["salesperson", "salesperson"]] as const) {
+    const value = typeof args[arg] === "string" ? (args[arg] as string).trim().slice(0, 80) : "";
+    if (value) filters.push({ column, op: "contains", value });
+  }
+  if (typeof args.event_type === "string" && ["meeting", "call", "lead", "sale", "follow_up", "email"].includes(args.event_type)) filters.push({ column: "event_type", op: "eq", value: args.event_type });
+  const base = { dataset: "sales_activity" as const, ...(filters.length ? { filters } : {}) };
+  const raw =
+    mode === "list"
+      ? { ...base, columns: ["event_at", "salesperson", "customer_name", "event_type", "status", "raw_note", "next_action_date"], orderBy: { column: "event_at", direction: "desc" }, limit: 200 }
+      : {
+          ...base,
+          groupBy: mode === "by_salesperson" ? ["salesperson"] : mode === "by_customer" ? ["customer_name"] : ["salesperson", "event_type"],
+          measures: [{ op: "count" }],
+          orderBy: { column: "m0", direction: "desc" },
+          limit: 200,
+        };
+  return { mode, plan: validateSalesAnalyticsPlan(raw) };
+}
+
+export async function runSalesActivityTableTool(args: Record<string, unknown>, context?: { identity?: string; signal?: AbortSignal }): Promise<AiToolResult> {
+  const name = "build_sales_activity_table";
+  if (!context?.identity) throw new Error("AI_TABLE_OWNER_REQUIRED");
+  const { mode, plan } = salesActivityPlan(args);
+  let result;
+  try {
+    result = await runSalesAnalyticsQuery(plan, { id: context.identity, scope: "team" }, context.signal);
+  } catch (error) {
+    if (error instanceof Error && error.message === "SALES_AI_QUERY_FORBIDDEN")
+      return { name, data: { error: "SALES_TEAM_SCOPE_MISSING", hint: "This account has no sales team view; say so in one line." }, rowCount: 0, sources: [] };
+    throw error;
+  }
+  const rows = (Array.isArray(result.rows) ? result.rows : []).filter((row): row is Record<string, unknown> => Boolean(row && typeof row === "object"))
+    .map((row) => {
+      if (mode === "list") return row;
+      const { m0, ...keys } = row;
+      return { ...keys, count: typeof m0 === "number" ? m0 : Number(m0) || 0 };
+    });
+  const total = mode === "list" ? rows.length : rows.reduce((sum, row) => sum + Number(row.count ?? 0), 0);
+  return {
+    name,
+    data: { mode, rows, totalActivities: total, truncated: Boolean(result.outputTruncated || result.sourceTruncated), scope: "team", note: "Recorded Gestelit sales activity only; BINA contact history is not connected." },
+    rowCount: rows.length,
+    sources: ["mart_sales_activity_scoped"],
+    freshness: null,
+  };
+}
+
+export const salesActivityTableTool: AiToolExtension = {
+  definition: {
+    type: "function",
+    name: "build_sales_activity_table",
+    description: [
+      "Sales activity of the whole sales team (recorded in Gestelit) as a table with an Excel file. mode:",
+      "by_salesperson = activity count per salesperson (counted in the database, the same totals as the sales dashboard);",
+      "by_salesperson_type = per salesperson × activity type; by_customer = per customer; list = the activity rows (up to 200, newest first).",
+      "Filters: from/to (YYYY-MM-DD on the activity date), customer, salesperson, event_type (meeting|call|lead|sale|follow_up|email).",
+      "The user sees the rows; state the total and the leader, never list rows.",
+    ].join(" "),
+    parameters: {
+      type: "object",
+      properties: {
+        mode: { type: "string", enum: [...SALES_TABLE_MODES] },
+        from: { type: "string", description: "YYYY-MM-DD" },
+        to: { type: "string", description: "YYYY-MM-DD" },
+        customer: { type: "string" },
+        salesperson: { type: "string" },
+        event_type: { type: "string", enum: ["meeting", "call", "lead", "sale", "follow_up", "email"] },
+      },
+      required: ["mode"],
+      additionalProperties: false,
+    },
+  },
+  run: (args, context) => runSalesActivityTableTool(args, context),
+};

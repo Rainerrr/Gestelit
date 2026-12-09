@@ -17,14 +17,18 @@ vi.mock("@/lib/ai/tables/store", async (original) => ({
   loadTableExport: mocks.load,
 }));
 vi.mock("@/lib/ai/query/sales-execute", () => ({ runSalesAnalyticsQuery: mocks.salesQuery }));
+vi.mock("@/lib/auth/portal-session", () => ({ getPortalSessionUser: vi.fn(async () => ({ id: "11111111-1111-4111-8111-111111111111", portal_role: "purchasing" })) }));
 
 import { buildWorkbook, buildWorkbookBuffer, safeSheetName } from "@/lib/export/xlsx";
+import { deriveGrammage, deriveThickness, deriveWidth } from "@/lib/ai/tables/item-derivations";
 import { deriveFamily, deriveFinish, deriveSize } from "@/lib/ai/tables/item-derivations";
 import {
   groupFamilyYear,
   purchaseTableSheets,
   purchaseTableSummary,
   runPurchaseTable,
+  purchaseTableArtifact,
+  purchaseTableWorkbook,
   validatePurchaseTableArgs,
 } from "@/lib/ai/tables/purchase-table";
 import { purchaseTableTool } from "@/lib/ai/tools/purchase-table-tool";
@@ -47,7 +51,7 @@ const line = (overrides: Record<string, unknown> = {}) => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.save.mockResolvedValue({ id: TABLE_ID, expiresAt: "2026-12-10T10:00:00Z" });
+  mocks.save.mockResolvedValue({ id: TABLE_ID });
 });
 
 describe("shared xlsx builder", () => {
@@ -104,7 +108,12 @@ describe("build_purchase_table closed spec", () => {
     const spec = validatePurchaseTableArgs({ preset: "lamination", columns: ["ספק", "מס' חשבונית", "גודל/עובי", "quantity"], date_from: "2026-01-01" }, NOW);
     expect(spec).toMatchObject({ preset: "lamination", columns: ["supplier", "invoice_no", "size", "quantity"], date_from: "2026-01-01", date_to: "2026-12-09", range_source: "default_to", search_terms: ["למינציה", "laminat"], group_by: null });
     // Follows the shared procurement default (24 months today, year-to-date once m9/procurement lands).
-    expect(validatePurchaseTableArgs({ preset: "paper" }, NOW)).toMatchObject({ range_source: "default", date_from: resolveProcurementRange({}, NOW).from, date_to: "2026-12-09", columns: expect.arrayContaining(["family", "finish", "size"]) });
+    expect(validatePurchaseTableArgs({ preset: "paper" }, NOW)).toMatchObject({ range_source: "default", date_from: resolveProcurementRange({}, NOW).from, date_to: "2026-12-09", columns: expect.arrayContaining(["family", "finish", "grammage", "width", "invoice_no", "unit_price", "line_amount"]) });
+    // §4.7: lamination defaults carry invoice no., item, unit price and amount, and split width / thickness.
+    expect(validatePurchaseTableArgs({ preset: "lamination" }, NOW).columns).toEqual(["supplier", "invoice_at", "invoice_no", "item_code", "item_name", "finish", "width", "thickness", "quantity", "unit", "unit_price", "line_amount", "currency"]);
+    expect(validatePurchaseTableArgs({ preset: "lamination", columns: ["מחיר", "עובי"] }, NOW).columns).toEqual(["unit_price", "thickness"]);
+    expect(validatePurchaseTableArgs({ preset: "lamination", group_by: "supplier" }, NOW).group_by).toBe("supplier");
+    expect(validatePurchaseTableArgs({ preset: "lamination", group_by: "none" }, NOW).group_by).toBeNull();
     expect(validatePurchaseTableArgs({ preset: "custom", supplier_code: 60305 }, NOW)).toMatchObject({ supplier_code: "60305", search_terms: [] });
   });
   it.each([
@@ -113,7 +122,7 @@ describe("build_purchase_table closed spec", () => {
     [{ preset: "lamination", columns: ["סיסמה"] }, "unknown column"],
     [{ preset: "lamination", date_from: "2026-13-01" }, "YYYY-MM-DD"],
     [{ preset: "lamination", date_from: "2026-05-01", date_to: "2026-01-01" }, "after"],
-    [{ preset: "lamination", group_by: "supplier" }, "group_by"],
+    [{ preset: "lamination", group_by: "customer" }, "group_by"],
     [{ preset: "lamination", sql: "select 1" }, "unknown arguments"],
     [{ preset: "lamination", supplier_code: "מנוי" }, "numeric"],
     [{ preset: "lamination", date_from: "2010-01-01", date_to: "2026-12-09" }, "3660"],
@@ -160,23 +169,27 @@ describe("purchase table run, sheets and model summary", () => {
     expect(JSON.stringify(summary)).not.toContain("LAM-32"); // no rows reach the model
 
     const sheets = purchaseTableSheets(result);
-    expect(sheets.map((sheet) => sheet.name)).toEqual(["פירוט שורות", "צריכה שנתית לפי משפחה"]);
-    expect(sheets[0].note).toContain("נגזרו מתיאור הפריט");
+    expect(sheets.map((sheet) => sheet.name)).toEqual(["פירוט שורות", "צריכה שנתית לפי משפחה", "סיכום לפי ספק"]);
+    expect(sheets.every((sheet) => !sheet.note)).toBe(true); // row 1 is the header; caveats go to פרטים
     expect(sheets[0].columns.find((column) => column.key === "finish")?.label).toBe("גימור *");
+    // R7: two currencies → the amount column is not summed and carries no ₪ format.
+    expect(sheets[0].columns.find((column) => column.key === "line_amount")).toMatchObject({ type: "decimal" });
+    expect(sheets[0].columns.find((column) => column.key === "line_amount")?.sum).toBeUndefined();
     expect(sheets[0].rows[4]).toMatchObject({ unit: "יחידה חסרה", quantity: null });
+    expect(purchaseTableWorkbook(result).details?.caveats?.join(" ")).toContain("נגזרו מתיאור הפריט");
   });
   it("paper preset drops lamination, film and non-print paper like the paper screen", async () => {
     mocks.lines.mockResolvedValue({ lines: [line({ item_name: "כרומו מט 170 גר" }), line({ item_name: "למינציה מט" }), line({ item_name: "נייר דבק 48 מ\"מ" })], total_count: 3, truncated: false });
     const result = await runPurchaseTable(validatePurchaseTableArgs({ preset: "paper" }, NOW));
     expect(result.lines.map((row) => row.family)).toEqual(["כרומו"]);
     expect(result.excludedLines).toBe(2);
-    expect(purchaseTableSheets(result)[0].note).toContain("הוצאו פריטי למינציה");
+    expect(purchaseTableWorkbook(result).details?.caveats?.join(" ")).toContain("הוצאו פריטי למינציה");
   });
   it("says when the RPC truncated the lines", async () => {
     mocks.lines.mockResolvedValue({ lines: [line()], total_count: 4100, truncated: true });
     const result = await runPurchaseTable(validatePurchaseTableArgs({ preset: "lamination" }, NOW));
     expect(purchaseTableSummary(result)).toMatchObject({ truncated: true, totalMatches: 4100 });
-    expect(purchaseTableSheets(result)[0].note).toContain("מתוך 4100");
+    expect(purchaseTableWorkbook(result).details?.caveats?.join(" ")).toContain("מתוך 4100");
   });
   it("groups an empty list to nothing", () => expect(groupFamilyYear([])).toEqual([]));
   it("normalizes RPC rows and rejects a malformed payload", () => {
@@ -212,30 +225,32 @@ describe("build_purchase_table tool", () => {
 
 describe("table download re-runs the stored spec", () => {
   const storedPurchase = () => validatePurchaseTableArgs({ preset: "lamination", date_from: "2026-01-01", date_to: "2026-03-31" }, NOW) as unknown as Record<string, unknown>;
-  it("refuses unknown, foreign and expired tables and other formats", async () => {
-    mocks.load.mockResolvedValueOnce({ status: "not_found" }).mockResolvedValueOnce({ status: "expired" });
+  it("refuses unknown and foreign tables and other formats (links no longer expire for their owner)", async () => {
+    mocks.load.mockResolvedValueOnce({ status: "not_found" });
     expect(await buildTableDownload({ id: TABLE_ID, format: "xlsx", kind: "purchase_table", viewer: { id: OWNER } })).toEqual({ status: 404, error: "NOT_FOUND" });
-    expect(await buildTableDownload({ id: TABLE_ID, format: null, kind: "purchase_table", viewer: { id: OWNER } })).toEqual({ status: 410, error: "TABLE_EXPIRED" });
     expect(await buildTableDownload({ id: TABLE_ID, format: "csv", kind: "purchase_table", viewer: { id: OWNER } })).toMatchObject({ status: 400 });
     expect(mocks.load).toHaveBeenCalledWith({ id: TABLE_ID, ownerUserId: OWNER, kind: "purchase_table" });
     expect(mocks.lines).not.toHaveBeenCalled();
   });
   it("builds the workbook from DB rows for the stored period", async () => {
-    mocks.load.mockResolvedValue({ status: "ok", id: TABLE_ID, kind: "purchase_table", spec: storedPurchase(), expiresAt: "2026-12-10T10:00:00Z" });
+    mocks.load.mockResolvedValue({ status: "ok", id: TABLE_ID, kind: "purchase_table", spec: storedPurchase(), createdAt: "2026-12-09T10:00:00Z" });
     mocks.lines.mockResolvedValue({ lines: [line()], total_count: 1, truncated: false });
     const download = await buildTableDownload({ id: TABLE_ID, format: "xlsx", kind: "purchase_table", viewer: { id: OWNER } });
     expect(mocks.lines).toHaveBeenCalledWith(expect.objectContaining({ dateFrom: "2026-01-01", dateTo: "2026-03-31" }), undefined);
     expect(download.status).toBe(200);
     const book = new ExcelJS.Workbook();
     await book.xlsx.load((download as { body: Uint8Array }).body as unknown as ArrayBuffer);
-    expect(book.worksheets.map((sheet) => sheet.name)).toEqual(["פירוט שורות"]);
-    expect(book.worksheets[0].getCell("K3").value).toBe(500); // סכום
-    expect(book.worksheets[0].getCell("L3").value).toBe("ILS");
+    expect(book.worksheets.map((sheet) => sheet.name)).toEqual(["פירוט שורות", "סיכום לפי ספק", "פרטים"]);
+    const sheet = book.worksheets[0];
+    expect(sheet.getRow(1).values).toContain("סכום"); // header in row 1
+    expect(sheet.getCell("L2").value).toBe(500); // סכום, a number
+    expect(sheet.getColumn(12).numFmt).toContain("₪");
+    expect(sheet.getCell("M2").value).toBe("ILS");
   });
   it("re-runs a sales activity list under the scope the user holds now", async () => {
     const spec = buildSalesActivitySpec({ dataset: "sales_activity", columns: ["event_at", "event_type", "customer_name", "raw_note"], filters: [{ column: "customer_name", op: "contains", value: "תג" }], limit: 20 }, "team")!;
     expect(spec.plan.limit).toBe(200);
-    mocks.load.mockResolvedValue({ status: "ok", id: TABLE_ID, kind: "sales_activity", spec, expiresAt: "2026-12-10T10:00:00Z" });
+    mocks.load.mockResolvedValue({ status: "ok", id: TABLE_ID, kind: "sales_activity", spec, createdAt: "2026-12-09T10:00:00Z" });
     mocks.salesQuery.mockResolvedValue({ rows: [{ event_at: "2026-11-03T09:00:00Z", event_type: "call", customer_name: "תג", raw_note: "דיברנו" }], scannedRows: 1, sourceTruncated: false, outputTruncated: false, freshness: null, source: "mart_sales_activity_scoped" });
     const download = await buildTableDownload({ id: TABLE_ID, format: "xlsx", kind: "sales_activity", viewer: { id: OWNER, canViewTeam: false } });
     expect(mocks.salesQuery).toHaveBeenCalledWith(spec.plan, { id: OWNER, scope: "personal" }, undefined);
@@ -252,5 +267,45 @@ describe("table download re-runs the stored spec", () => {
     expect(canonicalJson({ b: 1, a: [{ d: 2, c: 3 }] })).toBe('{"a":[{"c":3,"d":2}],"b":1}');
     expect(specHash("purchase_table", { a: 1, b: 2 })).toBe(specHash("purchase_table", { b: 2, a: 1 }));
     expect(specHash("purchase_table", { a: 1 })).not.toBe(specHash("sales_activity", { a: 1 }));
+  });
+});
+
+describe("purchase-table fixes for Hila (§4.7)", () => {
+  it("lamination keeps lamination items only, even when the supplier name matched (BRD-350 drops out)", async () => {
+    mocks.lines.mockResolvedValue({ lines: [
+      line(),
+      line({ invoice_no: "2001", item_code: "BRD-350", item_name: "קרטון BRD 350 גר 70x100", supplier_name: "למינציה בע\"מ", unit: "גיליון", quantity: 1000, line_amount: 2000 }),
+    ], total_count: 2, truncated: false });
+    const result = await runPurchaseTable(validatePurchaseTableArgs({ preset: "lamination" }, NOW));
+    expect(result.lines.map((row) => row.item_code)).toEqual(["LAM-32"]);
+    expect(result.excludedLines).toBe(1);
+    expect(purchaseTableSummary(result)).toMatchObject({ excludedNonLaminationLines: 1 });
+  });
+  it("marks custom lines found only through the supplier's name", async () => {
+    mocks.lines.mockResolvedValue({ lines: [line({ supplier_name: "גטר", item_name: "פילם 25" }), line({ item_name: "גטר מט 30 מיקרון" })], total_count: 2, truncated: false });
+    const result = await runPurchaseTable(validatePurchaseTableArgs({ preset: "custom", search_terms: ["גטר"] }, NOW));
+    expect(result.lines.map((row) => row.matched_by)).toEqual(["התאמה לפי ספק", null]);
+  });
+  it("splits width, thickness and grammage", () => {
+    expect(deriveThickness("למינציה מט 32 מיקרון 35 ס\"מ")).toBe(32);
+    expect(deriveWidth("למינציה מט 32 מיקרון 35 ס\"מ")).toBe("35 ס״מ");
+    expect(deriveGrammage("כרומו מט 170 גר 70x100")).toBe(170);
+    expect(deriveWidth("כרומו מט 170 גר 70x100")).toBe("70×100");
+    expect(deriveGrammage("למינציה 32 מיקרון")).toBeNull();
+  });
+  it("adds a supplier summary with weighted average and latest price, never across units or currencies", async () => {
+    mocks.lines.mockResolvedValue({ lines: [
+      line({ invoice_at: "2026-01-10", quantity: 1000, unit_price: 0.5, line_amount: 500 }),
+      line({ invoice_at: "2026-03-10", invoice_no: "1009", quantity: 1000, unit_price: 0.6, line_amount: 600 }),
+      line({ invoice_at: "2026-02-10", invoice_no: "1010", currency: "EUR", quantity: 100, unit_price: 0.3, line_amount: 30 }),
+    ], total_count: 3, truncated: false });
+    const result = await runPurchaseTable(validatePurchaseTableArgs({ preset: "lamination", group_by: "supplier" }, NOW));
+    const ils = result.grouped!.find((row) => row.currency === "ILS")!;
+    expect(ils).toMatchObject({ lines: 2, quantity: 2000, line_amount: 1100, avg_price: 0.55, latest_price: 0.6, latest_at: "2026-03-10" });
+    expect(result.grouped!.find((row) => row.currency === "EUR")).toMatchObject({ lines: 1, line_amount: 30 });
+    const artifact = purchaseTableArtifact(result, { id: TABLE_ID });
+    expect(artifact).toMatchObject({ kind: "purchase_summary", totals: { lines: 3 } }); // mixed currency: no money total
+    expect(artifact.expiresAt).toBeUndefined();
+    expect(artifact.followups?.length).toBeGreaterThan(0);
   });
 });

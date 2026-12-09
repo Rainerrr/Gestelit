@@ -73,3 +73,26 @@ export function deriveSize(itemName: string | null | undefined): string | null {
 
 export const DERIVED_COLUMNS_NOTE =
   "עמודות עם * (משפחה, גימור, גודל/עובי) נגזרו מתיאור הפריט לפי כללי טקסט, ואינן שדה ב-BINA. פריט שלא זוהה מסומן לא מסווג או נשאר ריק.";
+
+/** Thickness in microns (lamination, film): "32 מיקרון" → 32. Split out of גודל/עובי (§4.7). */
+export function deriveThickness(itemName: string | null | undefined): number | null {
+  const match = MICRONS.exec(itemName ?? "");
+  return match ? Number(match[1].replace(",", ".")) : null;
+}
+
+/** Grammage (paper weight): "170 גר" → 170 (20–2000 only, as public.paper_gsm_from_name). */
+export function deriveGrammage(itemName: string | null | undefined): number | null {
+  if (MICRONS.test(itemName ?? "")) return null;
+  const match = GSM.exec(itemName ?? "");
+  const grams = match ? Number(match[1]) : NaN;
+  return grams >= 20 && grams <= 2000 ? grams : null;
+}
+
+/** Roll width or sheet size as text: "35 ס״מ", "70×100". */
+export function deriveWidth(itemName: string | null | undefined): string | null {
+  const name = itemName ?? "";
+  const dimensions = DIMENSIONS.exec(name);
+  if (dimensions) return `${dimensions[1].replace(",", ".")}×${dimensions[2].replace(",", ".")}`;
+  const width = WIDTH.exec(name);
+  return width ? `${width[1].replace(",", ".")} ${/^(?:מ|mm)/i.test(width[2]) ? "מ״מ" : "ס״מ"}` : null;
+}
