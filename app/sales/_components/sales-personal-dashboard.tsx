@@ -58,6 +58,7 @@ const eventLabels: Record<SalesEventType, string> = {
   lead: "לידים",
   sale: "מכירות",
   follow_up: "פולואפים",
+  email: "מיילים",
 };
 
 const statusLabels: Record<SalesStatus, string> = {
