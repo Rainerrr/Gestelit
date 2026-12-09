@@ -356,6 +356,12 @@ function detailValue(label: string, value: ReactNode) {
   );
 }
 
+// B7 (9 Dec 2026): customer debt is inferred from BINA's Shulam flag, but receipts
+// are recorded only in Hashavshevet, so these figures likely overstate. Keep them
+// visible but always labelled as estimates.
+const BINA_DEBT_ESTIMATE_NOTE = "קבלות נרשמות בחשבשבת ואינן מסונכרנות עדיין – המספרים עלולים להיות גבוהים מהמציאות";
+const BINA_AGING_ESTIMATE_LABEL = "גיל חוב (הערכה)";
+
 const KpiCard = ({
   label,
   value,
@@ -768,13 +774,25 @@ function FinanceWorkbench({
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-6">
-        <KpiCard label="חוב לקוחות פתוח" value={formatCompactMoney(totals.receivableOpen, primaryCurrency)} icon={CircleDollarSign} tone="blue" />
-        <KpiCard label="גבייה באיחור" value={formatCompactMoney(totals.receivableOverdue, primaryCurrency)} icon={AlertTriangle} tone="red" />
+        <KpiCard label="חוב פתוח לפי סימון 'שולם' בבינה (הערכה)" value={formatCompactMoney(totals.receivableOpen, primaryCurrency)} icon={CircleDollarSign} tone="blue" hint="הערכה, ראו הערה למטה" />
+        <KpiCard label="גבייה באיחור לפי סימון 'שולם' בבינה (הערכה)" value={formatCompactMoney(totals.receivableOverdue, primaryCurrency)} icon={AlertTriangle} tone="red" hint="הערכה, ראו הערה למטה" />
         <KpiCard label="תשלומים פתוחים" value={formatCompactMoney(totals.payableOpen, primaryCurrency)} icon={WalletCards} tone="amber" />
         <KpiCard label="ספקים באיחור" value={formatCompactMoney(totals.payableOverdue, primaryCurrency)} icon={Building2} tone="red" />
         <KpiCard label="פירעון השבוע" value={formatCompactMoney(totals.dueThisWeek, primaryCurrency)} icon={CalendarClock} tone="emerald" />
         <KpiCard label="חריגות נתונים" value={formatNumber(totals.suspiciousDateCount)} icon={FileWarning} tone={suspiciousCount > 0 ? "red" : "emerald"} />
       </div>
+
+      <Card role="note" className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-100">
+        <div className="flex items-start gap-2">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <div>
+            <div className="font-semibold">חוב לקוחות, גבייה באיחור וגיל חוב הם הערכה בלבד</div>
+            <div className="mt-1 text-amber-100/80">
+              {`${BINA_DEBT_ESTIMATE_NOTE}. החישוב מניח שכל חשבונית שלא סומנה "שולם" בבינה עדיין פתוחה.`}
+            </div>
+          </div>
+        </div>
+      </Card>
 
       {(suspiciousCount > 0 || visibleBadTextCount > 0 || hasMultipleCurrencies) && (
         <Card className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-100">
@@ -807,7 +825,7 @@ function FinanceWorkbench({
           ))}
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" onClick={() => onAsk("מצא חריגות כספיות ב-BINA והסבר מה לבדוק קודם")} className="gap-2">
+          <Button variant="outline" size="sm" onClick={() => onAsk(`מצא חריגות כספיות ב-BINA והסבר מה לבדוק קודם. שים לב: יתרות הלקוחות הפתוחות, הגבייה באיחור וגיל החוב מחושבים לפי סימון "שולם" בבינה ולכן הם הערכה. ${BINA_DEBT_ESTIMATE_NOTE}. אל תציג אותם כחוב לקוחות ודאי.`)} className="gap-2">
             <Sparkles className="h-4 w-4" />
             מצא חריגות כספיות
           </Button>
@@ -831,7 +849,7 @@ function FinanceWorkbench({
                 { key: "party_name", label: "לקוח/ספק", render: (row) => <bdi dir="auto" className={cn(hasBadEncoding(row.party_name) && "text-amber-300")}>{String(row.party_name ?? "-")}</bdi> },
                 { key: "due_at", label: "פירעון", render: (row) => formatDate(row.due_at) },
                 { key: "open_amount", label: "יתרה", render: (row) => formatMoney(row.open_amount, row.currency_group) },
-                { key: "aging_bucket", label: "גיל חוב", render: (row) => <Badge className={statusVariant(String(row.paid_status))}>{String(row.aging_bucket ?? "-")}</Badge> },
+                { key: "aging_bucket", label: BINA_AGING_ESTIMATE_LABEL, render: (row) => <Badge className={statusVariant(String(row.paid_status))}>{String(row.aging_bucket ?? "-")}</Badge> },
                 { key: "date_quality", label: "איכות", render: (row) => <Badge className={statusVariant(String(row.date_quality))}>{valueLabel(row.date_quality)}</Badge> },
                 { key: "risk_reason", label: "סיבה", render: (row) => <span className="line-clamp-2 text-sm text-muted-foreground">{String(row.risk_reason ?? "-")}</span> },
               ]}
@@ -1506,7 +1524,7 @@ export const BinaDashboard = ({ initialBinaId, initialPresetId }: { initialBinaI
               <>
                 {financeAgingRows.length > 0 && (
                   <div className="grid gap-4 xl:grid-cols-[1fr_360px]">
-                    <MiniChartCard title="גיל חוב לפי כיוון" subtitle="מדויק/משוער מוצג בפירוט בכרטיסי הכספים">
+                    <MiniChartCard title="גיל חוב לפי כיוון (הערכה)" subtitle="לפי סימון 'שולם' בבינה. קבלות מחשבשבת אינן מסונכרנות עדיין">
                       <SimpleBarChart data={financeAgingRows} labelKey="label" valueKey="value" />
                     </MiniChartCard>
                     <MiniChartCard title="אמינות יתרות" subtitle="הפרדה בין יתרה מדויקת, משוערת וחסרה">
@@ -1741,7 +1759,7 @@ export const BinaDashboard = ({ initialBinaId, initialPresetId }: { initialBinaI
                 {detailValue("אמינות יתרה", valueLabel(drawerFinance?.balance_confidence))}
                 {detailValue("תאריך מסמך", formatDate(drawerFinance?.document_at))}
                 {detailValue("תאריך פירעון", formatDate(drawerFinance?.due_at))}
-                {detailValue("גיל חוב", String(drawerFinance?.aging_bucket ?? "-"))}
+                {detailValue(BINA_AGING_ESTIMATE_LABEL, String(drawerFinance?.aging_bucket ?? "-"))}
                 {detailValue("ימי איחור", drawerFinance?.overdue_days == null ? "לא רלוונטי" : formatNumber(drawerFinance.overdue_days))}
                 {detailValue("פק״ע קשורה", drawerFinance?.related_work_order_id ? <bdi dir="ltr">{String(drawerFinance.related_work_order_id)}</bdi> : "לא נמצא")}
                 {detailValue("משלוח קשור", drawerFinance?.related_delivery_no ? <bdi dir="ltr">{String(drawerFinance.related_delivery_no)}</bdi> : "לא נמצא")}
@@ -1983,7 +2001,7 @@ export const BinaDashboard = ({ initialBinaId, initialPresetId }: { initialBinaI
                   <h3 className="mb-2 font-semibold">כספים ומכירות</h3>
                   <div className="space-y-1 text-sm text-muted-foreground">
                     <div>חשבוניות/מסמכים: {formatNumber(drawerFinanceRows.length + drawerSalesRows.length)}</div>
-                    <div>גבייה פתוחה: {formatMoney(drawerDecision?.receivable_open, "ILS")}</div>
+                    <div>{"גבייה פתוחה לפי סימון 'שולם' (הערכה):"} {formatMoney(drawerDecision?.receivable_open, "ILS")}</div>
                     <div>מסמכים באיחור: {formatNumber(drawerDecision?.overdue_finance_count)}</div>
                   </div>
                 </Card>
