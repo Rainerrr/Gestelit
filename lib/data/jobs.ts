@@ -1,6 +1,7 @@
 import { createServiceSupabase } from "@/lib/supabase/client";
 import type { Job } from "@/lib/types";
 import { fetchBinaDueDateChanges, type BinaDueDateChange } from "@/lib/data/bina-date-change";
+import { filterHebrew } from "@/lib/search/hebrew";
 
 export type JobWithStats = {
   job: Job;
@@ -148,12 +149,7 @@ export async function fetchAllJobsWithStats(options?: {
 
   // Apply search filter
   if (options?.search) {
-    const searchLower = options.search.toLowerCase();
-    jobs = jobs.filter(
-      (j) =>
-        j.job.job_number.toLowerCase().includes(searchLower) ||
-        (j.job.customer_name?.toLowerCase().includes(searchLower) ?? false),
-    );
+    jobs = filterHebrew(jobs, options.search, (j) => [j.job.job_number, j.job.customer_name]);
   }
 
   // Apply status filter

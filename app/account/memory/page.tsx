@@ -33,6 +33,7 @@ import {
 import { MemoryMarkdown } from "./_components/memory-markdown";
 import { MemoryGraphView } from "./_components/memory-graph";
 import { KIND_DOT_BG, KIND_SINGULAR } from "./_components/memory-kinds";
+import { filterHebrew } from "@/lib/search/hebrew";
 
 type PageDetail = {
   page: MemoryPage;
@@ -106,8 +107,7 @@ const MemoryWorkspace = () => {
 
   const existing = useMemo(() => new Set(pages.map((page) => page.slug)), [pages]);
   const groups = useMemo(() => {
-    const needle = filter.trim().toLowerCase();
-    const visible = pages.filter((page) => !needle || [page.title, ...page.aliases].some((name) => name.toLowerCase().includes(needle)));
+    const visible = filterHebrew(pages, filter, (page) => [page.title, ...page.aliases]);
     return MEMORY_KINDS.map((kind) => ({
       kind,
       pages: visible.filter((page) => page.kind === kind).sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.title.localeCompare(b.title, "he")),

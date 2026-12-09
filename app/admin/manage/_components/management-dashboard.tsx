@@ -43,6 +43,7 @@ import { PipelinePresetsManagement } from "./pipeline-presets-management";
 import { PipelinePresetEditDialog } from "./pipeline-preset-edit-dialog";
 import { AdminLayout } from "../../_components/admin-layout";
 import { AdminPageHeader, MobileBottomBar } from "../../_components/admin-page-header";
+import { filterHebrew } from "@/lib/search/hebrew";
 
 type ActiveTab = "workers" | "stations" | "presets";
 
@@ -220,8 +221,7 @@ export const ManagementDashboard = () => {
       result = result.filter((p) => p.steps.some((s) => s.station_id === stationFilterForPresets));
     }
     if (search.trim()) {
-      const searchLower = search.toLowerCase();
-      result = result.filter((p) => p.name.toLowerCase().includes(searchLower));
+      result = filterHebrew(result, search, (p) => p.name);
     }
     return result;
   }, [pipelinePresets, stationFilterForPresets, search]);

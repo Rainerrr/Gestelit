@@ -1,4 +1,5 @@
 import { createServiceSupabase } from "@/lib/supabase/client";
+import { filterHebrew } from "@/lib/search/hebrew";
 import { ForbiddenError, NotFoundError } from "@/lib/auth/permissions";
 import type { Worker } from "@/lib/types";
 
@@ -191,9 +192,10 @@ export async function listAdminChatThreads(options?: {
   }
 
   let threads = await enrichThreadsWithUnread((data ?? []) as ThreadRow[], ADMIN_READER_KEY);
-  const q = options?.q?.trim().toLowerCase();
+  const q = options?.q?.trim();
   if (q) {
-    threads = threads.filter((thread) => {
+    // Hebrew-tolerant (lib/search/hebrew.ts): plain matches first, then spelling variants.
+    threads = filterHebrew(threads, q, (thread) => {
       const snapshot = thread.context_snapshot;
       return [
         thread.subject,
@@ -204,9 +206,7 @@ export async function listAdminChatThreads(options?: {
         snapshot.stationCode,
         snapshot.jobNumber,
         snapshot.jobItemName,
-      ]
-        .filter(Boolean)
-        .some((value) => String(value).toLowerCase().includes(q));
+      ].map((value) => (value == null ? "" : String(value)));
     });
   }
   if (options?.unreadOnly) {

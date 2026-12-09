@@ -4,6 +4,7 @@ import {
   validateUniqueLabels,
 } from "@/lib/data/station-reasons";
 import { createServiceSupabase } from "@/lib/supabase/client";
+import { buildHeSearchTerms, heTieredSearch } from "@/lib/search/hebrew";
 import type {
   Station,
   StationChecklistItem,
@@ -205,35 +206,37 @@ export async function fetchAllWorkers(options?: {
   startsWith?: string;
 }): Promise<WorkerWithStats[]> {
   const supabase = createServiceSupabase();
-  let query = supabase
-    .from("workers")
-    .select(
-      "id, worker_code, full_name, role, department, is_active, created_at, updated_at, worker_stations(count), sessions(count)",
-    )
-    .order("full_name", { ascending: true });
+  const build = () => {
+    let query = supabase
+      .from("workers")
+      .select(
+        "id, worker_code, full_name, role, department, is_active, created_at, updated_at, worker_stations(count), sessions(count)",
+      )
+      .order("full_name", { ascending: true });
 
-  if (options?.department) {
-    query = query.eq("department", options.department);
-  }
-
-  if (options?.search) {
-    const term = options.search.trim();
-    if (term.length > 0) {
-      query = query.or(`full_name.ilike.%${term}%,worker_code.ilike.%${term}%`);
+    if (options?.department) {
+      query = query.eq("department", options.department);
     }
+
+    if (options?.startsWith) {
+      query = query.ilike("full_name", `${options.startsWith}%`);
+    }
+    return query;
+  };
+
+  // Hebrew-tolerant name search (lib/search/hebrew.ts): plain matches first, then spelling-variant matches.
+  const term = options?.search?.trim() ?? "";
+  let rows: WorkerRow[] = [];
+  try {
+    ({ rows } = await heTieredSearch<WorkerRow, ReturnType<typeof build>>({
+      build,
+      spec: { pattern: term ? `%${term}%` : null, ilike: ["full_name", "worker_code"], keyed: ["full_name"] },
+      terms: buildHeSearchTerms(term),
+      limit: 1000, // the API row cap the list always had
+    }));
+  } catch (error) {
+    throwAdminError("UNKNOWN_ERROR", 500, error instanceof Error ? error.message : String(error));
   }
-
-  if (options?.startsWith) {
-    query = query.ilike("full_name", `${options.startsWith}%`);
-  }
-
-  const { data, error } = await query;
-
-  if (error) {
-    throwAdminError("UNKNOWN_ERROR", 500, error.message);
-  }
-
-  const rows = (data as WorkerRow[]) ?? [];
 
   return rows.map((row) => ({
     worker: {
@@ -257,35 +260,37 @@ export async function fetchAllStations(options?: {
   startsWith?: string;
 }): Promise<StationWithStats[]> {
   const supabase = createServiceSupabase();
-  let query = supabase
-    .from("stations")
-    .select(
-      "id, name, code, station_type, is_active, start_checklist, end_checklist, station_reasons, maintenance_enabled, maintenance_services, rated_units_per_hour, created_at, updated_at, worker_stations(count), sessions(count)",
-    )
-    .order("name", { ascending: true });
+  const build = () => {
+    let query = supabase
+      .from("stations")
+      .select(
+        "id, name, code, station_type, is_active, start_checklist, end_checklist, station_reasons, maintenance_enabled, maintenance_services, rated_units_per_hour, created_at, updated_at, worker_stations(count), sessions(count)",
+      )
+      .order("name", { ascending: true });
 
-  if (options?.stationType) {
-    query = query.eq("station_type", options.stationType);
-  }
-
-  if (options?.search) {
-    const term = options.search.trim();
-    if (term.length > 0) {
-      query = query.or(`name.ilike.%${term}%,code.ilike.%${term}%`);
+    if (options?.stationType) {
+      query = query.eq("station_type", options.stationType);
     }
+
+    if (options?.startsWith) {
+      query = query.ilike("name", `${options.startsWith}%`);
+    }
+    return query;
+  };
+
+  // Hebrew-tolerant name search (lib/search/hebrew.ts): plain matches first, then spelling-variant matches.
+  const term = options?.search?.trim() ?? "";
+  let rows: StationRow[] = [];
+  try {
+    ({ rows } = await heTieredSearch<StationRow, ReturnType<typeof build>>({
+      build,
+      spec: { pattern: term ? `%${term}%` : null, ilike: ["name", "code"], keyed: ["name"] },
+      terms: buildHeSearchTerms(term),
+      limit: 1000, // the API row cap the list always had
+    }));
+  } catch (error) {
+    throwAdminError("UNKNOWN_ERROR", 500, error instanceof Error ? error.message : String(error));
   }
-
-  if (options?.startsWith) {
-    query = query.ilike("name", `${options.startsWith}%`);
-  }
-
-  const { data, error } = await query;
-
-  if (error) {
-    throwAdminError("UNKNOWN_ERROR", 500, error.message);
-  }
-
-  const rows = (data as StationRow[]) ?? [];
 
   return rows.map((row) => ({
     station: {

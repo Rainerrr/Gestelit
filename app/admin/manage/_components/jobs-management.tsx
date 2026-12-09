@@ -42,6 +42,7 @@ import {
 import { JobReleaseControls, JobStatusMarkers } from "@/components/admin/job-release-status";
 import { differenceInDays, format } from "date-fns";
 import { he } from "date-fns/locale";
+import { filterHebrew } from "@/lib/search/hebrew";
 
 type JobsManagementProps = {
   jobs: JobWithStats[];
@@ -230,12 +231,7 @@ export const JobsManagement = ({
 
     // Apply search filter
     if (filters.search) {
-      const searchLower = filters.search.toLowerCase();
-      filtered = filtered.filter(
-        (j) =>
-          j.job.job_number.toLowerCase().includes(searchLower) ||
-          (j.job.customer_name?.toLowerCase().includes(searchLower) ?? false)
-      );
+      filtered = filterHebrew(filtered, filters.search, (j) => [j.job.job_number, j.job.customer_name]);
     }
 
     // Apply job item name filter

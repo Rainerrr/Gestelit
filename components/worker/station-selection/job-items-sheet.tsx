@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "@/hooks/useTranslation";
+import { filterHebrew } from "@/lib/search/hebrew";
 
 // ============================================
 // TYPES
@@ -231,13 +232,7 @@ export function JobItemsSheet({
   const filteredJobItems = useMemo(() => {
     if (!searchQuery.trim()) return sortedJobItems;
 
-    const query = searchQuery.toLowerCase();
-    return sortedJobItems.filter(
-      (item) =>
-        item.jobNumber.toLowerCase().includes(query) ||
-        (item.customerName?.toLowerCase().includes(query) ?? false) ||
-        item.name.toLowerCase().includes(query)
-    );
+    return filterHebrew(sortedJobItems, searchQuery, (item) => [item.jobNumber, item.customerName, item.name]);
   }, [sortedJobItems, searchQuery]);
 
   const availableCount = jobItems.length;

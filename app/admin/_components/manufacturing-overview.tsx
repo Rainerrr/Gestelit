@@ -26,6 +26,7 @@ import type { BinaDueDateChange } from "@/lib/data/bina-date-change";
 import { AdminLayout } from "./admin-layout";
 import { ActiveReportsWidget } from "./active-reports-widget";
 import { ActiveSessionsTable } from "./active-sessions-table";
+import { matchesHebrew } from "@/lib/search/hebrew";
 
 const number = (value: number) => value.toLocaleString("he-IL");
 type Filter = "all" | "overdue" | "waiting" | "setup";
@@ -100,9 +101,7 @@ export function ManufacturingOverview({
     if (filter === "waiting" && (row.activeSessionCount > 0 || row.completed))
       return false;
     if (filter === "setup" && !row.needsSetup) return false;
-    return `${row.job.job_number} ${row.job.customer_name ?? ""} ${row.job.description ?? ""}`
-      .toLocaleLowerCase()
-      .includes(search.trim().toLocaleLowerCase());
+    return [row.job.job_number, row.job.customer_name, row.job.description].some((text) => matchesHebrew(text, search));
   });
   const dateChangedJobIds = useMemo(
     () => new Set((data?.binaDateChanges ?? []).map((change) => change.jobId)),

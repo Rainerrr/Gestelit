@@ -1,3 +1,4 @@
+import { HE_MIN_KEY_LENGTH, heSearchKey } from "@/lib/search/hebrew";
 /**
  * Per-user AI memory: the pure part (no database, safe in the browser).
  *
@@ -194,7 +195,39 @@ export const isNamedIn = (name: string, text: string): boolean => {
     return new RegExp(`(?<![\\p{L}\\p{N}])${clean}(?![\\p{L}\\p{N}])`, "u").test(haystack);
   }
   const prefix = /[א-ת]/.test(clean) ? `[${HE_PREFIX}]{0,2}` : "";
-  return new RegExp(`(?<![\\p{L}\\p{N}])${prefix}${escapeRegExp(clean)}(?![\\p{L}\\p{N}])`, "u").test(haystack);
+  if (new RegExp(`(?<![\\p{L}\\p{N}])${prefix}${escapeRegExp(clean)}(?![\\p{L}\\p{N}])`, "u").test(haystack)) return true;
+  return isNamedInTolerant(clean, haystack);
+};
+
+/** Longest run of words a name may span in the text ("נוף ירוק" written as one word or with a hyphen). */
+const MAX_NAME_WORDS = 6;
+/** A tolerant key shorter than this is too ambiguous to match a name ("נוי" → "נ"). */
+const MIN_NAMED_KEY = 3;
+
+/**
+ * Hebrew-tolerant whole-word match (lib/search/hebrew.ts key): full/defective spelling, final letters and
+ * punctuation ("תאטרון הבימה" names the page "תיאטרון הבמה"; "נוף-ירוק" names "נוף ירוק"). The name must still
+ * cover whole words of the text; the first word may carry up to two Hebrew prefix letters ("לתאטרון").
+ */
+const isNamedInTolerant = (name: string, haystack: string): boolean => {
+  const target = heSearchKey(name);
+  if (target.length < MIN_NAMED_KEY) return false;
+  const words = haystack.split(/[^\p{L}\p{N}'"׳״`]+/u).filter(Boolean);
+  for (let start = 0; start < words.length; start += 1) {
+    const first = words[start];
+    const heads = [first];
+    for (let cut = 1; cut <= 2 && cut < first.length && HE_PREFIX.includes(first[cut - 1]); cut += 1) heads.push(first.slice(cut));
+    for (const head of heads) {
+      let key = heSearchKey(head);
+      if (key === target) return true;
+      for (let end = start + 1; end < Math.min(words.length, start + MAX_NAME_WORDS); end += 1) {
+        key += heSearchKey(words[end]);
+        if (key === target) return true;
+        if (key.length >= target.length) break;
+      }
+    }
+  }
+  return false;
 };
 
 /** What a page answers to: its title, its other names and the code in its ref ("customer:1234" → "1234"). */
@@ -207,14 +240,24 @@ export const pageNames = (page: Pick<MemoryPageIndex, "title" | "aliases" | "ref
 export const searchPages = (pages: Array<Pick<MemoryPage, "id" | "title" | "kind" | "body" | "aliases">>, query: string, limit = 8) => {
   const words = Array.from(new Set((fold(query ?? "").match(/[\p{L}\p{N}']{2,}/gu) ?? []).slice(0, 8)));
   if (!words.length) return [];
+  // Hebrew-tolerant fallback per word (lib/search/hebrew.ts): a plain hit counts as before; otherwise the word's
+  // spelling-tolerant key ("הבימה" ~ "הבמה") counts, when the key is long enough to be meaningful.
+  const keys = words.map((word) => { const key = heSearchKey(word); return key.length >= HE_MIN_KEY_LENGTH ? key : null; });
+  const hit = (text: string, textKey: string, index: number) => text.includes(words[index]) || (keys[index] !== null && textKey.includes(keys[index]!));
   const scored = pages.flatMap((page) => {
     const title = fold([page.title, ...(page.aliases ?? [])].join(" "));
+    const titleKey = heSearchKey(title);
     const body = fold(page.body ?? "");
-    const score = words.reduce((sum, word) => sum + (title.includes(word) ? 3 : 0) + body.split(word).length - 1, 0);
+    const bodyKey = heSearchKey(body);
+    const score = words.reduce((sum, word, index) => {
+      const plain = body.split(word).length - 1;
+      const tolerant = plain === 0 && keys[index] !== null ? bodyKey.split(keys[index]!).length - 1 : 0;
+      return sum + (hit(title, titleKey, index) ? 3 : 0) + plain + tolerant;
+    }, 0);
     if (!score) return [];
     const lines = (page.body ?? "")
       .split("\n")
-      .filter((line) => words.some((word) => fold(line).includes(word)))
+      .filter((line) => words.some((_, index) => { const folded = fold(line); return hit(folded, heSearchKey(folded), index); }))
       .map((line) => line.trim())
       .slice(0, 4);
     return [{ score, page: { id: page.id, title: page.title, kind: page.kind, lines } }];
@@ -291,6 +334,8 @@ export const planContext = (
   const fromScreen = screenNames(input.screen);
   const text = [input.text ?? "", ...fromScreen].join("\n");
   const exact = new Set([...fromScreen, ...refCodes].map((name) => fold(normalizeTitle(name))));
+  // Same names compared by the Hebrew-tolerant key (screen "תאטרון הבימה" = page "תיאטרון הבמה").
+  const exactKeys = new Set([...exact].map((name) => heSearchKey(name)).filter((key) => key.length >= MIN_NAMED_KEY));
   const pinned = pages
     .filter((page) => page.pinned || page.kind === "about_me")
     .sort((a, b) => Number(b.kind === "about_me") - Number(a.kind === "about_me") || newestFirst(a, b));
@@ -300,7 +345,7 @@ export const planContext = (
     .filter(
       (page) =>
         (page.ref && refs.has(page.ref)) ||
-        pageNames(page).some((name) => exact.has(fold(normalizeTitle(name))) || isNamedIn(name, text)),
+        pageNames(page).some((name) => exact.has(fold(normalizeTitle(name))) || exactKeys.has(heSearchKey(fold(normalizeTitle(name)))) || isNamedIn(name, text)),
     )
     .sort(newestFirst)
     .slice(0, 4);

@@ -2,6 +2,7 @@ import { BINA_OPERATIONAL_START } from "@/lib/bina/operational-scope";
 import {fetchProcurementAnalysis,procurementSearchFeedback} from "@/lib/data/operations";
 import {fetchMaintenanceStations} from "@/lib/data/maintenance";
 import {createServiceSupabase} from "@/lib/supabase/client";
+import { filterHebrew } from "@/lib/search/hebrew";
 import { fetchActiveJobsWithProgress } from "@/lib/data/admin-dashboard";
 import { fetchBinaWeekly } from "@/lib/data/bina-weekly";
 import { buildOverview, israelDate } from "@/lib/manufacturing/overview";
@@ -600,7 +601,7 @@ export async function runAiTool(name: string, args: ToolArgs): Promise<AiToolRes
       // Literal substring matching is applied after a bounded retrieval; never interpolate model text into PostgREST filter syntax.
       const [tasks,capabilities,maintenance]=await Promise.all([taskQuery.order("updated_at",{ascending:false}).limit(500),db.from("supplier_capabilities").select("supplier_code,service_name,unit,unit_price,currency,valid_from,valid_until,notes").eq("is_active",true).limit(100),fetchMaintenanceStations()]);
       if(tasks.error||capabilities.error)throw Error("OPERATIONS_UNAVAILABLE");
-      return {name,data:sanitizeToolText({tasks:(tasks.data??[]).filter(task=>!search||`${task.title} ${task.owner_name} ${task.description}`.toLocaleLowerCase().includes(search.toLocaleLowerCase())).slice(0,100).map(task=>({...task,status_label:({open:"פתוח",in_progress:"בטיפול",done:"הושלם",cancelled:"בוטל"} as Record<string,string>)[task.status]})),taskSearch:search,taskSourceTruncated:(tasks.data?.length??0)>=500,capabilities:capabilities.data,maintenance,limit:100,coverage:"current_application_records; tasks searched within latest 500 updated records, output limited to 100; capability list limited to 100; not guaranteed complete"}),rowCount:(tasks.data?.length??0)+(capabilities.data?.length??0)+maintenance.length,sources:["operations_tasks","supplier_capabilities","stations"],freshness:null};
+      return {name,data:sanitizeToolText({tasks:filterHebrew(tasks.data??[],search,task=>[task.title,task.owner_name,task.description]).slice(0,100).map(task=>({...task,status_label:({open:"פתוח",in_progress:"בטיפול",done:"הושלם",cancelled:"בוטל"} as Record<string,string>)[task.status]})),taskSearch:search,taskSourceTruncated:(tasks.data?.length??0)>=500,capabilities:capabilities.data,maintenance,limit:100,coverage:"current_application_records; tasks searched within latest 500 updated records, output limited to 100; capability list limited to 100; not guaranteed complete"}),rowCount:(tasks.data?.length??0)+(capabilities.data?.length??0)+maintenance.length,sources:["operations_tasks","supplier_capabilities","stations"],freshness:null};
     }
     case "get_bina_weekly_snapshot": {
       const snapshot = await fetchBinaWeekly(stringArg(args, "start"));
@@ -608,8 +609,9 @@ export async function runAiTool(name: string, args: ToolArgs): Promise<AiToolRes
     }
     case "get_gestelit_manufacturing_overview": {
       const snapshot = buildOverview(await fetchActiveJobsWithProgress({ includeWaiting: true }), israelDate());
-      const search = (stringArg(args, "search") ?? "").trim().toLocaleLowerCase();
-      const matching = snapshot.rows.filter(row => `${row.job.job_number} ${row.job.customer_name ?? ""}`.toLocaleLowerCase().includes(search));
+      const search = (stringArg(args, "search") ?? "").trim();
+      // Hebrew-tolerant: plain matches first, then spelling variants (lib/search/hebrew.ts).
+      const matching = filterHebrew(snapshot.rows, search, row => [row.job.job_number, row.job.customer_name]);
       const selected = matching.slice(0, limit);
       const fetchedAt = new Date().toISOString();
       const rows = selected.map(row => ({

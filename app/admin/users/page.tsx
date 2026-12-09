@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { usePortal } from "@/contexts/PortalContext";
 import { roleLabels, type PortalRole } from "@/lib/auth/portal-policy";
+import { filterHebrew } from "@/lib/search/hebrew";
 type User = {
   id?: string;
   email: string;
@@ -318,12 +319,7 @@ export default function UsersPage() {
             </p>
           ) : (
             <div className="divide-y">
-              {users
-                .filter((u) =>
-                  (u.full_name + u.email)
-                    .toLowerCase()
-                    .includes(search.toLowerCase()),
-                )
+              {filterHebrew(users, search, (u) => [u.full_name, u.email])
                 .map((u) => (
                   <article
                     key={u.id}

@@ -1,4 +1,5 @@
 import { createServiceSupabase } from "@/lib/supabase/client";
+import { heSearchKey } from "@/lib/search/hebrew";
 
 export const BINA_CLIENT_AREA_OPTIONS = [
   { code: "02", label: "ירושלים" },
@@ -145,6 +146,10 @@ export function isLikelySameClientName(left: string, right: string) {
   const normalizedRight = comparableClientName(right);
   if (Math.min(normalizedLeft.length, normalizedRight.length) < 4) return false;
   if (normalizedLeft.includes(normalizedRight) || normalizedRight.includes(normalizedLeft)) return true;
+  // Full vs defective Hebrew spelling ("תיאטרון הבימה" / "תאטרון הבמה") is the same client name.
+  const keyLeft = heSearchKey(normalizedLeft);
+  const keyRight = heSearchKey(normalizedRight);
+  if (Math.min(keyLeft.length, keyRight.length) >= 3 && (keyLeft.includes(keyRight) || keyRight.includes(keyLeft))) return true;
   const distance = editDistance(normalizedLeft, normalizedRight);
   return distance <= Math.max(1, Math.floor(Math.max(normalizedLeft.length, normalizedRight.length) * 0.18));
 }

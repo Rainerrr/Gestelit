@@ -17,7 +17,7 @@ vi.mock("@/lib/supabase/client", () => ({
       const query: Record<string, unknown> = {
         then: (resolve: (value: unknown) => unknown) => Promise.resolve(resolve({ data: mocks.rows, error: null })),
       };
-      for (const method of ["select", "eq", "or", "order", "limit"])
+      for (const method of ["select", "eq", "or", "order", "limit", "range"])
         query[method] = (...args: unknown[]) => { mocks.calls.push([method, ...args]); return query; };
       return query;
     },
@@ -49,6 +49,10 @@ describe("GET /api/sales/jobs (S1/N2 scope)", () => {
     expect(eqCalls()).toContainEqual(["eq", "account_manager_sales_user_id", "rep-a"]);
     expect(eqCalls()).toContainEqual(["eq", "is_open", true]);
     expect(mocks.calls.find((call) => call[0] === "or")?.[1]).toContain("customer_name.ilike.%הבימה%");
+    // No plain match: the Hebrew-tolerant key tier runs next ("הבימה" → key "הבמה"), excluding the plain rows.
+    const ors = mocks.calls.filter((call) => call[0] === "or").map((call) => String(call[1]));
+    expect(ors).toContain("customer_name_search_key.like.%הבמה%,title_search_key.like.%הבמה%");
+    expect(ors).toContain("customer_name.is.null,customer_name.not.ilike.%הבימה%");
   });
 
   it("finds a job by pk\"a number within the rep's customers", async () => {
