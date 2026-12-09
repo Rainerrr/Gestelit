@@ -1,10 +1,8 @@
 "use client";
-import { useState } from "react";
-import { ClipboardCheck } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { InlineError, SkeletonRows } from "@/components/kit/data/states";
+import { StatusMark } from "@/components/kit/data/status-mark";
+import { useJson } from "./use-json";
 import { hebrewDate, hebrewDateRange, hebrewTimestamp } from "@/lib/format/hebrew";
-import { cn } from "@/lib/utils";
 import type { ProcurementCheckGrain, ProcurementCheckMeasure } from "@/lib/data/operations";
 
 type CheckResponse = { from: string; to: string; search: string; grains: ProcurementCheckGrain[] };
@@ -17,10 +15,11 @@ const grainNotes: Record<string, string> = {
   supplier_commitment_line: "שורות ספק נוספות מ-BINA. המשמעות והעמודות עוד לא אומתו, ולכן הן נספרות בלבד.",
   purchase_order_line: "הזמנות רכש עדיין לא מסונכרנות מ-BINA.",
 };
-const statusDot: Record<ProcurementCheckGrain["status"], { className: string; label: string }> = {
-  synced: { className: "bg-emerald-600", label: "מסונכרן" },
-  synced_unmapped: { className: "bg-amber-500", label: "מסונכרן, עמודות לא מזוהות" },
-  not_synced: { className: "bg-muted-foreground/50", label: "לא מסונכרן" },
+// Exceptions only (R4): a fully synced grain shows no status word.
+const statusWord: Record<ProcurementCheckGrain["status"], { tone: "due" | "muted" | null; label: string }> = {
+  synced: { tone: null, label: "מסונכרן" },
+  synced_unmapped: { tone: "due", label: "עמודות לא מזוהות" },
+  not_synced: { tone: "muted", label: "לא מסונכרן" },
 };
 const fields: Array<[keyof ProcurementCheckGrain["missing"], string]> = [
   ["unit", "ללא יחידה"],
@@ -48,9 +47,9 @@ export function dateRangeLabel(grain: ProcurementCheckGrain) {
 export function ProcurementDataCheckTable({ check }: { check: CheckResponse }) {
   return (
     <div className="min-w-0 space-y-3">
-      <div className="overflow-x-auto rounded-md border">
-        <table className="w-full min-w-[860px] text-right text-sm">
-          <thead className="bg-muted/40 text-xs text-muted-foreground">
+      <div className="overflow-x-auto rounded-lg border">
+        <table className="w-full min-w-[860px] text-right text-[13px]">
+          <thead className="bg-sunken text-[12px] text-muted-foreground">
             <tr>
               <th className="p-2.5 font-medium">סוג נתון</th>
               <th className="p-2.5 font-medium">שורות</th>
@@ -64,14 +63,13 @@ export function ProcurementDataCheckTable({ check }: { check: CheckResponse }) {
             {check.grains.map((grain) => (
               <tr key={grain.grain} className="border-t align-top">
                 <td className="p-2.5">
-                  <span className="flex items-center gap-2 font-medium">
-                    <span aria-hidden className={cn("h-2 w-2 shrink-0 rounded-full", statusDot[grain.status].className)} />
+                  <span className="flex flex-wrap items-center gap-2 font-medium">
                     {grain.grainLabel}
+                    {statusWord[grain.status].tone ? <StatusMark text={statusWord[grain.status].label} tone={statusWord[grain.status].tone ?? "muted"} /> : null}
                   </span>
-                  <span className="sr-only">{statusDot[grain.status].label}</span>
                   <p className="mt-1 max-w-[260px] text-xs leading-5 text-muted-foreground">{grainNotes[grain.grain] ?? ""}</p>
                 </td>
-                <td className="p-2.5"><bdi>{grain.rows == null ? "—" : number(grain.rows)}</bdi>{grain.status !== "synced" && grain.rows != null && <p className="text-xs text-muted-foreground">כל השורות המסונכרנות</p>}</td>
+                <td className="p-2.5"><bdi className="num">{grain.rows == null ? "—" : number(grain.rows)}</bdi>{grain.status !== "synced" && grain.rows != null && <p className="text-xs text-muted-foreground">כל השורות המסונכרנות</p>}</td>
                 <td className="whitespace-nowrap p-2.5">{dateRangeLabel(grain)}{grain.dateFilterApplied && !!grain.undatedRows && <p className="text-xs text-muted-foreground"><bdi>{number(grain.undatedRows)}</bdi> שורות ללא תאריך מחוץ לטווח</p>}</td>
                 {fields.map(([key]) => <td key={key} className="whitespace-nowrap p-2.5"><bdi>{measureLabel(grain.missing?.[key])}</bdi></td>)}
                 <td className="whitespace-nowrap p-2.5">{hebrewTimestamp(grain.latestSync) ?? "—"}</td>
@@ -88,42 +86,18 @@ export function ProcurementDataCheckTable({ check }: { check: CheckResponse }) {
   );
 }
 
-export function ProcurementDataCheckButton({ from, to, search }: { from: string; to: string; search: string }) {
-  const [open, setOpen] = useState(false);
-  const [check, setCheck] = useState<CheckResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const handleOpen = async () => {
-    setOpen(true); setBusy(true); setError(null);
-    try {
-      const response = await fetch(`/api/admin/operations?${new URLSearchParams({ view: "procurement-check", from, to, search })}`);
-      if (!response.ok) throw Error();
-      setCheck(await response.json());
-    } catch {
-      setError("לא הצלחנו להריץ את הבדיקה. בדקו את התאריכים ונסו שוב.");
-    } finally {
-      setBusy(false);
-    }
-  };
+/** The admin-only "טכני" drawer body (spec §5.12: the matrix leaves the main flow). Loads on open, GET only. */
+export function ProcurementDataCheckPanel({ from, to, search }: { from: string; to: string; search: string }) {
+  const url = `/api/admin/operations?${new URLSearchParams({ view: "procurement-check", from, to, search })}`;
+  const { data, loading, error, retry } = useJson<CheckResponse>(url, { errorText: "לא הצלחנו להריץ את הבדיקה." });
   return (
-    <>
-      <Button type="button" variant="outline" className="gap-2" onClick={() => void handleOpen()}>
-        <ClipboardCheck size={16} aria-hidden />
-        בדיקת נתוני רכש
-      </Button>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-[min(1100px,calc(100vw-32px))] sm:max-w-[min(1100px,calc(100vw-32px))] lg:max-w-[min(1100px,calc(100vw-32px))]" dir="rtl">
-          <DialogHeader>
-            <DialogTitle>בדיקת נתוני רכש</DialogTitle>
-            <DialogDescription>
-              {hebrewDateRange(from, to)}{search ? ` · חיפוש: ${search} (פריט וספק בחשבוניות ובבקשות, שם ספק בתעודות קליטה)` : ""}
-            </DialogDescription>
-          </DialogHeader>
-          {busy && <p role="status" className="text-sm text-muted-foreground">בודק נתונים…</p>}
-          {error && <p role="alert" className="text-sm">{error}</p>}
-          {check && !busy && <ProcurementDataCheckTable check={check} />}
-        </DialogContent>
-      </Dialog>
-    </>
+    <div className="space-y-3">
+      <p className="text-[13px] text-muted-foreground">
+        {hebrewDateRange(from, to)}{search ? ` · חיפוש: ${search}` : ""}
+      </p>
+      {loading ? <SkeletonRows count={6} variant="compact" /> : null}
+      {error ? <InlineError text={error} onRetry={retry} /> : null}
+      {data ? <ProcurementDataCheckTable check={data} /> : null}
+    </div>
   );
 }

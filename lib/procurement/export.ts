@@ -1,96 +1,251 @@
-import ExcelJS from "exceljs";
-import type { ProcurementInvoiceLines } from "@/lib/data/operations";
-import { hebrewQuarterLabel, israelInvoiceDate } from "@/lib/procurement/quarter";
+import type ExcelJS from "exceljs";
+import type { XlsxCellValue, XlsxColumn, XlsxDetails, XlsxSheet, XlsxWorkbookSpec } from "@/lib/export/xlsx";
+import {
+  CURRENCY_WORDS,
+  SUPPLIER_TYPE_LABELS,
+  isKnownCurrency,
+  itemsFromServer,
+  quarterLong,
+  quarterPivot,
+  quartersInRange,
+  single,
+  suppliersFromServer,
+  type ItemAgg,
+  type MatchedLine,
+  type ProcurementLine,
+  type QuarterPivotRow,
+  type ServerItemRow,
+  type ServerQuarterRow,
+  type ServerSupplierRow,
+  type SupplierAgg,
+} from "@/lib/procurement/ledger";
+import { originRegionLabels } from "@/lib/procurement/supplier-roles";
 
-type Row = Record<string, unknown>;
+/**
+ * The procurement workbook (admin spec §3.7, §5.12): one spec builder for the page export (built in the browser
+ * from exactly the rows on screen) and the server route (GET /api/admin/operations?view=procurement&export=xlsx).
+ * Sheet order: פירוט שורות → סיכום לפי ספק → סיכום לפי פריט → סיכום רבעוני → פרטים. Row 1 is always the header;
+ * real dates, typed money and unit prices, SUBTOTAL totals only where one currency / one unit, enums in Hebrew,
+ * no internal or ISO timestamp columns. Client-safe: exceljs is loaded lazily by buildProcurementWorkbook only.
+ */
+
+const ROLE_LABELS: Record<string, string> = { ...SUPPLIER_TYPE_LABELS };
+const ORIGIN_LABELS: Record<string, string> = { ...originRegionLabels };
+
+/** Money columns: typed in the one currency all rows share; otherwise a plain decimal next to a currency column. */
+function moneyColumn(key: string, label: string, currency: string | null, options: { unitPrice?: boolean; sum?: boolean } = {}): XlsxColumn {
+  if (currency && isKnownCurrency(currency))
+    return { key, label, type: options.unitPrice ? "unit_price" : "money", currency, sum: options.sum };
+  return { key, label, type: "decimal", sum: false };
+}
+
+const currencyColumn: XlsxColumn = { key: "currency", label: "מטבע", type: "text", labels: CURRENCY_WORDS };
+
+/** פירוט שורות: exactly the lines given (the page passes its filtered rows). */
+export function procurementLinesSheet(lines: Array<ProcurementLine | MatchedLine>): XlsxSheet {
+  const currency = single(lines, (line) => line.currency);
+  const unit = single(lines, (line) => line.unit);
+  const columns: XlsxColumn[] = [
+    { key: "invoice_at", label: "תאריך חשבונית", type: "date" },
+    { key: "invoice_no", label: "מספר חשבונית", type: "id" },
+    { key: "supplier_code", label: "קוד ספק", type: "id" },
+    { key: "supplier_name", label: "ספק", type: "text" },
+    { key: "item_code", label: "קוד פריט", type: "id" },
+    { key: "item_name", label: "תיאור פריט", type: "text" },
+    // R7: one total only when every line has the same (known) unit.
+    { key: "quantity", label: unit ? `כמות (${unit})` : "כמות", type: "decimal", sum: Boolean(unit) },
+    { key: "unit", label: "יחידה", type: "text" },
+    moneyColumn("unit_price", "מחיר ליחידה", currency, { unitPrice: true }),
+    moneyColumn("line_amount", "סכום שורה", currency, { sum: true }),
+    ...(currency && isKnownCurrency(currency) ? [] : [currencyColumn]),
+    { key: "note", label: "הערה", type: "text" },
+  ];
+  const rows = lines.map((line) => {
+    const notes = [
+      line.unit ? null : "ללא יחידה",
+      isKnownCurrency(line.currency) ? null : "מטבע לא ידוע",
+      "supplierOnly" in line && line.supplierOnly ? "התאמה לפי ספק" : null,
+    ].filter(Boolean);
+    return {
+      invoice_at: line.invoice_at,
+      invoice_no: line.invoice_no,
+      supplier_code: line.supplier_code,
+      supplier_name: line.supplier_name,
+      item_code: line.item_code,
+      item_name: line.item_name,
+      quantity: line.quantity,
+      unit: line.unit,
+      unit_price: line.unit_price,
+      line_amount: line.line_amount,
+      currency: line.currency,
+      note: notes.join(" · ") || null,
+    } satisfies Record<string, XlsxCellValue>;
+  });
+  return { name: "פירוט שורות", columns, rows };
+}
+
+/** סיכום לפי ספק: ILS amounts (other currencies in their own text column, never added). */
+export function supplierSummarySheet(rows: SupplierAgg[]): XlsxSheet {
+  const hasOther = rows.some((row) => row.other.length > 0);
+  return {
+    name: "סיכום לפי ספק",
+    columns: [
+      { key: "supplier_name", label: "ספק", type: "text" },
+      { key: "supplier_code", label: "קוד ספק", type: "id" },
+      { key: "role", label: "סוג", type: "text", labels: ROLE_LABELS },
+      { key: "origin", label: "מקור", type: "text", labels: ORIGIN_LABELS },
+      { key: "invoices", label: "חשבוניות", type: "integer", sum: true },
+      { key: "lines", label: "שורות", type: "integer", sum: true },
+      { key: "amount", label: "סכום", type: "money", currency: "ILS", sum: true },
+      { key: "share", label: "% מהרכש", type: "percent" },
+      { key: "lastInvoice", label: "חשבונית אחרונה", type: "date" },
+      ...(hasOther ? [{ key: "other", label: "במטבע אחר", type: "text" } as XlsxColumn] : []),
+    ],
+    rows: rows.map((row) => ({
+      supplier_name: row.supplier_name,
+      supplier_code: row.supplier_code,
+      role: row.role ?? "unassigned",
+      origin: row.origin,
+      invoices: row.invoices,
+      lines: row.lines,
+      amount: row.amount,
+      share: row.share === null ? null : row.share / 100,
+      lastInvoice: row.lastInvoice,
+      other: row.other.map((total) => `${total.amount.toFixed(2)} ${CURRENCY_WORDS[total.currency] ?? total.currency}`).join(" · ") || null,
+    })),
+  };
+}
+
+/** סיכום לפי פריט: no quantity total (units differ between items). */
+export function itemSummarySheet(rows: ItemAgg[]): XlsxSheet {
+  const currency = single(rows, (row) => row.currency);
+  return {
+    name: "סיכום לפי פריט",
+    columns: [
+      { key: "item_code", label: "קוד פריט", type: "id" },
+      { key: "item_name", label: "פריט", type: "text" },
+      { key: "unit", label: "יחידה", type: "text" },
+      { key: "lines", label: "שורות", type: "integer", sum: true },
+      { key: "suppliers", label: "ספקים", type: "integer" },
+      { key: "quantity", label: "כמות", type: "decimal" },
+      moneyColumn("avgPrice", "מחיר ממוצע משוקלל", currency, { unitPrice: true }),
+      moneyColumn("lastPrice", "מחיר אחרון", currency, { unitPrice: true }),
+      { key: "lastDate", label: "תאריך המחיר האחרון", type: "date" },
+      moneyColumn("amount", "סכום", currency, { sum: true }),
+      ...(currency && isKnownCurrency(currency) ? [] : [currencyColumn]),
+    ],
+    rows: rows.map((row) => ({
+      item_code: row.item_code, item_name: row.item_name, unit: row.unit, lines: row.lines, suppliers: row.suppliers,
+      quantity: row.quantity, avgPrice: row.avgPrice, lastPrice: row.lastPrice, lastDate: row.lastDate, amount: row.amount, currency: row.currency,
+    })),
+  };
+}
+
+/** סיכום רבעוני: item × supplier, per quarter the amount and the weighted price, then the last price change. */
+export function quarterSummarySheet(rows: QuarterPivotRow[], quarters: string[]): XlsxSheet {
+  const currency = single(rows, (row) => row.currency);
+  const perQuarter: XlsxColumn[] = quarters.flatMap((quarter) => [
+    moneyColumn(`a:${quarter}`, `סכום · ${quarterLong(quarter)}`, currency, { sum: true }),
+    moneyColumn(`p:${quarter}`, `מחיר ממוצע · ${quarterLong(quarter)}`, currency, { unitPrice: true }),
+  ]);
+  return {
+    name: "סיכום רבעוני",
+    columns: [
+      { key: "item_code", label: "קוד פריט", type: "id" },
+      { key: "item_name", label: "פריט", type: "text" },
+      { key: "supplier_name", label: "ספק", type: "text" },
+      { key: "unit", label: "יחידה", type: "text" },
+      ...perQuarter,
+      { key: "priceDelta", label: "שינוי מחיר (רבעון אחרון)", type: "percent" },
+      { key: "quarterlyRate", label: "קצב רבעוני (כמות)", type: "decimal" },
+      ...(currency && isKnownCurrency(currency) ? [] : [currencyColumn]),
+    ],
+    rows: rows.map((row) => {
+      const out: Record<string, XlsxCellValue> = {
+        item_code: row.item_code, item_name: row.item_name, supplier_name: row.supplier_name, unit: row.unit,
+        priceDelta: row.priceDelta === null ? null : row.priceDelta / 100, quarterlyRate: row.quarterlyRate, currency: row.currency,
+      };
+      for (const quarter of quarters) {
+        out[`a:${quarter}`] = row.cells[quarter]?.amount ?? null;
+        out[`p:${quarter}`] = row.cells[quarter]?.price ?? null;
+      }
+      return out;
+    }),
+  };
+}
+
+export type ProcurementWorkbookInput = {
+  lines: Array<ProcurementLine | MatchedLine>;
+  suppliers?: SupplierAgg[];
+  items?: ItemAgg[];
+  pivot?: { rows: QuarterPivotRow[]; quarters: string[] };
+  details: XlsxDetails;
+};
+
+export function procurementWorkbookSpec(input: ProcurementWorkbookInput): XlsxWorkbookSpec {
+  const sheets: XlsxSheet[] = [procurementLinesSheet(input.lines)];
+  if (input.suppliers?.length) sheets.push(supplierSummarySheet(input.suppliers));
+  if (input.items?.length) sheets.push(itemSummarySheet(input.items));
+  if (input.pivot?.rows.length) sheets.push(quarterSummarySheet(input.pivot.rows, input.pivot.quarters));
+  return { sheets, details: { ...input.details, rowCount: input.details.rowCount ?? input.lines.length } };
+}
+
+/* ---------- Server export (the route's existing contract) ---------- */
+
 export type ProcurementExportData = {
   from: string;
   to: string;
   sourceRows: number;
+  latestSync?: string | null;
   coverage: { excludedNonFinancialLines?: number };
-  quarters: Row[];
-  suppliers: Row[];
-  forecast: Row[];
+  quarters: ServerQuarterRow[];
+  suppliers: ServerSupplierRow[];
+  items?: ServerItemRow[];
   quartersTruncated?: boolean;
   suppliersTruncated?: boolean;
-  forecastTruncated?: boolean;
+  itemsTruncated?: boolean;
   appliedFilters?: { search?: string; keyboardLayoutSearch?: string };
-  invoiceLines: ProcurementInvoiceLines | null;
+  invoiceLines: { lines: ProcurementLine[]; total_count: number; truncated: boolean } | null;
 };
 
-const labels: Record<string, string> = {
-  quarter: "רבעון", item_code: "קוד פריט", item_name: "תיאור פריט", unit: "יחידה", currency: "מטבע",
-  supplier_code: "קוד ספק", supplier_name: "ספק", supplier_role: "סוג ספק", origin_region: "מקור", line_count: "מספר שורות",
-  quantity: "כמות נטו", line_amount: "סכום שורות", min_unit_price: "מחיר מינימלי", max_unit_price: "מחיר מקסימלי",
-  weighted_unit_price: "מחיר משוקלל", oldest_sync: "חותמת העדכון המוקדמת ברשומות", invoice_count: "מספר חשבוניות",
-  purchased_quantity: "כמות רכישות חיובית", quarterly_baseline: "בסיס תכנון רבעוני", return_lines: "שורות החזרה",
-  supplier_count: "מספר ספקים",
+const dayLabel = (iso: string) => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  return match ? `${Number(match[3])}.${Number(match[2])}.${match[1]}` : iso;
 };
 
-export const PROCUREMENT_LINE_COLUMNS: [keyof ProcurementInvoiceLines["lines"][number], string][] = [
-  ["invoice_at", "תאריך חשבונית"],
-  ["invoice_no", "מספר חשבונית"],
-  ["supplier_code", "קוד ספק"],
-  ["supplier_name", "ספק"],
-  ["item_code", "קוד פריט"],
-  ["item_name", "תיאור פריט"],
-  ["quantity", "כמות"],
-  ["unit", "יחידה"],
-  ["unit_price", "מחיר ליחידה"],
-  ["line_amount", "סכום שורה"],
-  ["currency", "מטבע"],
-];
-
-const cell = (key: string, value: unknown) => {
-  if (value === "UNKNOWN") return "לא ידוע";
-  if (key === "quarter") return hebrewQuarterLabel(value);
-  if (key === "invoice_at") return israelInvoiceDate(value);
-  return value ?? "";
-};
-
-function addLinesSheet(book: ExcelJS.Workbook, data: ProcurementExportData) {
-  const result = data.invoiceLines;
-  if (!result) return;
-  const sheet = book.addWorksheet("פירוט שורות", { views: [{ rightToLeft: true }] });
-  const search = data.appliedFilters?.keyboardLayoutSearch ?? data.appliedFilters?.search ?? "";
-  sheet.addRow([data.from, data.to, search ? `חיפוש: ${search}` : "ללא חיפוש", "מקור: שורות חשבוניות ספק, מהחדשה לישנה; ללא איחוד מטבעות או יחידות."]);
-  sheet.addRow([
-    "שורות תואמות", result.total_count, "שורות בקובץ", result.lines.length,
-    result.truncated ? "תוצאה חלקית — יש לצמצם את טווח התאריכים או החיפוש" : "כל השורות התואמות",
-  ]);
-  sheet.addRow(PROCUREMENT_LINE_COLUMNS.map(([, label]) => label));
-  for (const line of result.lines) sheet.addRow(PROCUREMENT_LINE_COLUMNS.map(([key]) => cell(key, line[key])));
-  sheet.getRow(3).font = { bold: true };
-  sheet.views = [{ rightToLeft: true, state: "frozen", ySplit: 3 }];
-  sheet.columns.forEach((c) => (c.width = 18));
+/** Every caveat the server workbook must carry (truncation, currencies, excluded annotation lines). */
+export function procurementCaveats(data: Pick<ProcurementExportData, "invoiceLines" | "coverage" | "quartersTruncated" | "suppliersTruncated" | "itemsTruncated">, shownLines: number) {
+  const caveats = ["מטבעות ויחידות אינם מאוחדים: סכום כולל רק כשכל השורות באותו מטבע או באותה יחידה."];
+  const total = data.invoiceLines?.total_count ?? 0;
+  if (data.invoiceLines?.truncated)
+    caveats.push(`תוצאה חלקית: הקובץ כולל ${shownLines.toLocaleString("he-IL")} שורות אחרונות מתוך ${total.toLocaleString("he-IL")}. צמצמו את הטווח או החיפוש לקובץ מלא.`);
+  if (data.quartersTruncated || data.suppliersTruncated || data.itemsTruncated)
+    caveats.push("חלק מהסיכומים מוגבלים ל-500–1,000 קבוצות. צמצמו את החיפוש לסיכום מלא.");
+  if (data.coverage.excludedNonFinancialLines)
+    caveats.push(`${data.coverage.excludedNonFinancialLines.toLocaleString("he-IL")} שורות הערה בחשבונית (ללא קוד פריט, כמות או סכום) אינן נכללות.`);
+  return caveats;
 }
 
-/** The procurement screen's Excel file: line detail (B3) plus the quarterly, supplier and baseline sheets. */
-export async function buildProcurementWorkbook(data: ProcurementExportData) {
-  const book = new ExcelJS.Workbook();
-  const searching = Boolean(data.appliedFilters?.search);
-  // With a search the detail comes first, as on the screen.
-  if (searching) addLinesSheet(book, data);
-  for (const [name, key] of [
-    ["רכש רבעוני", "quarters"],
-    ["ספקים", "suppliers"],
-    ["בסיס תכנון", "forecast"],
-  ] as const) {
-    const sheet = book.addWorksheet(name, { views: [{ rightToLeft: true }] });
-    sheet.addRow([
-      data.from,
-      data.to,
-      "מקור: שורות חשבוניות ספק; ללא איחוד מטבעות או יחידות. תחזית בסיס אינה המלצת הזמנה.",
-    ]);
-    const rows = data[key];
-    const keys = Object.keys(rows[0] ?? {});
-    sheet.addRow(["שורות רכש תואמות", data.sourceRows, "שורות הערה ללא ערך שהוחרגו", data.coverage.excludedNonFinancialLines ?? 0, "קבוצות בקובץ", rows.length, data[`${key}Truncated`] ? "תוצאה חלקית — יש לצמצם את טווח התאריכים או החיפוש" : "כל הקבוצות התואמות לחיפוש"]);
-    sheet.addRow(keys.map((k) => labels[k] ?? k));
-    for (const row of rows) sheet.addRow(keys.map((k) => cell(k, row[k])));
-    sheet.getRow(3).font = { bold: true };
-    sheet.views = [{ rightToLeft: true, state: "frozen", ySplit: 3 }];
-    sheet.columns.forEach((c) => (c.width = 24));
-  }
-  if (!searching) addLinesSheet(book, data);
-  return book;
+/** The route's workbook: same sheets and contract as the page export, from the whole server result. */
+export async function buildProcurementWorkbook(data: ProcurementExportData): Promise<ExcelJS.Workbook> {
+  const lines = data.invoiceLines?.lines ?? [];
+  const quarters = quartersInRange(data.from, data.to);
+  const search = data.appliedFilters?.keyboardLayoutSearch || data.appliedFilters?.search || "";
+  const spec = procurementWorkbookSpec({
+    lines,
+    suppliers: suppliersFromServer(data.suppliers ?? [], lines),
+    items: itemsFromServer(data.items ?? [], data.quarters ?? [], lines),
+    pivot: { rows: quarterPivot(data.quarters ?? [], quarters, data), quarters },
+    details: {
+      title: "רכש · שורות חשבוניות ספק",
+      range: `${dayLabel(data.from)}–${dayLabel(data.to)}`,
+      filters: search ? { "חיפוש": search } : {},
+      source: "BINA · חשבוניות ספק",
+      freshness: data.latestSync ? new Date(data.latestSync).toLocaleString("he-IL", { timeZone: "Asia/Jerusalem" }) : null,
+      rowCount: lines.length,
+      caveats: procurementCaveats(data, lines.length),
+    },
+  });
+  const { buildWorkbook } = await import("@/lib/export/xlsx");
+  return buildWorkbook(spec);
 }

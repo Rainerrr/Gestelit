@@ -61,29 +61,43 @@ describe("invoice lines data layer", () => {
   });
 });
 
-describe("Excel export (B3)", () => {
+describe("Excel export (B3, xlsx contract §3.7)", () => {
+  const quarter = { quarter: "2026-10-01", item_code: "LAM-M", item_name: "למינציה מט", unit: "מטר", currency: "ILS", supplier_code: 5001, supplier_name: "נוי", supplier_role: null, line_count: 1, quantity: 1200, line_amount: 504, weighted_unit_price: 0.42 };
   const data: ProcurementExportData = {
     from: "2026-01-01", to: "2026-12-09", sourceRows: 1, coverage: { excludedNonFinancialLines: 0 },
-    quarters: [{ quarter: "2026-10-01", item_code: "LAM-M", currency: "UNKNOWN" }], suppliers: [], forecast: [],
+    quarters: [quarter], items: [], suppliers: [{ supplier_code: 5001, supplier_name: "נוי", supplier_role: null, origin_region: null, currency: "ILS", invoice_count: 1, line_count: 1, line_amount: 504 }],
     appliedFilters: { search: "למינציה" }, invoiceLines: { lines: [line], total_count: 2500, truncated: true },
   };
-  it("puts the line detail first when searching and labels quarters in words", async () => {
+  it("puts the line detail first with the header in row 1, real dates, typed money and a SUBTOTAL total", async () => {
     const book = await buildProcurementWorkbook(data);
-    expect(book.worksheets.map((s) => s.name)).toEqual(["פירוט שורות", "רכש רבעוני", "ספקים", "בסיס תכנון"]);
+    expect(book.worksheets.map((s) => s.name)).toEqual(["פירוט שורות", "סיכום לפי ספק", "סיכום רבעוני", "פרטים"]);
     const lines = book.getWorksheet("פירוט שורות")!;
-    expect(lines.getRow(3).values).toContain("מספר חשבונית");
-    expect(lines.getRow(4).values).toEqual(expect.arrayContaining(["12.10.2026", 12345, "למינציה מט", 0.42, "ILS"]));
-    expect(String(lines.getRow(2).values)).toContain("תוצאה חלקית");
-    const quarters = book.getWorksheet("רכש רבעוני")!;
-    expect(quarters.getRow(4).values).toEqual(expect.arrayContaining(["רבעון רביעי 2026", "לא ידוע"]));
+    expect(lines.getRow(1).values).toContain("מספר חשבונית");
+    expect(lines.getRow(2).getCell(1).value).toBeInstanceOf(Date);
+    expect(lines.getRow(2).values).toEqual(expect.arrayContaining(["12345", "למינציה מט", 0.42, 504]));
+    expect(lines.getColumn(10).numFmt).toBe('#,##0.00 "₪"');
+    expect(JSON.stringify(lines.getRow(3).getCell(10).value)).toContain("SUBTOTAL(109");
+    expect(lines.autoFilter).toBeTruthy();
+    const details = book.getWorksheet("פרטים")!;
+    const detailText = JSON.stringify(details.getSheetValues());
+    expect(detailText).toContain("תוצאה חלקית");
+    expect(detailText).toContain("למינציה");
+    const quarters = book.getWorksheet("סיכום רבעוני")!;
+    expect(quarters.getRow(1).values).toEqual(expect.arrayContaining(["סכום · רבעון רביעי 2026"]));
+    // no ISO timestamp or internal column anywhere
+    for (const sheet of book.worksheets) expect(JSON.stringify(sheet.getRow(1).values)).not.toMatch(/oldest_sync|חותמת/);
     // round-trips as a real xlsx
     const reread = new ExcelJS.Workbook();
     await reread.xlsx.load(await book.xlsx.writeBuffer());
     expect(reread.worksheets).toHaveLength(4);
   });
-  it("keeps the summary sheets first without a search", async () => {
-    const book = await buildProcurementWorkbook({ ...data, appliedFilters: { search: "" } });
-    expect(book.worksheets.map((s) => s.name)).toEqual(["רכש רבעוני", "ספקים", "בסיס תכנון", "פירוט שורות"]);
+  it("never sums lines in different currencies", async () => {
+    const book = await buildProcurementWorkbook({ ...data, invoiceLines: { lines: [line, { ...line, currency: "USD", line_amount: 10 }], total_count: 2, truncated: false } });
+    const lines = book.getWorksheet("פירוט שורות")!;
+    expect(lines.getRow(1).values).toContain("מטבע");
+    // The totals row sums the quantity (one unit) but leaves the mixed-currency amount empty (R7).
+    expect(JSON.stringify(lines.getRow(4).getCell(7).value)).toContain("SUBTOTAL(109");
+    expect(lines.getRow(4).getCell(10).value).toBeNull();
   });
 });
 

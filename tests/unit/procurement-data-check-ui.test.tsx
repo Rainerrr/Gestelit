@@ -2,7 +2,7 @@
 import React from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
-import { ProcurementDataCheckTable, measureLabel } from "@/app/admin/operations/_components/procurement-data-check";
+import { ProcurementDataCheckTable, measureLabel } from "@/app/purchasing/_components/procurement-data-check";
 import type { ProcurementCheckGrain } from "@/lib/data/operations";
 afterEach(cleanup);
 
