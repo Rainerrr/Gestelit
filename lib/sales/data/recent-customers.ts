@@ -66,7 +66,7 @@ if (typeof window !== "undefined") window.addEventListener(SALES_INVALIDATE_EVEN
 
 function loadRecentActivities(): Promise<ActivityList> {
   if (shared && Date.now() - shared.at < SHARE_MS) return shared.promise;
-  const promise = listActivities({ scope: "mine", pageSize: 50 });
+  const promise = listActivities({ scope: "mine", pageSize: 50, summary: false });
   shared = { at: Date.now(), promise };
   promise.catch(() => {
     if (shared?.promise === promise) shared = null;

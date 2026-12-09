@@ -3,6 +3,7 @@ import { israelDate, addDays } from "@/lib/sales/dates";
 import {
   isOutcomeKey,
   type ActivityScope,
+  type Due,
   type OutcomeKey,
   type Period,
   type StatusKey,
@@ -11,8 +12,9 @@ import {
 /**
  * Activity adapter (spec §3.2, contract §4). Lists through GET /api/sales/activities, creates through
  * POST /api/sales/activity (multipart), edits through PATCH /api/sales/activity/{id}.
- * Fields the parallel backend work adds (summary, outcome filter, resolves_activity_id) are used when the
- * response carries them and fall back otherwise (feature detection on the response, no flags).
+ * Uses the §9 backend fields (docs/sales-api-contract.md §4.2, §4.4): the server summary for the whole filtered
+ * set, the `outcome` and `due` filters, several loggers, and `resolves_activity_id` closed in one transaction.
+ * The PATCH fallback for `resolves` stays only for a server that answers without `resolved` (older deploy).
  */
 
 /* ---------- View model ---------- */
@@ -139,13 +141,17 @@ export type ActivityFilters = {
   type?: string | null;
   status?: string | null;
   outcome?: OutcomeKey | null;
-  /** Logger sales user id(s). The API takes one; with several the first is sent and the rest are filtered on the page. */
+  /** Open follow-ups by callback date (contract §4.4 `due`): late = overdue. Team "באיחור" = status follow_up + due late. */
+  due?: Due | null;
+  /** Logger sales user id(s); several are sent comma-separated (max 50). Ignored by the server for scope mine. */
   logger?: string | string[] | null;
   /** Owner sales user id (team scope only). */
   owner?: string | null;
   /** Free text. */
   q?: string | null;
   sort?: "newest" | "oldest" | "callback" | null;
+  /** false skips the server summary (cheaper; `summary` is then counted from the page). Default true. */
+  summary?: boolean | null;
   /** 1-based page with pageSize, or raw limit/offset. */
   page?: number | null;
   pageSize?: number | null;
@@ -190,28 +196,25 @@ export function periodBounds(period: Period | null | undefined, from?: string | 
   }
 }
 
-/** What the server proved it supports, learned from responses (per tab). */
-const learned = { outcomeFilter: null as boolean | null, summary: null as boolean | null };
+const API_DUE: Record<Due, string> = { late: "overdue", today: "today", upcoming: "upcoming" };
 
 function apiParams(filters: ActivityFilters) {
   const pageSize = filters.pageSize ?? filters.limit ?? 50;
   const offset = filters.offset ?? (filters.page && filters.page > 1 ? (filters.page - 1) * pageSize : 0);
-  const loggers = Array.isArray(filters.logger) ? filters.logger : filters.logger ? [filters.logger] : [];
-  let status = filters.status ?? null;
-  // Until the server proves it filters by outcome, won/lost fall back to the matching status.
-  if (filters.outcome && learned.outcomeFilter !== true && !status && (filters.outcome === "won" || filters.outcome === "lost"))
-    status = filters.outcome;
+  const loggers = (Array.isArray(filters.logger) ? filters.logger : filters.logger ? [filters.logger] : []).filter(Boolean).slice(0, 50);
   return {
     scope: filters.scope ? API_SCOPE[filters.scope] : undefined,
     ...periodParams(filters.period, filters.from, filters.to),
     clientRef: filters.client || undefined,
     eventType: filters.type || undefined,
-    status: status || undefined,
+    status: filters.status || undefined,
     outcome: filters.outcome || undefined,
-    loggerId: loggers[0],
+    due: filters.due ? API_DUE[filters.due] : undefined,
+    loggerId: loggers.length ? loggers.join(",") : undefined,
     ownerId: filters.scope === "team" ? filters.owner || undefined : undefined,
     search: filters.q || undefined,
     sort: filters.sort || undefined,
+    summary: filters.summary === false ? "0" : undefined,
     limit: Math.min(200, Math.max(1, pageSize)),
     offset: offset || undefined,
   };
@@ -224,11 +227,11 @@ export type ActivitySummary = {
   byType: Record<string, number>;
   byStatus: Record<string, number>;
   byOutcome: Record<string, number>;
-  /** Keyed by logger sales user id. */
-  byLogger: Record<string, { name: string; count: number }>;
+  /** Keyed by logger sales user id (or the name when the id is missing); most entries first in insertion order. */
+  byLogger: Record<string, { name: string; count: number; byType: Record<string, number> }>;
   /** "server" = the API's summary for all matching rows; "rows" = counted from this page. */
   source: "server" | "rows";
-  /** True when the numbers cover every matching row (server summary, or the page held them all). */
+  /** True when the numbers cover every matching row (server summary under its 20,000-row cap, or the page held them all). */
   exact: boolean;
 };
 
@@ -245,13 +248,15 @@ export function summarizeRows(rows: ActivityView[], total: number): ActivitySumm
   const byLogger: ActivitySummary["byLogger"] = {};
   for (const row of rows) {
     const key = row.loggerId ?? row.loggerName;
-    byLogger[key] = { name: row.loggerName, count: (byLogger[key]?.count ?? 0) + 1 };
+    const entry = byLogger[key] ?? (byLogger[key] = { name: row.loggerName, count: 0, byType: {} });
+    entry.count += 1;
+    entry.byType[row.type] = (entry.byType[row.type] ?? 0) + 1;
   }
   return {
     total,
     byType: countBy(rows, (row) => row.type),
     byStatus: countBy(rows, (row) => String(row.status)),
-    byOutcome: countBy(rows, (row) => row.outcome),
+    byOutcome: countBy(rows, (row) => row.outcome ?? (row.status === "won" || row.status === "lost" ? String(row.status) : "none")),
     byLogger,
     source: "rows",
     exact: rows.length >= total,
@@ -263,20 +268,12 @@ function readSummary(raw: unknown, total: number): ActivitySummary | null {
   const value = raw as Record<string, unknown>;
   if (!("byType" in value) && !("byStatus" in value) && !("total" in value)) return null;
   const record = (input: unknown) => (input && typeof input === "object" ? (input as Record<string, number>) : {});
-  const byLoggerRaw = value.byLogger;
   const byLogger: ActivitySummary["byLogger"] = {};
-  if (Array.isArray(byLoggerRaw)) {
-    for (const item of byLoggerRaw as RawRow[]) {
-      const id = str(item.logger_sales_user_id) ?? str(item.loggerId) ?? str(item.id) ?? str(item.name);
-      if (id) byLogger[id] = { name: str(item.logger_name) ?? str(item.name) ?? "—", count: num(item.count) ?? num(item.total) ?? 0 };
-    }
-  } else if (byLoggerRaw && typeof byLoggerRaw === "object") {
-    for (const [id, item] of Object.entries(byLoggerRaw as Record<string, unknown>)) {
-      if (typeof item === "number") byLogger[id] = { name: id, count: item };
-      else if (item && typeof item === "object") {
-        const entry = item as RawRow;
-        byLogger[id] = { name: str(entry.name) ?? str(entry.logger_name) ?? id, count: num(entry.count) ?? num(entry.total) ?? 0 };
-      }
+  // Contract §4.4: byLogger = [{ id, name, count, byType }], most entries first.
+  if (Array.isArray(value.byLogger)) {
+    for (const item of value.byLogger as RawRow[]) {
+      const id = str(item.id) ?? str(item.name);
+      if (id) byLogger[id] = { name: str(item.name) ?? "—", count: num(item.count) ?? 0, byType: record(item.byType) };
     }
   }
   return {
@@ -286,7 +283,7 @@ function readSummary(raw: unknown, total: number): ActivitySummary | null {
     byOutcome: record(value.byOutcome),
     byLogger,
     source: "server",
-    exact: true,
+    exact: value.complete !== false,
   };
 }
 
@@ -298,9 +295,9 @@ export type ActivityList = {
   summary: ActivitySummary;
   /** What the server could do for this request; views degrade when false. */
   capabilities: {
-    /** Server filtered by `outcome` (else outcome tiles are non-interactive; won/lost used the status). */
+    /** The server filters by `outcome` (contract §4.4). Always true since §9; kept so views need no change. */
     outcomeFilter: boolean;
-    /** Summary came from the server for all matching rows. */
+    /** Summary came from the server for all matching rows (false with `summary: false`). */
     serverSummary: boolean;
     /** Per-logger counts available (server or counted from a complete page). */
     byLogger: boolean;
@@ -313,33 +310,15 @@ type ActivitiesResponse = {
   count?: number;
   total?: number;
   summary?: unknown;
-  outcome?: unknown;
-  filters?: Record<string, unknown>;
   period?: { fromDate?: string; toDate?: string } | null;
 };
 
 export async function listActivities(filters: ActivityFilters = {}, signal?: AbortSignal): Promise<ActivityList> {
   const params = apiParams(filters);
   const json = await salesFetch<ActivitiesResponse>(withQuery("/api/sales/activities", params), { signal });
-  let rows = (json.rows ?? []).map(toActivityView);
+  const rows = (json.rows ?? []).map(toActivityView);
   const total = num(json.count) ?? num(json.total) ?? rows.length;
   const serverSummary = readSummary(json.summary, total);
-  learned.summary = serverSummary !== null;
-
-  const echoedOutcome = json.outcome !== undefined || (json.filters && "outcome" in json.filters);
-  // The backend ships the outcome filter together with summary.byOutcome; either signal counts as support.
-  const summaryHasOutcome = Boolean(json.summary && typeof json.summary === "object" && "byOutcome" in (json.summary as object));
-  const outcomeSupported = summaryHasOutcome || Boolean(echoedOutcome);
-  learned.outcomeFilter = outcomeSupported;
-
-  // Without server support, narrow the page to the asked outcome when rows carry one (won/lost already used status).
-  if (filters.outcome && !outcomeSupported && filters.outcome !== "won" && filters.outcome !== "lost")
-    rows = rows.filter((row) => row.outcome === null || row.outcome === filters.outcome);
-  // Several loggers: the API takes one; narrow the rest on the page.
-  if (Array.isArray(filters.logger) && filters.logger.length > 1) {
-    const wanted = new Set(filters.logger);
-    rows = rows.filter((row) => row.loggerId !== null && wanted.has(row.loggerId));
-  }
 
   const summary = serverSummary ?? summarizeRows(rows, total);
   return {
@@ -347,7 +326,7 @@ export async function listActivities(filters: ActivityFilters = {}, signal?: Abo
     total,
     summary,
     capabilities: {
-      outcomeFilter: outcomeSupported,
+      outcomeFilter: true,
       serverSummary: serverSummary !== null,
       byLogger: Object.keys(summary.byLogger).length > 0 && summary.exact,
     },
@@ -396,14 +375,17 @@ export type CreateActivityInput = {
   aiSummary?: string | null;
   source?: "manual" | "voice" | "ai_assisted" | null;
   metadata?: Record<string, unknown> | null;
-  /** Follow-up this report resolves (closed after a successful POST). */
+  /** Follow-up this report resolves (closed by the server in the same transaction; contract §4.2). */
   resolvesActivityId?: string | null;
   attachments?: File[];
 };
 
 export type CreateActivityResult = {
   activity: ActivityView;
-  /** How the resolved follow-up was closed: by the server, by the PATCH fallback, or not (failed / none asked). */
+  /**
+   * How the follow-up was closed: "server" (same transaction), "patched" (older-server fallback), "failed" (not the
+   * viewer's follow-up or already gone: the report was saved alone), or null (none asked).
+   */
   resolved: "server" | "patched" | "failed" | null;
 };
 
@@ -429,7 +411,8 @@ export async function createActivity(input: CreateActivityInput): Promise<Create
   setIf(form, "local_client_id", identity.local_client_id);
   setIf(form, "customer_name", input.customerName);
   setIf(form, "event_type", input.type);
-  // The contract names the preset "quick_outcome"; derived fields are sent too so either server behaviour works.
+  // Contract §4.2: the preset id ("quick_outcome", alias "outcome"). Explicit type/status/note win over the preset,
+  // so the spec §5 values apply; send them too.
   setIf(form, "quick_outcome", input.outcome);
   setIf(form, "status", input.status);
   if (typeof input.contactOccurred === "boolean") form.set("contact_occurred", String(input.contactOccurred));
@@ -449,19 +432,26 @@ export async function createActivity(input: CreateActivityInput): Promise<Create
   if (Object.keys(metadata).length) form.set("metadata", JSON.stringify(metadata));
   for (const file of input.attachments ?? []) form.append("attachments", file);
 
-  const json = await salesFetch<{ activity: RawRow; resolved?: unknown; resolvedActivityId?: unknown; resolved_activity_id?: unknown }>(
-    "/api/sales/activity", { method: "POST", body: form },
-  );
+  type CreateResponse = { activity: RawRow; resolved?: { id?: unknown } | null };
+  const post = (body: FormData) => salesFetch<CreateResponse>("/api/sales/activity", { method: "POST", body });
 
+  let json: CreateResponse;
   let resolved: CreateActivityResult["resolved"] = null;
-  if (input.resolvesActivityId) {
-    const serverResolved = json.resolved === true
-      || json.resolvedActivityId === input.resolvesActivityId
-      || json.resolved_activity_id === input.resolvesActivityId
-      || json.activity?.resolves_activity_id === input.resolvesActivityId;
-    if (serverResolved) resolved = "server";
+  try {
+    json = await post(form);
+  } catch (error) {
+    // Contract §4.2: the follow-up is not the viewer's (or is gone), so nothing was saved. Save the report alone;
+    // the follow-up stays open for whoever logged it.
+    if (!(input.resolvesActivityId && error instanceof SalesApiError && error.code === "SALES_RESOLVES_ACTIVITY_NOT_FOUND")) throw error;
+    form.delete("resolves_activity_id");
+    json = await post(form);
+    resolved = "failed";
+  }
+
+  if (input.resolvesActivityId && resolved === null) {
+    if (json.resolved && typeof json.resolved === "object") resolved = "server";
     else {
-      // Fallback (spec §5): close the follow-up ourselves. A 404 means it was logged by someone else.
+      // Older server that ignores resolves_activity_id (spec §9 fallback): close the follow-up ourselves.
       resolved = await salesFetch(`/api/sales/activity/${encodeURIComponent(input.resolvesActivityId)}`, {
         method: "PATCH", json: { status: "done" },
       }).then(() => "patched" as const, () => "failed" as const);
@@ -491,6 +481,6 @@ export async function updateActivity(id: string, patch: ActivityPatch): Promise<
 
 /** One activity for the edit sheet: the feed has no single-row endpoint, so read the viewer's recent entries. */
 export async function getOwnActivity(id: string, signal?: AbortSignal): Promise<ActivityView | null> {
-  const list = await listActivities({ scope: "mine", pageSize: 200 }, signal);
+  const list = await listActivities({ scope: "mine", pageSize: 200, summary: false }, signal);
   return list.rows.find((row) => row.id === id) ?? null;
 }

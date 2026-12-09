@@ -4,7 +4,8 @@ import { salesFetch, SalesApiError, withQuery, invalidateSales } from "@/lib/sal
 
 /**
  * Quotes adapter (contract §6). Same endpoints as lib/api/sales-work.ts, through salesFetch.
- * A 403 on PATCH (manager on another rep's quote, until the backend allows it) becomes "אין הרשאה לעדכן".
+ * PATCH: the quote's rep or any manager may update it (contract §6, §9); another rep gets 404, shown as
+ * "אין הרשאה לעדכן" (403 too, for an older server). `quote.is_mine` tells a manager whose quote it is.
  */
 
 export type QuoteView = SalesQuoteView;

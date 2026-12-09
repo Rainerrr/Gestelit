@@ -1,17 +1,18 @@
 import { salesFetch, SalesApiError } from "@/lib/sales/fetcher";
 
 /**
- * Outlook calendar link (contract §7). Added by P0 for P6's settings page. The backend is adding a GET status;
- * until it exists (404/405) `getCalendarStatus` returns { known: false } and the page shows the create state.
+ * Outlook calendar link (contract §7). Added by P0 for P6's settings page. `GET calendar` returns
+ * `{ linked, created_at }`; the link itself cannot be shown again (only its hash is stored), so "העתקת קישור"
+ * works only right after `createCalendarLink()`; otherwise offer a new link. A 404/405 (older server) gives
+ * `{ known: false }` and the page shows the create state.
  */
 
 export type CalendarStatus = { known: boolean; active: boolean; createdAt: string | null };
 
 export async function getCalendarStatus(signal?: AbortSignal): Promise<CalendarStatus> {
   try {
-    const json = await salesFetch<{ active?: boolean; connected?: boolean; created_at?: string | null; createdAt?: string | null }>("/api/sales/calendar", { signal });
-    const active = Boolean(json.active ?? json.connected);
-    return { known: true, active, createdAt: json.created_at ?? json.createdAt ?? null };
+    const json = await salesFetch<{ linked?: boolean; created_at?: string | null }>("/api/sales/calendar", { signal });
+    return { known: true, active: json.linked === true, createdAt: json.created_at ?? null };
   } catch (error) {
     if (error instanceof SalesApiError && (error.status === 404 || error.status === 405)) return { known: false, active: false, createdAt: null };
     throw error;
