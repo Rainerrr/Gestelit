@@ -12,6 +12,8 @@ import {
   validateSupplierCapability,
 } from "@/lib/data/operations";
 import { buildProcurementWorkbook, type ProcurementExportData } from "@/lib/procurement/export";
+import { xlsxResponse } from "@/lib/export/xlsx";
+import { xlsxFilename } from "@/lib/export/xlsx-filename";
 export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   try {
@@ -40,20 +42,17 @@ export async function GET(request: Request) {
         },
         isExport
           ? { includeLines: "always", rowLimit: PROCUREMENT_LINES_EXPORT_LIMIT }
-          : { includeLines: "when_searching" },
+          : // lines=1: the ledger shows lines on landing too (spec §5.12), same 2,000-line screen cap.
+            { includeLines: p.get("lines") === "1" ? "always" : "when_searching" },
       );
       if (isExport) {
         // The RPC payload is untyped JSON; the workbook reads only the documented fields.
         const book = await buildProcurementWorkbook(data as unknown as ProcurementExportData);
-        return new Response(new Uint8Array(await book.xlsx.writeBuffer()), {
-          headers: {
-            "Content-Type":
-              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            "Content-Disposition":
-              "attachment; filename=gestelit-procurement.xlsx",
-            "Cache-Control": "no-store",
-          },
-        });
+        const applied = (data as { appliedFilters?: { search?: string; keyboardLayoutSearch?: string }; from?: string; to?: string });
+        return xlsxResponse(
+          new Uint8Array(await book.xlsx.writeBuffer()),
+          xlsxFilename("רכש", { search: applied.appliedFilters?.keyboardLayoutSearch || applied.appliedFilters?.search, from: applied.from, to: applied.to }),
+        );
       }
       return NextResponse.json(data);
     }

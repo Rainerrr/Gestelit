@@ -20,6 +20,7 @@ const SCREENS = [
   "lib/i18n",
   // Procurement screen (also rendered at /purchasing) and AI drafts the user sees.
   "app/admin/operations",
+  "app/purchasing",
   "lib/ai/tools",
 ];
 // AI prompt text that tells the model NOT to present load; not visible copy.
