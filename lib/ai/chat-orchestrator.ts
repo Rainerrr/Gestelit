@@ -28,6 +28,7 @@ import {
 } from "@/lib/ai/tools/bina-tools";
 import { openMemoryTurn, memoryToolsForChat, MEMORY_SOURCE } from "@/lib/ai/memory/chat-hooks"; // AI memory (p6)
 import type { MemorySource } from "@/lib/ai/memory/core";
+import type { AiTableArtifact } from "@/lib/ai/tables/types";
 import { BINA_OPERATIONAL_START } from "@/lib/bina/operational-scope";
 import { CUSTOMER_DEBT_CAVEAT_HE } from "@/lib/ai/finance-caveats";
 
@@ -53,6 +54,8 @@ export type AiChatResponse = {
   couldNotVerify: string[];
   citations: AiToolCitation[];
   toolCalls: Array<{ name: string; rowCount: number; sources: string[] }>;
+  /** Tables built this turn (B5): preview rows from the DB plus a download URL that re-runs the stored spec. */
+  tables: AiTableArtifact[];
 };
 
 function getOpenAiConfig() {
@@ -163,7 +166,7 @@ function normalizeAnswer(
   text: string,
   fallbackSources: string[],
   freshness: string | null,
-): Omit<AiChatResponse, "sessionId" | "toolCalls" | "citations"> {
+): Omit<AiChatResponse, "sessionId" | "toolCalls" | "citations" | "tables"> {
   try {
     const parsed = JSON.parse(text) as Partial<AiChatResponse>;
     return {
@@ -270,6 +273,7 @@ export async function runBinaAiChat(
       couldNotVerify: ["הבקשה לא הורצה מול הנתונים."],
       citations: [],
       toolCalls: [],
+      tables: [],
     };
   }
 
@@ -305,6 +309,8 @@ export async function runBinaAiChat(
     "TRANSLATION AND DRAFTS: translating or drafting a message for a supplier (for example into Chinese or English) is a permitted purchasing task. Do it directly in answer without calling tools and without refusing; it is not a data claim, so do not add data caveats to it.",
     // Landed cost and paper (plan 3.3 / 1.7, p3-landed-paper).
     "LANDED COST: for landed cost / עלות מועמסת / תיקי ייבוא questions call get_landed_costs. Report estimated and final separately, say that refundable deposits are excluded, and write חסר שער/טונות instead of 0 when a total is null. You cannot create or edit import files; point the user to the תיקי ייבוא tab.",
+    // AI table artifacts (B5, m9-ai-export).
+    "PURCHASE TABLES: when the user asks for a list, table, report or Excel of purchases (כל הרכש של למינציה, טבלה לפי מק״טים וגדלים, צריכה שנתית לפי משפחה, ייצוא לאקסל), call build_purchase_table. preset lamination for למינציה, paper for נייר, custom otherwise with search_terms. Use group_by family_year for annual consumption by family, finish (מט / מבריק) and size. If the request is vague about what to include (no period, no columns, or unclear item), FIRST offer the preset columns in one short line (ספק, תאריך חשבונית, מס׳ חשבונית, קוד פריט, תיאור, גימור, גודל/עובי, כמות, יחידה, מחיר, סכום, מטבע) and the default period, and ask whether to build it; do not call the tool in that turn. The tool returns only a summary: the user already sees the table and an Excel button under the answer, so never list rows or invent numbers; state the range, the row count, totals per unit and per currency separately, and say when the table was cut (truncated). משפחה, גימור and גודל/עובי are read from the item description; say so when you mention them.",
     "PAPER: for paper purchases by type, year, supplier or price call get_paper_analysis and open with its range.label, saying when it is a default (range.note). Paper classification is pending the purchasing manager's confirmation; say so. Lines without a unit are יחידה חסרה, never 0. Import vs local, consumption and lead time are not available yet.",
     // HR data (Q1, p4-labour-hr / p0-complaints).
     "HR DATA: employee complaints, attendance, hourly rates and labour cost are restricted HR data. No tool here reads them; say they are restricted to the HR screens (תלונות עובדים, שעות עבודה ועלות) and point there.",
@@ -387,6 +393,7 @@ export async function runBinaAiChat(
   });
 
   const toolCalls: AiChatResponse["toolCalls"] = [];
+  const tables: AiTableArtifact[] = [];
   const sources = new Set<string>();
   const citations: AiToolCitation[] = [];
   const queryWarnings = new Set<string>();
@@ -420,9 +427,12 @@ export async function runBinaAiChat(
         if (!canUseAiTool(request.role, call.name, args))
           throw new Error("AI_TOOL_FORBIDDEN");
         const result = await withToolDeadline(
-          () => runAiTool(call.name, args),
+          () => runAiTool(call.name, args, { identity: request.identity, signal: request.signal }),
           request.signal!,
         );
+        // The table artifact goes to the browser only; the model sees the tool's summary.
+        const { table, ...modelResult } = result;
+        if (table && tables.length < 5 && !tables.some((item) => item.id === table.id)) tables.push(table);
         if (
           call.name === "query_analytics" &&
           result.data &&
@@ -465,7 +475,7 @@ export async function runBinaAiChat(
         toolOutputs.push({
           type: "function_call_output" as const,
           call_id: call.call_id,
-          output: JSON.stringify(result),
+          output: JSON.stringify(modelResult),
         });
       } catch (error) {
         await logAiToolCall({
@@ -568,6 +578,7 @@ export async function runBinaAiChat(
       filtersUsed: normalized.filtersUsed,
       citations: citations.slice(0, 30),
       toolCalls,
+      tables,
     },
   });
 
@@ -576,5 +587,6 @@ export async function runBinaAiChat(
     ...normalized,
     citations: citations.slice(0, 30),
     toolCalls,
+    tables,
   };
 }

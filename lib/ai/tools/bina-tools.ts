@@ -30,7 +30,8 @@ import {
   fetchBinaWorkOrders,
 } from "@/lib/data/bina";
 import { fetchAvailableMetrics } from "@/lib/ai/semantic-catalog";
-import { aiToolExtensions, findAiToolExtension } from "@/lib/ai/tools/registry";
+import { aiToolExtensions, findAiToolExtension, type AiToolContext } from "@/lib/ai/tools/registry";
+import type { AiTableArtifact } from "@/lib/ai/tables/types";
 import { PROCUREMENT_GRAIN_LABELS } from "@/lib/ai/tools/procurement-tools";
 import type { SupplierRole } from "@/lib/procurement/supplier-roles";
 import { sanitizeToolText } from "@/lib/ai/safety";
@@ -43,6 +44,8 @@ export type AiToolResult = {
   sources: string[];
   citations?: AiToolCitation[];
   freshness?: string | null;
+  /** A table for the browser (B5). Never sent to the model; the orchestrator strips it. */
+  table?: AiTableArtifact;
 };
 
 export type AiToolCitation = {
@@ -577,9 +580,9 @@ export const aiToolDefinitions = [
   ...aiToolExtensions.map((tool) => tool.definition),
 ];
 
-export async function runAiTool(name: string, args: ToolArgs): Promise<AiToolResult> {
+export async function runAiTool(name: string, args: ToolArgs, context?: AiToolContext): Promise<AiToolResult> {
   const extension = findAiToolExtension(name);
-  if (extension) return extension.run(args);
+  if (extension) return extension.run(args, context);
   const limit = Math.max(1, Math.min(Math.floor(numberArg(args, "limit", 20)), Number(process.env.AI_MAX_ROWS ?? 50)));
 
   switch (name) {

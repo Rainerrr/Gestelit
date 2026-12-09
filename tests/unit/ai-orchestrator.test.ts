@@ -271,8 +271,10 @@ describe("purchasing tool execution authorization", () => {
       role: "purchasing",
       message: "בקשות רכש",
     });
-    expect(mocks.tool).toHaveBeenCalledWith("query_analytics", {
-      dataset: "purchasing",
-    });
+    expect(mocks.tool).toHaveBeenCalledWith(
+      "query_analytics",
+      { dataset: "purchasing" },
+      expect.objectContaining({ identity: "buyer-a" }),
+    );
   });
 });

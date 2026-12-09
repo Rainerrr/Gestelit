@@ -45,7 +45,7 @@ export function canUseAdminApi(role: PortalRole, request: Request) {
   if (url.pathname === "/api/admin/paper") return request.method === "GET";
   return (
     request.method === "GET" &&
-    /^\/api\/admin\/ai\/(sessions(?:\/[0-9a-f-]+)?|saved-questions)$/.test(
+    /^\/api\/admin\/ai\/(sessions(?:\/[0-9a-f-]+)?|saved-questions|tables\/[0-9a-f-]+)$/.test(
       url.pathname,
     )
   );
@@ -56,6 +56,7 @@ export const PURCHASING_AI_TOOLS = new Set([
   "get_procurement_data_check",
   "get_landed_costs",
   "get_paper_analysis",
+  "build_purchase_table",
 ]);
 export function canUseAiTool(
   role: PortalRole,

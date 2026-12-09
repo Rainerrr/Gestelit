@@ -9,7 +9,8 @@ import { hebrewDate } from "@/lib/format/hebrew";
  *     because no purchase-order data is synced (receipts and requests are not orders).
  */
 // get_paper_analysis reads supplier-invoice lines too (its own 5-year default, stated in range.note).
-export const PROCUREMENT_TOOL_NAMES = new Set(["get_procurement_analysis", "get_procurement_data_check", "get_paper_analysis"]);
+// build_purchase_table (B5) returns the same supplier-invoice grain with its range.
+export const PROCUREMENT_TOOL_NAMES = new Set(["get_procurement_analysis", "get_procurement_data_check", "get_paper_analysis", "build_purchase_table"]);
 
 export type ProcurementRangeEvidence = { from: string; to: string; label: string; note: string };
 
