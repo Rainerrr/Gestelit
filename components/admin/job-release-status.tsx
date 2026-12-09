@@ -2,43 +2,31 @@
 
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { DatePicker } from "@/components/ui/date-picker";
+import { dateKey } from "@/components/ui/hebrew-calendar";
+import { StatusMark } from "@/components/kit/data/status-mark";
 import { updateJobAdminApi } from "@/lib/api/admin-management";
 import type { JobWithStats } from "@/lib/data/jobs";
 import { instantToReleaseDate, isJobScheduled } from "@/lib/data/job-release";
+import { date } from "@/lib/format/display";
 
-const shortDate = (isoDay: string | null | undefined) => {
-  if (!isoDay) return "—";
-  const [year, month, day] = isoDay.slice(0, 10).split("-");
-  return year && month && day ? `${Number(day)}/${Number(month)}/${year.slice(2)}` : "—";
-};
+/**
+ * Release start and the BINA date-change decision (plan 2.2 / 2.3), in the floor-board job drawer.
+ * Exceptions only (R4): a released job shows one muted line, a scheduled one a date, a BINA date change one
+ * amber line with its two decisions. The BINA date is never applied on its own (decision Q3): the admin chooses.
+ * Dates use the Hebrew DatePicker, never a native date input.
+ */
 
-const Dot = ({ tone }: { tone: "neutral" | "amber" }) => (
-  <span
-    aria-hidden
-    className={tone === "amber" ? "h-2 w-2 shrink-0 rounded-full bg-amber-500" : "h-2 w-2 shrink-0 rounded-full bg-slate-400"}
-  />
-);
+const dayText = (isoDay: string | null | undefined) => (isoDay ? date(isoDay.slice(0, 10)) : "—");
 
-/** Small inline markers beside the job number: scheduled release and BINA date change. */
+/** Exception marks beside the job number: a scheduled release and a BINA date change. Normal jobs render nothing. */
 export const JobStatusMarkers = ({ job }: { job: JobWithStats }) => {
   const scheduled = isJobScheduled(job.releaseAt);
   if (!scheduled && !job.binaDateChange) return null;
   return (
-    <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-      {scheduled && job.releaseAt && (
-        <span className="inline-flex items-center gap-1.5">
-          <Dot tone="neutral" />
-          מתוזמן ל-{shortDate(instantToReleaseDate(job.releaseAt))}
-        </span>
-      )}
-      {job.binaDateChange && (
-        <span className="inline-flex items-center gap-1.5 text-foreground/80">
-          <Dot tone="amber" />
-          תאריך עודכן ב-BINA
-        </span>
-      )}
+    <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
+      {scheduled && job.releaseAt ? <StatusMark tone="muted" text={`מתוזמן ל-${dayText(instantToReleaseDate(job.releaseAt))}`} /> : null}
+      {job.binaDateChange ? <StatusMark tone="due" text="תאריך עודכן ב-BINA" /> : null}
     </span>
   );
 };
@@ -49,10 +37,8 @@ const errorText = (error: unknown) => {
   return "השמירה נכשלה. נסו שוב.";
 };
 
-/**
- * Release start date editor and the BINA date-change decision, in the expanded job row.
- * The BINA date is never applied on its own (decision Q3): the admin chooses.
- */
+const toDate = (isoDay: string) => (isoDay ? new Date(`${isoDay}T12:00:00`) : undefined);
+
 export const JobReleaseControls = ({ job, onSaved }: { job: JobWithStats; onSaved?: () => Promise<void> | void }) => {
   const scheduled = isJobScheduled(job.releaseAt);
   const [releaseDate, setReleaseDate] = useState(scheduled && job.releaseAt ? instantToReleaseDate(job.releaseAt) : "");
@@ -82,40 +68,36 @@ export const JobReleaseControls = ({ job, onSaved }: { job: JobWithStats; onSave
   const handleKeepJobDate = () => change && void save({ bina_due_acknowledged_date: change.binaDueDate });
 
   return (
-    <div className="mb-4 space-y-3 border-b border-border/60 pb-4" onClick={(event) => event.stopPropagation()}>
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="space-y-1">
-          <Label htmlFor={`release-${job.job.id}`} className="text-xs text-muted-foreground">תאריך כניסה לייצור</Label>
-          <Input
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="w-48 rounded-md border bg-card">
+          <DatePicker
             id={`release-${job.job.id}`}
-            type="date"
-            value={releaseDate}
-            onChange={(event) => setReleaseDate(event.target.value)}
-            className="h-8 w-44 text-sm"
-            disabled={saving}
+            label="תאריך כניסה לייצור"
+            placeholder="מיד (ללא תאריך)"
+            allowPast={false}
+            value={toDate(releaseDate)}
+            onChange={(value) => setReleaseDate(value ? dateKey(value) : "")}
           />
         </div>
-        <Button size="sm" variant="outline" className="h-8" onClick={handleSaveRelease} disabled={saving}>שמירת תאריך</Button>
-        {scheduled && (
-          <Button size="sm" variant="ghost" className="h-8" onClick={handleReleaseNow} disabled={saving}>שחרור עכשיו</Button>
-        )}
-        <p className="text-xs text-muted-foreground">
-          {scheduled
-            ? "העובדים יראו את העבודה בתחנות מתחילת היום שנקבע."
-            : "העבודה משוחררת: כל התחנות במסלול רואות אותה."}
-        </p>
+        <Button size="sm" variant="outline" onClick={handleSaveRelease} disabled={saving}>שמירת תאריך</Button>
+        {scheduled ? <Button size="sm" variant="ghost" onClick={handleReleaseNow} disabled={saving}>שחרור עכשיו</Button> : null}
       </div>
-      {change && (
-        <div className="flex flex-wrap items-center gap-3 text-sm">
-          <span className="inline-flex items-center gap-1.5">
-            <Dot tone="amber" />
-            BINA הזיז את תאריך האספקה ל-{shortDate(change.binaDueDate)} · בעבודה: {shortDate(change.jobDueDate)}
-          </span>
-          <Button size="sm" variant="outline" className="h-8" onClick={handleApplyBinaDate} disabled={saving}>עדכון לתאריך BINA</Button>
-          <Button size="sm" variant="ghost" className="h-8" onClick={handleKeepJobDate} disabled={saving}>השארת התאריך הנוכחי</Button>
+      <p className="text-[12px] text-muted-foreground">
+        {scheduled
+          ? "העובדים יראו את העבודה בתחנות מתחילת היום שנקבע."
+          : "העבודה משוחררת: כל התחנות במסלול רואות אותה."}
+      </p>
+      {change ? (
+        <div className="space-y-2">
+          <StatusMark tone="due" text={`BINA הזיז את מועד האספקה ל-${dayText(change.binaDueDate)} · בעבודה: ${dayText(change.jobDueDate)}`} />
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" onClick={handleApplyBinaDate} disabled={saving}>עדכון לתאריך BINA</Button>
+            <Button size="sm" variant="ghost" onClick={handleKeepJobDate} disabled={saving}>השארת התאריך הנוכחי</Button>
+          </div>
         </div>
-      )}
-      {error && <p className="text-xs text-destructive" role="alert">{error}</p>}
+      ) : null}
+      {error ? <p className="text-[12px] text-late" role="alert">{error}</p> : null}
     </div>
   );
 };

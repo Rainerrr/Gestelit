@@ -3,7 +3,7 @@ import {
   fetchJobItemsForJob,
   createJobItem,
 } from "@/lib/data/job-items";
-import { getJobById } from "@/lib/data/jobs";
+import { findJobByNumber, getJobById } from "@/lib/data/jobs";
 import {
   requireAdminPassword,
   createErrorResponse,
@@ -13,6 +13,28 @@ import { isValidUUID } from "@/lib/utils/validation";
 type RouteParams = {
   params: Promise<{ id: string }>;
 };
+
+/**
+ * The job for a route key: a job id (UUID) or a job number ("91018", from deep links and global search).
+ * Unknown keys get a typed 404 (JOB_NOT_FOUND) instead of the old silent 400 (admin spec §5.4, P2a bug).
+ */
+async function resolveJob(key: string) {
+  let trimmed = key.trim();
+  try {
+    trimmed = decodeURIComponent(trimmed).trim();
+  } catch {
+    /* already decoded */
+  }
+  if (!trimmed) return null;
+  if (isValidUUID(trimmed)) return getJobById(trimmed);
+  return findJobByNumber(trimmed);
+}
+
+const jobNotFound = () =>
+  NextResponse.json(
+    { error: "JOB_NOT_FOUND", message: "No job with this id or number" },
+    { status: 404 },
+  );
 
 /**
  * GET /api/admin/jobs/[id]/items
@@ -29,31 +51,17 @@ export async function GET(request: Request, { params }: RouteParams) {
     return createErrorResponse(error);
   }
 
-  const { id: jobId } = await params;
-
-  // Validate job ID format
-  if (!isValidUUID(jobId)) {
-    return NextResponse.json(
-      { error: "INVALID_JOB_ID", message: "Invalid job ID format" },
-      { status: 400 },
-    );
-  }
+  const { id: jobKey } = await params;
 
   const { searchParams } = new URL(request.url);
   const includeInactive = searchParams.get("includeInactive") === "true";
   const includeWipBalances = searchParams.get("includeWipBalances") === "true";
 
   try {
-    // Verify job exists
-    const job = await getJobById(jobId);
-    if (!job) {
-      return NextResponse.json(
-        { error: "JOB_NOT_FOUND" },
-        { status: 404 },
-      );
-    }
+    const job = await resolveJob(jobKey);
+    if (!job) return jobNotFound();
 
-    const items = await fetchJobItemsForJob(jobId, {
+    const items = await fetchJobItemsForJob(job.id, {
       includeStations: true,
       includeProgress: true,
       includeInactive,
@@ -103,15 +111,7 @@ export async function POST(request: Request, { params }: RouteParams) {
     return createErrorResponse(error);
   }
 
-  const { id: jobId } = await params;
-
-  // Validate job ID format
-  if (!isValidUUID(jobId)) {
-    return NextResponse.json(
-      { error: "INVALID_JOB_ID", message: "Invalid job ID format" },
-      { status: 400 },
-    );
-  }
+  const { id: jobKey } = await params;
 
   const body = (await request.json().catch(() => null)) as CreateJobItemPayload | null;
 
@@ -158,17 +158,11 @@ export async function POST(request: Request, { params }: RouteParams) {
   }
 
   try {
-    // Verify job exists
-    const job = await getJobById(jobId);
-    if (!job) {
-      return NextResponse.json(
-        { error: "JOB_NOT_FOUND" },
-        { status: 404 },
-      );
-    }
+    const job = await resolveJob(jobKey);
+    if (!job) return jobNotFound();
 
     const item = await createJobItem({
-      job_id: jobId,
+      job_id: job.id,
       name: body.name.trim(),
       pipeline_preset_id: body.pipeline_preset_id ?? null,
       station_ids: body.station_ids,
