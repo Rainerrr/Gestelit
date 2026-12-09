@@ -65,19 +65,23 @@ describe("HR complaint detail", () => {
     expect(screen.queryByText("טלפון")).toBeNull();
     expect(screen.queryByText("מספר עובד שהוזן")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "קבלתי" }));
+    // One next-step primary in the side panel (§5.20).
+    fireEvent.click(screen.getByRole("button", { name: "קבלתי את הפנייה" }));
     await waitFor(() => expect(screen.getByText(/קיבל\/ה את הפנייה/)).toBeTruthy());
     const [, init] = fetchMock.mock.calls[1];
     expect(JSON.parse(init.body)).toEqual({ action: "receive" });
-    expect(screen.queryByRole("button", { name: "קבלתי" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "קבלתי את הפנייה" })).toBeNull();
+    expect(screen.getByRole("button", { name: "התחלת טיפול" })).toBeTruthy();
   });
 
   it("only offers allowed next statuses", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => anonymousDetail }));
     render(<DetailPage />);
-    const select = (await screen.findByLabelText("שינוי סטטוס")) as HTMLSelectElement;
-    const options = [...select.options].map((o) => o.textContent);
-    expect(options).toEqual(["בחירת סטטוס", "התקבלה", "נסגרה"]);
+    // A new case: the primary receives it; ⋯ offers closing only (no reopen, no resolve before receipt).
+    expect(await screen.findByRole("button", { name: "קבלתי את הפנייה" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "פעולות נוספות" }));
+    const items = (await screen.findAllByRole("menuitem")).map((item) => item.textContent);
+    expect(items).toEqual(["סגירת הפנייה…"]);
   });
 });
 
