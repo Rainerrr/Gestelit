@@ -299,6 +299,7 @@ export async function fetchAllStations(options?: {
       station_reasons: mergeStationReasonsWithDefault(row.station_reasons),
       maintenance_enabled: row.maintenance_enabled ?? false,
       maintenance_services: row.maintenance_services ?? [],
+      rated_units_per_hour: row.rated_units_per_hour == null ? null : Number(row.rated_units_per_hour),
       created_at: row.created_at,
       updated_at: row.updated_at,
     },

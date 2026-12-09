@@ -33,6 +33,7 @@ describe("station list keeps the rated speed", () => {
   it("selects rated_units_per_hour so the edit dialog is prefilled", () => {
     const src = readFileSync("lib/data/admin-management.ts", "utf8");
     expect(src).toMatch(/maintenance_services, rated_units_per_hour, created_at/);
+    expect(src).toContain("rated_units_per_hour: row.rated_units_per_hour == null ? null : Number(row.rated_units_per_hour)");
     const dialog = readFileSync("app/admin/manage/_components/station-form-dialog.tsx", "utf8");
     expect(dialog).toContain("ratedValue !== (station?.rated_units_per_hour ?? null)");
   });
