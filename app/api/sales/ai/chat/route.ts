@@ -3,6 +3,7 @@ import { requireSalesScope } from "@/lib/auth/sales-session";
 import { checkInMemoryRateLimit } from "@/lib/ai/rate-limit";
 import { runSalesChat } from "@/lib/data/sales-chat";
 import { resolveSalesScope } from "@/lib/sales/scope";
+import { isAiSessionId } from "@/lib/ai/http";
 
 export const dynamic = "force-dynamic";
 
@@ -26,6 +27,8 @@ export async function POST(request: Request) {
       requestedScope: resolveSalesScope(body?.scope, user.is_admin),
       dateFrom: typeof body?.dateFrom === "string" ? body.dateFrom : null,
       dateTo: typeof body?.dateTo === "string" ? body.dateTo : null,
+      // Optional: continues this user's audited session (the answer returns sessionId).
+      sessionId: isAiSessionId(body?.sessionId) ? body.sessionId : null,
     });
     return NextResponse.json(answer);
   } catch (error) {
