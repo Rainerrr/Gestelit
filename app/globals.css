@@ -16,8 +16,8 @@
     --popover: 0 0% 100%;
     --popover-foreground: 250 18% 15%;
 
-    /* Neutral slate-blue primary (purple is reserved for the logo) */
-    --primary: 215 45% 30%;
+    /* Blue primary - rich and accessible */
+    --primary: 271 53% 37%;
     --primary-foreground: 0 0% 100%;
 
     /* Secondary - warm off-white, NOT gray */
@@ -29,7 +29,7 @@
     --muted-foreground: 220 9% 40%;
 
     /* Accent - visible hover states */
-    --accent: 215 30% 94%;
+    --accent: 271 30% 94%;
     --accent-foreground: 250 18% 15%;
 
     /* Destructive */
@@ -41,11 +41,11 @@
     --input: 250 14% 89%;
 
     /* Ring for focus states */
-    --ring: 215 45% 30%;
+    --ring: 271 53% 37%;
     --radius: 0.75rem;
 
     /* Chart colors - vibrant for light backgrounds */
-    --chart-1: 215 55% 38%;
+    --chart-1: 271 53% 37%;
     --chart-2: 160 60% 35%;
     --chart-3: 12 80% 50%;
     --chart-4: 43 80% 48%;
@@ -71,8 +71,8 @@
     --popover: 224 40% 10%;
     --popover-foreground: 210 40% 98%;
 
-    --primary: 213 60% 68%;
-    --primary-foreground: 222 47% 11%;
+    --primary: 271 65% 70%;
+    --primary-foreground: 0 0% 100%;
 
     --secondary: 215 27% 16%;
     --secondary-foreground: 210 40% 98%;
@@ -88,10 +88,10 @@
 
     --border: 215 27% 20%;
     --input: 215 27% 24%;
-    --ring: 213 60% 68%;
+    --ring: 271 65% 70%;
 
     /* Chart colors - brighter for dark backgrounds */
-    --chart-1: 213 60% 68%;
+    --chart-1: 271 65% 70%;
     --chart-2: 160 58% 49%;
     --chart-3: 12 78% 60%;
     --chart-4: 43 74% 62%;
