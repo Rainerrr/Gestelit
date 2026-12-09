@@ -136,7 +136,7 @@ export const JobFormDialog = ({
           {error && (
             <Alert
               variant="destructive"
-              className="border-red-500/30 bg-red-500/10 text-right text-sm text-red-400"
+              className="border-late/30 bg-late-tint text-right text-sm text-late"
             >
               <AlertDescription>{error}</AlertDescription>
             </Alert>
