@@ -148,7 +148,7 @@ export function PeriodChips<P extends string = Period>({ value, presets = DEFAUL
           return preset === "custom" ? <PopoverAnchor asChild key={preset}>{chip}</PopoverAnchor> : chip;
         })}
       </div>
-      <PopoverContent dir="rtl" align="start" collisionPadding={12} className="w-auto rounded-xl p-4">{picker}</PopoverContent>
+      <PopoverContent dir="rtl" align="start" collisionPadding={12} className="w-auto rounded-lg p-4">{picker}</PopoverContent>
       {isDesktop === false ? (
         <Sheet open={open} onOpenChange={setOpen}>
           <SheetContent side="bottom" dir="rtl" className="rounded-t-2xl">

@@ -39,10 +39,10 @@ describe("AI table artifact", () => {
     // Admin tables open full-width (P7 page); the filled Excel button is the only filled button.
     expect(screen.getByRole("link", { name: "⤢ פתיחה כטבלה" }).getAttribute("href")).toBe(`/admin/ask/table/${table.id}`);
   });
-  it("hides the download once the stored spec expired", () => {
+  it("keeps the download for a table from an older conversation (links no longer expire, §8 ai-experience)", () => {
     render(<AiTableArtifactView table={table} now={Date.parse("2026-12-11T00:00:00Z")} />);
-    expect(screen.queryByRole("link", { name: "הורדה ל-Excel" })).toBeNull();
-    expect(screen.getByText(/הקישור פג/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "הורדה ל-Excel" }).getAttribute("href")).toBe(table.downloadUrl);
+    expect(screen.queryByText(/הקישור פג/)).toBeNull();
   });
   it("formats missing values as a dash, never as 0", () => {
     expect(formatAiCell({ type: "number" }, null)).toBe("—");

@@ -92,10 +92,7 @@ function ChatEmptyState({
   description: string;
 }) {
   return (
-    <div className="flex min-h-[280px] flex-col items-center justify-center rounded-xl border border-dashed border-border bg-muted/20 p-8 text-center">
-      <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
-        <MessageSquare className="h-6 w-6" />
-      </div>
+    <div className="flex min-h-[200px] flex-col items-center justify-center rounded-lg border border-dashed border-border p-8 text-center">
       <h3 className="text-base font-semibold text-foreground">{title}</h3>
       <p className="mt-2 max-w-sm text-sm leading-6 text-muted-foreground">
         {description}
@@ -112,7 +109,7 @@ function ChatErrorState({
   message?: string;
 }) {
   return (
-    <div className="rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive">
+    <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive">
       <div className="flex items-center gap-2 font-semibold">
         <AlertTriangle className="h-4 w-4" />
         <span>{message}</span>
@@ -149,7 +146,7 @@ function ConversationList({
         {Array.from({ length: 5 }).map((_, index) => (
           <div
             key={index}
-            className="h-20 animate-pulse rounded-xl border border-border bg-muted/30"
+            className="h-20 animate-pulse rounded-lg border border-border bg-muted/30"
           />
         ))}
       </div>
@@ -179,7 +176,7 @@ function ConversationList({
             type="button"
             onClick={() => onSelect(thread)}
             className={cn(
-              "w-full rounded-xl border p-3 text-right transition",
+              "w-full rounded-lg border p-3 text-right transition",
               active
                 ? "border-primary/40 bg-primary/10"
                 : "border-border bg-card hover:border-primary/30 hover:bg-muted/30",
@@ -209,7 +206,7 @@ function ConversationList({
                   {thread.last_message_preview || "אין הודעות עדיין"}
                 </p>
               </div>
-              <time className="shrink-0 font-mono text-[11px] text-muted-foreground">
+              <time className="shrink-0 num text-[11px] text-muted-foreground">
                 {formatTime(thread.last_message_at ?? thread.created_at)}
               </time>
             </div>
@@ -253,7 +250,7 @@ function MessageThread({
           <div
             key={index}
             className={cn(
-              "h-14 animate-pulse rounded-2xl bg-muted/40",
+              "h-14 animate-pulse rounded-lg bg-muted/40",
               index % 2 === 0 ? "mr-auto w-3/5" : "ml-auto w-2/3",
             )}
           />
@@ -263,7 +260,7 @@ function MessageThread({
   }
 
   return (
-    <div className="flex h-full min-h-[360px] flex-col overflow-hidden rounded-xl border border-border bg-background">
+    <div className="flex h-full min-h-[360px] flex-col overflow-hidden rounded-lg border border-border bg-background">
       <div className="border-b border-border bg-card/80 px-4 py-3">
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -299,7 +296,7 @@ function MessageThread({
               >
                 <div
                   className={cn(
-                    "max-w-[82%] rounded-2xl px-4 py-3 shadow-sm",
+                    "max-w-[82%] rounded-lg px-4 py-3 shadow-sm",
                     own
                       ? "bg-primary text-primary-foreground"
                       : "bg-muted text-foreground",
@@ -308,7 +305,7 @@ function MessageThread({
                   <div className="mb-1 flex items-center gap-2 text-[11px] opacity-80">
                     <UserRound className="h-3 w-3" />
                     <span>{message.sender_label}</span>
-                    <time className="font-mono">{formatTime(message.created_at)}</time>
+                    <time className="num">{formatTime(message.created_at)}</time>
                   </div>
                   <p className="whitespace-pre-wrap text-sm leading-6">{message.body}</p>
                 </div>
@@ -381,7 +378,7 @@ function MessageComposer({
         <Button
           type="button"
           size="icon"
-          className="h-12 w-12 shrink-0 rounded-xl"
+          className="h-12 w-12 shrink-0 rounded-lg"
           disabled={!canSend}
           onClick={() => void send()}
           aria-label="שלח הודעה"
@@ -965,7 +962,7 @@ export function WorkerChatSheet({ sessionId }: { sessionId?: string | null }) {
         <Button
           type="button"
           variant="outline"
-          className="relative min-h-11 rounded-xl"
+          className="relative min-h-11 rounded-lg"
           disabled={!sessionId}
         >
           <MessageSquare className="h-4 w-4" />

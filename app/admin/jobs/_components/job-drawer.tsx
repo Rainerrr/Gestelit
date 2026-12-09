@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { MoreHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -130,8 +131,17 @@ export function JobDrawer({ row, open, onClose, onChanged }: {
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
+  const searchParams = useSearchParams();
   const jobId = row?.id ?? null;
   const jobNumber = row?.number ?? null;
+  // הודעה לרצפה opens the §5.11 sheet in place (mounted once on the page), keeping the board's filters and ?job=.
+  const messageHref = (() => {
+    const next = new URLSearchParams(searchParams?.toString() ?? "");
+    next.set("message", "1");
+    if (row?.currentStation) next.set("station", row.currentStation.id);
+    else next.delete("station");
+    return `/admin/jobs?${next.toString()}`;
+  })();
 
   // Shifts of this job: active ones first, then the ended ones of the last year.
   useEffect(() => {
@@ -299,7 +309,7 @@ export function JobDrawer({ row, open, onClose, onChanged }: {
               </Button>
             ) : null}
             <Button asChild variant="outline" size="sm">
-              <Link href={row.currentStation ? `/admin/messages?station=${encodeURIComponent(row.currentStation.id)}` : "/admin/messages"}>הודעה לרצפה</Link>
+              <Link href={messageHref} scroll={false}>הודעה לרצפה</Link>
             </Button>
             {late ? (
               <AskChip

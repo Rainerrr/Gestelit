@@ -27,6 +27,12 @@ import { FreshnessChip, useBinaFreshness } from "@/components/kit/shell/freshnes
 import { useNavBadges, type NavBadges } from "@/components/kit/shell/use-nav-badges";
 import { SalesChrome, SalesExtras } from "@/components/kit/shell/sales/sales-chrome";
 import { AssistantDock, AssistantDockProvider, useAssistantDock } from "@/components/ai/assistant-dock";
+import { registerPurchasingBadges } from "@/app/purchasing/_components/nav-badges";
+// Package badge sources, registered from the shell so they show from the first page (§2.2): רכש / ספקים (P3) and
+// מכירות › לקוחות (P8, registers on import). Both are GETs; a role without access gets null and no badge.
+import "@/components/sales/customers/unassigned-badge";
+
+registerPurchasingBadges();
 
 /**
  * The one portal shell (admin spec §1.7, §5.1). Role-aware: SideNav + TopBar (≥1024) or PhoneHeader + BottomTabs.
@@ -38,7 +44,7 @@ import { AssistantDock, AssistantDockProvider, useAssistantDock } from "@/compon
  * Print pages (posters) render bare.
  */
 
-const BARE_PATHS = ["/admin/hr/complaints/poster", "/admin/manage/stations/posters", "/admin/stations/posters"];
+const BARE_PATHS = ["/admin/hr/complaints/poster", "/admin/stations/posters"];
 const isBare = (pathname: string) => BARE_PATHS.some((path) => pathname === path || pathname.startsWith(`${path}/`));
 
 const wideQuery = "(min-width: 1280px)";

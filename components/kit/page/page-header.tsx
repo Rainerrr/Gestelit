@@ -153,7 +153,8 @@ export function PageHeader({ title, context, back, primary, actions = [], overfl
           <div className="flex shrink-0 items-center gap-2">
             {primary}
             {actions.map((action, index) => <span key={index} className="contents">{action}</span>)}
-            {exportSlot}
+            {/* data-page-export: the ✦ dock's "⤓" chip runs this export directly, with no AI call (§4.4). */}
+            {exportSlot ? <span data-page-export className="contents">{exportSlot}</span> : null}
             {visibleOverflow.length ? (
               <OverflowMenu items={visibleOverflow} open={overflowOpen} onOpenChange={setOverflowOpen} />
             ) : null}

@@ -4,6 +4,8 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { AssistantAnswerView } from "@/components/ai/assistant-answer";
 import { AskProgress } from "@/components/ai/ask-progress";
+import { saveTableReport } from "@/components/ai/assistant-saved";
+import { useToast } from "@/components/kit/feedback/toast";
 import type { AskInput, AssistantTurn, StageLine } from "@/components/ai/assistant-types";
 
 /**
@@ -31,6 +33,17 @@ export function AssistantThread({ turns, busy, startedAt, stages, error, onRetry
   const lastAnswer = useRef<HTMLElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const last = turns.at(-1);
+  const { toast } = useToast();
+
+  // "☆ שמירה" on an answer (§4.9): saved for the signed-in user only, named after the table (else the headline).
+  const handleSaveReport = async (index: number, tableId: string) => {
+    const turn = turns[index];
+    const question = turns.slice(0, index).reverse().find((entry) => entry.role === "user");
+    const table = turn?.answer?.tables?.find((entry) => entry.id === tableId);
+    const name = table?.title || turn?.answer?.headline || question?.label || question?.content || "טבלה שמורה";
+    const saved = await saveTableReport({ tableId, name, prompt: question?.label ?? question?.content ?? name }).catch(() => false);
+    toast({ text: saved ? "נשמר בשמורים של ✦ שאלו" : "לא הצלחנו לשמור. נסו שוב.", tone: saved ? undefined : "danger" });
+  };
 
   useEffect(() => {
     if (!busy && last?.role === "assistant" && lastAnswer.current && scroller.current) {
@@ -49,7 +62,7 @@ export function AssistantThread({ turns, busy, startedAt, stages, error, onRetry
         ) : (
           <article key={index} ref={index === turns.length - 1 ? lastAnswer : undefined} aria-label="תשובה">
             {turn.answer ? (
-              <AssistantAnswerView answer={turn.answer} stages={turn.stages} onAsk={onAsk} disabled={busy} />
+              <AssistantAnswerView answer={turn.answer} stages={turn.stages} onAsk={onAsk} disabled={busy} onSaveReport={(tableId) => void handleSaveReport(index, tableId)} />
             ) : (
               <p className="text-[14px]">{turn.content}</p>
             )}

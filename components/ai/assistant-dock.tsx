@@ -488,13 +488,27 @@ export function AssistantDock({ variant }: { variant: "docked" | "sheet" }) {
     resizing.current = null;
   };
 
+  // "⤓" chips export the screen's own table at once (no AI): they press the page's export button. Only a page with
+  // no export of its own sends the request to the model.
+  const handleChip = (chip: (typeof chips)[number]) => {
+    if (chip.kind === "export") {
+      const pageExport = document.querySelector<HTMLElement>("[data-page-export] button:not([disabled]), [data-page-export] a[href]");
+      if (pageExport) {
+        pageExport.click();
+        return;
+      }
+    }
+    dock.ask({ prompt: chip.prompt || chip.label, label: chip.label });
+  };
+
   const empty = (
     <div className="space-y-3">
+      {screenKey === "complaints" ? <p className="text-[13px] text-muted-foreground">העוזר לא קורא תוכן פניות עובדים.</p> : null}
       {seenNote ? <p className="text-[13px] text-muted-foreground">{seenNote}</p> : null}
       {chips.length ? (
         <div className="flex flex-wrap gap-2">
           {chips.map((chip) => (
-            <button key={chip.id} type="button" onClick={() => dock.ask({ prompt: chip.prompt || chip.label, label: chip.label })} className={cn(kit.askChip, tokens.focusRing)}>
+            <button key={chip.id} type="button" onClick={() => handleChip(chip)} className={cn(kit.askChip, tokens.focusRing)}>
               <span aria-hidden className="text-primary">{chip.kind === "export" ? "⤓" : "✦"}</span>
               {chip.label}
             </button>

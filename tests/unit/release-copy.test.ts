@@ -8,23 +8,24 @@ import { describe, expect, it } from "vitest";
  */
 const ROOT = path.resolve(__dirname, "../..");
 const SCREENS = [
-  "app/admin/bina",
+  "app/admin/release",
   "app/admin/jobs",
   "app/admin/workflows",
   "app/admin/manage",
+  "app/admin/stations",
+  "app/admin/weekly",
   "app/admin/_components",
   "components/admin",
   "app/(worker)",
   "components/work",
   "components/worker",
   "lib/i18n",
-  // Procurement screen (also rendered at /purchasing) and AI drafts the user sees.
-  "app/admin/operations",
+  // Procurement screens and AI drafts the user sees.
   "app/purchasing",
   "lib/ai/tools",
 ];
 // AI prompt text that tells the model NOT to present load; not visible copy.
-const PROMPT_EXCEPTIONS = new Set(["app/admin/bina/weekly/page.tsx"]);
+const PROMPT_EXCEPTIONS = new Set<string>([]);
 const BANNED = /תכנון|תוכנית ייצור|תוכנית הייצור|עומס|יצירת עבודה/;
 
 const walk = (dir: string): string[] =>
@@ -49,9 +50,8 @@ describe("release wording on production screens", () => {
     expect(hits).toEqual([]);
   });
 
-  // The release flow left the retired BINA screen (P4) for /admin/release (P2a). Read the release code wherever it
-  // lives; in a tree without the release screen (P4's branch before P2a merges) there is nothing to check.
-  const RELEASE_DIRS = ["app/admin/release", "components/admin", "app/admin/bina"].map((dir) => path.join(ROOT, dir));
+  // The release flow left the retired BINA screen (P4) for /admin/release (P2a).
+  const RELEASE_DIRS = ["app/admin/release", "components/admin"].map((dir) => path.join(ROOT, dir));
   const releaseFiles = RELEASE_DIRS.flatMap((dir) => {
     try {
       return walk(dir);
@@ -59,9 +59,7 @@ describe("release wording on production screens", () => {
       return [];
     }
   });
-  const hasReleaseScreen = releaseFiles.some((file) => file.includes(`${path.sep}release${path.sep}`) || file.endsWith("bina-dashboard.tsx"));
-
-  it.skipIf(!hasReleaseScreen)("states that the PKA itself is unchanged in BINA and that every route station sees it", () => {
+  it("states that the PKA itself is unchanged in BINA and that every route station sees it", () => {
     const release = releaseFiles.map((file) => readFileSync(file, "utf8")).join("\n");
     expect(release).toContain("הפק״ע קיימת ב-BINA ואינה משתנה; כאן רק בוחרים מסלול תחנות ומשחררים לעובדים");
     expect(release).toContain("כל התחנות במסלול יראו את העבודה");

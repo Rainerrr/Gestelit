@@ -40,7 +40,7 @@ export function AskProgress({ startedAt, stages, onStop, className }: {
             <li key={`${stage.tool}-${index}`} className={cn("flex items-center gap-1.5", stage.failed && "text-late")}>
               <span aria-hidden className="w-3 text-center">{stage.failed ? "✕" : stage.done ? "✓" : "·"}</span>
               <span>
-                {stage.failed ? `לא הצלחתי לקרוא את ${stage.label}. שאר התשובה מבוססת על מה שכן נקרא.` : stage.label}
+                {stage.failed ? `לא הצלחתי לקרוא ${stage.label.replace(/^קורא\s+/, "")}. שאר התשובה מבוססת על מה שכן נקרא.` : stage.label}
                 {stage.done && typeof stage.rows === "number" ? <> · <bdi dir="ltr" className="num">{stage.rows.toLocaleString("he-IL")}</bdi> שורות</> : null}
               </span>
             </li>

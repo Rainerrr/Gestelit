@@ -49,22 +49,21 @@ export function formatAiCell(column: Pick<AiTableColumn, "type">, value: AiTable
   return String(value);
 }
 
-const isExpired = (table: AiTableArtifact, now: number) => Boolean(table.expiresAt && Date.parse(table.expiresAt) <= now);
-
 const toTsv = (table: AiTableArtifact) =>
   [table.columns.map((column) => column.label).join("\t"), ...table.previewRows.map((row) => table.columns.map((column) => {
     const value = row[column.key];
     return value === null || value === undefined ? "" : String(value).replace(/[\t\n]/g, " ");
   }).join("\t"))].join("\n");
 
-export function AiTableArtifactView({ table, now, openHref, className }: { table: AiTableArtifact; now?: number; openHref?: string | null; className?: string }) {
-  // Expiry is judged once per mount; a reopened conversation shows an old link as expired (TTL removal is P7).
-  const [mountedAt] = useState(() => Date.now());
+/**
+ * Table links no longer expire (P7: the store keeps the owner and hash checks and ignores expires_at), so a table
+ * from an older conversation still downloads; `expiresAt` on stored answers is ignored. `now` is kept for callers.
+ */
+export function AiTableArtifactView({ table, openHref, className }: { table: AiTableArtifact; now?: number; openHref?: string | null; className?: string }) {
   const [showAll, setShowAll] = useState(false);
   const [copied, setCopied] = useState(false);
   const extras = table as TableWithExtras;
   const currency = extras.currency ?? "ILS";
-  const expired = isExpired(table, now ?? mountedAt);
   const loaded = table.previewRows.length;
   const rows = showAll ? table.previewRows : table.previewRows.slice(0, PREVIEW);
   const hidden = loaded - rows.length;
@@ -81,21 +80,17 @@ export function AiTableArtifactView({ table, now, openHref, className }: { table
       <header className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
         <h4 className="min-w-0 flex-1 truncate text-[13px] font-semibold" title={table.title}><BidiText text={table.title} /></h4>
         <span className="num text-[12px] text-muted-foreground">{display.int(table.totalRows)} שורות</span>
-        {tableHref && !expired ? (
+        {tableHref ? (
           <Button asChild variant="ghost" size="sm" className="h-8 px-2 text-[12px]">
             <Link href={tableHref}>⤢ פתיחה כטבלה</Link>
           </Button>
         ) : null}
-        {expired ? (
-          <span className="text-[12px] text-muted-foreground">הקישור פג. שאלו שוב כדי לבנות את הטבלה מחדש.</span>
-        ) : (
-          <Button asChild size="sm" className="h-8 gap-1.5 px-3 text-[12px]">
-            <a href={table.downloadUrl} download aria-label="הורדה ל-Excel">
-              <span aria-hidden>⤓</span>
-              ייצוא ל-Excel
-            </a>
-          </Button>
-        )}
+        <Button asChild size="sm" className="h-8 gap-1.5 px-3 text-[12px]">
+          <a href={table.downloadUrl} download aria-label="הורדה ל-Excel">
+            <span aria-hidden>⤓</span>
+            ייצוא ל-Excel
+          </a>
+        </Button>
       </header>
       {loaded > 0 ? (
         <div className="overflow-x-auto overscroll-x-contain" tabIndex={0} role="region" aria-label={`תצוגה מקדימה: ${table.title}`}>

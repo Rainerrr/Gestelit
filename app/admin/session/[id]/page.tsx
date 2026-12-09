@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, use } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState, use } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import {
@@ -25,6 +25,7 @@ import { Dash, Duration, Num } from "@/components/kit/data/cells";
 import { StatusMark } from "@/components/kit/data/status-mark";
 import { EmptyLine, InlineError, RefreshingHint, SkeletonRows } from "@/components/kit/data/states";
 import { AskChip } from "@/components/ai/ask-chip";
+import { FloorMessageSheetFromUrl } from "@/components/chat/chat-ui";
 import { kit } from "@/components/kit/tokens";
 import { useAdminGuard } from "@/hooks/useAdminGuard";
 import { useSessionTimeline } from "@/hooks/useSessionTimeline";
@@ -265,7 +266,7 @@ export default function SessionDetailPage({ params }: Props) {
         }
         overflow={[
           { label: "סיום המשמרת…", onSelect: () => setEndOpen(true), hidden: !isActive },
-          { label: "הודעה לרצפה", href: session.stationId ? `/admin/messages?station=${encodeURIComponent(session.stationId)}` : "/admin/messages" },
+          { label: "הודעה לרצפה", href: session.stationId ? `/admin/session/${session.id}?message=1&station=${encodeURIComponent(session.stationId)}` : `/admin/session/${session.id}?message=1` },
         ]}
         screen={{
           screen: "jobs",
@@ -399,6 +400,10 @@ export default function SessionDetailPage({ params }: Props) {
           ) : <Dash />}
         </DialogContent>
       </Dialog>
+      {/* הודעה לרצפה (§5.11), opened from ⋯ through ?message=1&station=<id>. */}
+      <Suspense fallback={null}>
+        <FloorMessageSheetFromUrl />
+      </Suspense>
     </AppPage>
   );
 }

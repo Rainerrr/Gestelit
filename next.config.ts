@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { nextRedirects } from "./lib/nav/redirects";
 
 const nextConfig: NextConfig = {
   output: "standalone",
@@ -17,6 +18,8 @@ const nextConfig: NextConfig = {
       },
       { source: "/sales/business", destination: "/sales/jobs?due=week", permanent: false },
       { source: "/sales/calendar", destination: "/sales/settings#calendar", permanent: false },
+      // Admin rebuild (admin spec §2.4, sweep S): every retired admin URL, from the one list in lib/nav/redirects.ts.
+      ...nextRedirects(),
     ];
   },
 };
