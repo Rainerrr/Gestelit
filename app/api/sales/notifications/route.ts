@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireSalesScope } from "@/lib/auth/sales-session";
-import { listSalesNotifications, markSalesNotificationsRead } from "@/lib/data/sales-notifications";
+import { listSalesNotifications, markSalesNotificationsRead, runSalesFollowUpReminders } from "@/lib/data/sales-notifications";
+import { cachedFor } from "@/lib/server/memory-cache";
 import { salesErrorResponse } from "@/lib/sales/route-error";
 
 export const dynamic = "force-dynamic";
@@ -10,6 +11,11 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export async function GET() {
   try {
     const user = await requireSalesScope("sales_personal_view");
+    // The reminders cron may not have run yet today (or at all on this server): make sure the
+    // bell lists the follow-ups the page already shows as due/overdue. Idempotent (dedupe key),
+    // throttled per rep, and never blocks the list.
+    await cachedFor(`sales:follow-up-reminders:${user.id}`, 10 * 60 * 1000, () =>
+      runSalesFollowUpReminders({ salesUserId: user.id })).catch(() => null);
     return NextResponse.json(await listSalesNotifications(user.id), { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return salesErrorResponse(error, "SALES_NOTIFICATIONS_FAILED");

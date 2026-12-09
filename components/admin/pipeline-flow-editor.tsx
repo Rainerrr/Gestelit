@@ -168,7 +168,7 @@ const StationNode = ({
               item.station.station_type}
           </span>
           {item.agent_config && (
-            <span className="mt-2 block text-xs font-medium text-violet-500">
+            <span className="mt-2 block text-xs font-medium text-slate-500">
               ✦ {item.agent_config.name}
             </span>
           )}

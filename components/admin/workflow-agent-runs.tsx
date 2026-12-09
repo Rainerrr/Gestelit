@@ -127,7 +127,7 @@ export function WorkflowAgentRuns({ refreshKey }: { refreshKey?: unknown }) {
       <div className="flex items-center justify-between gap-3">
         <div>
           <h3 className="flex items-center gap-2 text-lg font-semibold">
-            <Bot className="h-5 w-5 text-violet-500" />
+            <Bot className="h-5 w-5 text-slate-500" />
             סוכנים בעבודות
           </h3>
           <p className="mt-1 text-sm text-muted-foreground">

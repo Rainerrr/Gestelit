@@ -74,9 +74,10 @@ export function SalesShell({ children }: { children: ReactNode }) {
           </div>
         </aside>
         <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2 border-b pl-2 lg:hidden">
           <nav
             aria-label="כלי מכירות נוספים"
-            className="flex gap-4 overflow-x-auto border-b px-4 py-3 text-sm lg:hidden"
+            className="flex min-w-0 flex-1 gap-4 overflow-x-auto px-4 py-3 text-sm"
           >
             <Link className="whitespace-nowrap" href="/sales/business">
               מסמכי BINA ודירוג
@@ -90,8 +91,10 @@ export function SalesShell({ children }: { children: ReactNode }) {
             <Link className="whitespace-nowrap" href="/sales/dashboard">
               היום שלי
             </Link>
-            <SalesNotificationsBell className="-my-2 mr-auto shrink-0" />
           </nav>
+            {/* Outside the scrolling strip so the bell stays on screen on a phone. */}
+            <SalesNotificationsBell className="shrink-0" />
+          </div>
           {children}
         </div>
         <SalesAiAssistant />

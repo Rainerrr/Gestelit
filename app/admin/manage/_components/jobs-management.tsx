@@ -926,10 +926,12 @@ export const JobsManagement = ({
         {!readOnly && (
           <Button
             onClick={() => setShowWizard(true)}
-            className="bg-primary text-primary-foreground hover:bg-primary/90 font-medium shadow-lg shadow-primary/20"
+            variant="outline"
+            className="font-medium"
+            title="לעבודה שלא הגיעה מ-BINA"
           >
             <Plus className="h-4 w-4 ml-2" />
-            עבודה חדשה
+            עבודה ידנית
           </Button>
         )}
       </div>

@@ -9,7 +9,7 @@ import { AdminLayout } from "@/app/admin/_components/admin-layout";
 import { useAdminGuard } from "@/hooks/useAdminGuard";
 import { usePortal } from "@/contexts/PortalContext";
 import { canAccessHr } from "@/lib/auth/hr-access";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formatClockHe, formatMinutesHe, type DeviationStatus } from "@/lib/labor/labor-math";
@@ -269,7 +269,14 @@ const ImportTab = () => {
       </p>
       <div className="space-y-1.5">
         <Label htmlFor="attendance-csv">קובץ נוכחות</Label>
-        <Input id="attendance-csv" type="file" accept=".csv,text/csv" onChange={(e) => void handleFile(e)} disabled={busy} />
+        <div className="flex flex-wrap items-center gap-3">
+          {/* Hebrew button over a hidden native input (the browser's own one says "Choose File"). */}
+          <input id="attendance-csv" type="file" accept=".csv,text/csv" className="sr-only" onChange={(e) => void handleFile(e)} disabled={busy} />
+          <label htmlFor="attendance-csv" className={buttonVariants({ variant: "outline", className: busy ? "pointer-events-none opacity-50" : "cursor-pointer" })}>
+            בחירת קובץ
+          </label>
+          <span className="text-sm text-muted-foreground">{fileName ?? "לא נבחר קובץ"}</span>
+        </div>
       </div>
       {busy && <p role="status" className="text-sm text-muted-foreground">מעבד…</p>}
       {preview && (

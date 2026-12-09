@@ -301,20 +301,40 @@ function Sparkline({ values, labels }: { values: number[]; labels: string[] }) {
     max = Math.max(...values, 1);
   const step = values.length > 1 ? w / (values.length - 1) : 0;
   const points = values.map((v, i) => `${(w - i * step).toFixed(1)},${(h - 2 - (v / max) * (h - 4)).toFixed(1)}`);
+  const short = (v: number) => v.toLocaleString("he-IL", { notation: "compact", maximumFractionDigits: 1 });
+  const last = values.length - 1;
+  // RTL: the first year sits on the right, the latest on the left, with their amounts.
   return (
-    <svg
-      width={w}
-      height={h}
-      viewBox={`0 0 ${w} ${h}`}
-      className="text-slate-500"
-      role="img"
-      aria-label={labels.map((l, i) => `${l}: ${values[i].toLocaleString("he-IL")}`).join(", ")}
-    >
-      <polyline points={points.join(" ")} fill="none" stroke="currentColor" strokeWidth="1.5" />
-      {points.map((p, i) => {
-        const [x, y] = p.split(",");
-        return <circle key={i} cx={x} cy={y} r="1.75" fill="currentColor" />;
-      })}
-    </svg>
+    <span className="inline-flex items-center gap-1.5 tabular-nums" data-testid="paper-sparkline">
+      <span className="flex flex-col items-center leading-tight">
+        <span className="font-medium text-foreground">{short(values[0])}</span>
+        <span>{labels[0]}</span>
+      </span>
+      <svg
+        width={w}
+        height={h}
+        viewBox={`0 0 ${w} ${h}`}
+        className="text-slate-500"
+        role="img"
+        aria-label={labels.map((l, i) => `${l}: ${values[i].toLocaleString("he-IL")}`).join(", ")}
+      >
+        <polyline points={points.join(" ")} fill="none" stroke="currentColor" strokeWidth="1.5" />
+        {points.map((p, i) => {
+          const [x, y] = p.split(",");
+          return (
+            <g key={i}>
+              <circle cx={x} cy={y} r="1.75" fill="currentColor" />
+              <circle cx={x} cy={y} r="6" fill="transparent">
+                <title>{`${labels[i]}: ${values[i].toLocaleString("he-IL")}`}</title>
+              </circle>
+            </g>
+          );
+        })}
+      </svg>
+      <span className="flex flex-col items-center leading-tight">
+        <span className="font-medium text-foreground">{short(values[last])}</span>
+        <span>{labels[last]}</span>
+      </span>
+    </span>
   );
 }

@@ -112,7 +112,7 @@ export function ProcurementDataCheckButton({ from, to, search }: { from: string;
         בדיקת נתוני רכש
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-[min(1100px,calc(100vw-32px))]" dir="rtl">
+        <DialogContent className="max-w-[min(1100px,calc(100vw-32px))] sm:max-w-[min(1100px,calc(100vw-32px))] lg:max-w-[min(1100px,calc(100vw-32px))]" dir="rtl">
           <DialogHeader>
             <DialogTitle>בדיקת נתוני רכש</DialogTitle>
             <DialogDescription>

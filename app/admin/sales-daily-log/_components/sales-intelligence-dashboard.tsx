@@ -433,7 +433,7 @@ function MetricCard({ icon: Icon, label, value, detail, tone }: { icon: typeof T
     blue: "bg-blue-500/10 text-blue-400",
     green: "bg-emerald-500/10 text-emerald-400",
     red: "bg-rose-500/10 text-rose-400",
-    violet: "bg-violet-500/10 text-violet-400",
+    violet: "bg-slate-500/10 text-slate-600",
   };
   return (
     <Card className="min-w-0 border-border bg-card/70 p-3 sm:p-4">

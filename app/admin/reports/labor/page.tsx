@@ -59,7 +59,7 @@ const WorkerDayTab = ({ range }: { range: { from: string; to: string } }) => {
   );
   const rows = data?.rows ?? [];
   return (
-    <section className="space-y-3" aria-label="יום עובד">
+    <section className="min-w-0 space-y-3" aria-label="יום עובד">
       <p className="max-w-4xl text-sm leading-6 text-muted-foreground">
         נוכחות (ברוטו) מתחילה בכניסה לעבודה: שעון הנוכחות אם קיים, אחרת הפעולה הראשונה של העובד באפליקציה באותו יום.
         ייצור (נטו), הכנה ועצירה הם זמני הסטטוסים שהעובד דיווח בתחנה. &quot;לא מנוצל&quot; הוא זמן נוכחות שלא היה בתחנה.
@@ -107,7 +107,7 @@ const JobsTab = ({ range }: { range: { from: string; to: string } }) => {
   const jobs = data?.jobs ?? [];
   const showCost = data?.includeCost === true;
   return (
-    <section className="space-y-3" aria-label="עלות פק״ע">
+    <section className="min-w-0 space-y-3" aria-label="עלות פק״ע">
       <p className="max-w-4xl text-sm leading-6 text-muted-foreground">
         שעות בפק״ע הן סכום זמני העבודה בתחנות עבור הפק״ע בטווח שנבחר. {showCost ? "העלות מחושבת לפי שעות בפק״ע כפול תעריף השעה של כל עובד באותו יום; שעות של עובד ללא תעריף מוצגות בנפרד ולא מתומחרות." : ""}
       </p>

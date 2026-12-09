@@ -111,7 +111,7 @@ export const Td = ({ children, className }: { children?: ReactNode; className?: 
 );
 
 export const DataGrid = ({ children, label }: { children: ReactNode; label: string }) => (
-  <div className="overflow-x-auto rounded-lg border border-border bg-card">
+  <div className="w-full min-w-0 max-w-full overflow-x-auto rounded-lg border border-border bg-card">
     <table className="w-full text-sm" aria-label={label}>
       {children}
     </table>

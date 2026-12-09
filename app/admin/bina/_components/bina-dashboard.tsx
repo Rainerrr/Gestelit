@@ -1888,7 +1888,6 @@ export const BinaDashboard = ({ initialBinaId, initialPresetId }: { initialBinaI
                                 onCheckedChange={() => toggleStation(station.id)}
                               />
                               <span>{selectedStationIds.includes(station.id) ? `${selectedStationIds.indexOf(station.id) + 1}. ` : ""}{station.name}</span>
-                              <span className="text-xs text-muted-foreground">{station.code}</span>
                             </label>
                           ))
                         )}
@@ -1944,7 +1943,7 @@ export const BinaDashboard = ({ initialBinaId, initialPresetId }: { initialBinaI
                 {detailValue("תאריך אספקה", formatDate(drawerOrder?.due_at))}
                 {detailValue("סנכרון אחרון", formatDate(drawerOrder?.synced_at, true))}
                 {detailValue("כמות BINA", formatNumber(drawerOrder?.bina_quantity))}
-                {detailValue("כמות מתוכננת בגסטליט", formatNumber(drawerOrder?.gestelit_planned_quantity))}
+                {detailValue("כמות לייצור בגסטליט", formatNumber(drawerOrder?.gestelit_planned_quantity))}
                 {detailValue("כמות טובה שדווחה", formatNumber(drawerOrder?.gestelit_completed_good))}
                 {detailValue("עבודה בגסטליט", drawerOrder?.gestelit_job_number ? String(drawerOrder.gestelit_job_number) : "עדיין לא מקושר")}
                 {detailValue("שורות ייצור מ-BINA", formatNumber(drawerProductionRows.length || drawerOrder?.bina_production_row_count))}
