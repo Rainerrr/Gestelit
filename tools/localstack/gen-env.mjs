@@ -55,6 +55,7 @@ const values = {
   PORTAL_SESSION_SECRET: previous.PORTAL_SESSION_SECRET || rand(32),
   ADMIN_SESSION_SECRET: previous.ADMIN_SESSION_SECRET || rand(32),
   BINA_SYNC_KEY: previous.BINA_SYNC_KEY || `local-${rand(16)}`,
+  CRON_SECRET: previous.CRON_SECRET || rand(24), // local only: lets the visual checks call the cron routes
   OPENAI_API_KEY: "",
   NEXT_TELEMETRY_DISABLED: "1",
   LOCALSTACK_JWT_SECRET: jwtSecret,

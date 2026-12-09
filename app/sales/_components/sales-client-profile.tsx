@@ -26,6 +26,7 @@ import { cn } from "@/lib/utils";
 import { SalesMobileNav } from "@/components/sales/sales-mobile-nav";
 import { FollowUpDialog } from "@/components/sales/follow-up-dialog";
 import { QuotesPanel } from "@/components/sales/quotes-panel";
+import { CLIENT_OWNERSHIP_LABELS } from "@/lib/sales/ownership-label";
 import { SalesJobsTable } from "@/components/sales/sales-jobs-table";
 import { fetchSalesJobsApi, type SalesJobsResponse } from "@/lib/api/sales-work";
 
@@ -171,7 +172,7 @@ export function SalesClientProfileView({ clientRef }: { clientRef: string }) {
                   <div className="flex justify-between gap-3"><dt className="text-muted-foreground">פעילות בגסטליט</dt><dd>מלאה לטווח ההרשאה שלך</dd></div>
                   <div className="flex justify-between gap-3"><dt className="text-muted-foreground">חשבוניות</dt><dd>{data.coverage.invoicesFrom ? <>מ-<bdi>{formatDate(data.coverage.invoicesFrom)}</bdi></> : "אין נתון"}</dd></div>
                   <div className="flex justify-between gap-3"><dt className="text-muted-foreground">משלוחים</dt><dd>{data.coverage.deliveriesFrom ? <>מ-<bdi>{formatDate(data.coverage.deliveriesFrom)}</bdi></> : "אין נתון"}</dd></div>
-                  <div className="flex justify-between gap-3"><dt className="text-muted-foreground">מנהל לקוח</dt><dd>{data.ownership.source === "missing" ? "לא משויך" : data.ownership.source === "approved_local" ? "שיוך ידני" : "מאינדקס הלקוחות"}</dd></div>
+                  <div className="flex justify-between gap-3"><dt className="text-muted-foreground">מנהל לקוח</dt><dd>{CLIENT_OWNERSHIP_LABELS[data.ownership.source]}</dd></div>
                   <div className="flex justify-between gap-3"><dt className="text-muted-foreground">היסטוריית פניות מ-BINA</dt><dd>לא מחוברת</dd></div>
                 </dl>
               </Card>

@@ -1203,19 +1203,23 @@ export const BinaDashboard = ({ initialBinaId, initialPresetId }: { initialBinaI
   } | null;
 
   const lastBinaSyncAt = overviewData?.sync?.lastSyncedAt as string | null | undefined;
+  // Below xl the freshness line sits above the buttons, so it does not squeeze the tab strip
+  // into extra rows on a laptop-sized screen.
   const headerActions = (
-    <div className="flex items-center gap-2">
+    <div className="flex flex-col items-end gap-1.5 xl:flex-row xl:items-center xl:gap-2">
     {overviewData && (
       <span className="hidden items-center gap-1.5 text-xs text-muted-foreground sm:inline-flex" title={formatDate(lastBinaSyncAt, true)}>
         <span aria-hidden className={cn("h-2 w-2 rounded-full", isBinaFreshnessLate(lastBinaSyncAt, now) ? "bg-amber-500" : "bg-emerald-500")} />
         {formatBinaFreshness(lastBinaSyncAt, now)}
       </span>
     )}
-    <Link href="/admin/bina/weekly" className="rounded-lg border px-3 py-2 text-sm font-medium">סקירה שבועית</Link>
-    <Button variant="outline" onClick={() => setActiveTab("ai")} className="gap-2">
-      <Sparkles className="h-4 w-4" />
-      שאל את BINA
-    </Button>
+    <div className="flex items-center gap-2">
+      <Link href="/admin/bina/weekly" className="rounded-lg border px-3 py-2 text-sm font-medium">סקירה שבועית</Link>
+      <Button variant="outline" onClick={() => setActiveTab("ai")} className="gap-2">
+        <Sparkles className="h-4 w-4" />
+        שאל את BINA
+      </Button>
+    </div>
     </div>
   );
   const drawerOrder = ((orderDetail?.order as AnyRow | undefined) ?? selectedOrder) as AnyRow | null;

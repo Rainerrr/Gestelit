@@ -1,4 +1,5 @@
 import { resolveSalesActivityCustomer } from "@/lib/data/sales-customer-ownership";
+import { clientOwnershipSource, type ClientOwnershipSource } from "@/lib/sales/ownership-label";
 import { createServiceSupabase } from "@/lib/supabase/client";
 import {
   isSalesEventType,
@@ -117,7 +118,7 @@ export type SalesClientProfile = {
   client: BinaClientIndexRow;
   ownership: {
     accountManager: string | null;
-    source: "bina_master" | "approved_local" | "missing";
+    source: ClientOwnershipSource;
     confidence: "exact" | "inferred" | "missing_data";
   };
   touch: {
@@ -888,17 +889,12 @@ export async function fetchSalesClientProfile(input: {
   if (invoiceResult.error) throw new Error(invoiceResult.error.message);
   if (deliveryResult.error) throw new Error(deliveryResult.error.message);
 
-  const fallbackSource = client.source === "bina_index" ? "bina_master" as const : "approved_local" as const;
   const accountManager = canonicalProfile?.account_manager ?? client.salesperson;
-  const ownershipSource = canonicalProfile?.ownership_source === "approved_local"
-    ? "approved_local" as const
-    : canonicalProfile?.ownership_source === "missing"
-      ? "missing" as const
-      : canonicalProfile?.ownership_source
-        ? "bina_master" as const
-        : accountManager
-          ? fallbackSource
-          : "missing" as const;
+  const ownershipSource = clientOwnershipSource({
+    canonical: canonicalProfile?.ownership_source,
+    clientSource: client.source,
+    accountManager,
+  });
   const ownershipConfidence = canonicalProfile?.ownership_confidence === "exact"
     ? "exact" as const
     : canonicalProfile?.ownership_confidence === "inferred"

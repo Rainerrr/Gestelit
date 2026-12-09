@@ -659,6 +659,7 @@ async function seedJobsAndSessions(orders, floor) {
       ended_at: active ? null : new Date(endedMs).toISOString(),
       last_seen_at: active ? NOW.toISOString() : new Date(endedMs).toISOString(),
       active_instance_id: active ? `visual-${n}` : null,
+      forced_closed_at: null, // the idle cleanup closes "active" rows after 5 min; a rerun reopens them
       total_good: totalGood,
       total_scrap: between(0, 10),
       start_checklist_completed: true,
@@ -754,6 +755,186 @@ async function seedSyncHealth(tables) {
   );
 }
 
+// ---------------------------------------------------------------- meeting 8 Dec features
+// Tables added by the 8 Dec meeting work (quotes, complaints, attendance, labour, landed cost,
+// paper catalog). Same rules: synthetic, deterministic, idempotent.
+const israelAt = (dayOffset, hhmm) => new Date(`${isoDate(dayOffset)}T${hhmm}:00+02:00`).toISOString(); // Dec = UTC+2
+
+async function seedMeetingFeatures(userIds, floor, customers) {
+  const { statusId, stationId } = floor;
+
+  // Rated machine speeds (G16), good units per hour.
+  const rated = { binding: 1000, offset: 3000, digital: 800, lamination: 1500, cutting: 2000, folding: 2500, shrink: 1200 };
+  for (const [key, value] of Object.entries(rated)) {
+    await must(db.from("stations").update({ rated_units_per_hour: value }).eq("id", stationId[key]), "rated speed");
+  }
+
+  // Labour example worker (plan 2.4 P6): arrived 7:00, machine on 7:04, finished 8:27 yesterday,
+  // plus two CSV days for the deviation check (10% and 50%).
+  await upsert("workers", [{ worker_code: "9011", full_name: "שחר רביבו", role: "worker", is_active: true, department: "ייצור" }], "worker_code");
+  const [labWorker] = await must(db.from("workers").select("id").eq("worker_code", "9011"), "lab worker");
+  await upsert("worker_stations", [{ id: uuid("ws:9011"), worker_id: labWorker.id, station_id: stationId.binding }], "id");
+  const [labJob] = await must(db.from("jobs").select("id,job_number").order("job_number").limit(1), "lab job");
+  const labSessions = [];
+  const labEvents = [];
+  const addSession = (key, day, from, to, timeline) => {
+    const id = uuid(`lab-session:${key}`);
+    labSessions.push({
+      id, worker_id: labWorker.id, station_id: stationId.binding, job_id: labJob.id, status: "completed",
+      current_status_id: statusId[timeline[timeline.length - 1][0]], started_at: israelAt(day, from),
+      ended_at: israelAt(day, to), last_seen_at: israelAt(day, to), last_status_change_at: israelAt(day, timeline[timeline.length - 1][1]),
+      start_checklist_completed: true, end_checklist_completed: true, total_good: timeline.reduce((s, t) => s + (t[3] ?? 0), 0),
+      total_scrap: 0, worker_full_name_snapshot: "שחר רביבו", worker_code_snapshot: "9011", station_name_snapshot: "כריכה", station_code_snapshot: "VIS-BND",
+    });
+    timeline.forEach(([status, start, end, good], i) => labEvents.push({
+      id: uuid(`lab-event:${key}:${i}`), session_id: id, status_definition_id: statusId[status],
+      started_at: israelAt(day, start), ended_at: end ? israelAt(day, end) : null, quantity_good: good ?? 0, quantity_scrap: 0,
+    }));
+  };
+  addSession("meeting", -1, "07:02", "08:27", [
+    ["stop", "07:02", "07:04"], ["production", "07:04", "07:50", 500], ["setup", "07:50", "08:05"],
+    ["stop", "08:05", "08:12"], ["production", "08:12", null, 200],
+  ]);
+  addSession("dev10", -2, "07:10", "10:46", [["setup", "07:10", "07:30"], ["production", "07:30", "10:46", 2600]]); // 216 of 240 min
+  addSession("dev50", -3, "07:00", "09:00", [["setup", "07:00", "07:20"], ["production", "07:20", "09:00", 1300]]); // 120 of 240 min
+  await upsert("sessions", labSessions, "id");
+  await upsert("status_events", labEvents, "id");
+
+  // In-app clock-ins: the first action of each worker-day (a few minutes before the first session).
+  const seededSessions = await must(
+    db.from("sessions").select("worker_id,started_at").in("worker_code_snapshot", [...WORKERS.map((w) => w[0])]),
+    "sessions for clock-in",
+  );
+  const firstByDay = new Map();
+  for (const s of seededSessions) {
+    const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jerusalem" }).format(new Date(s.started_at));
+    const k = `${s.worker_id}|${day}`;
+    if (!firstByDay.has(k) || s.started_at < firstByDay.get(k)) firstByDay.set(k, s.started_at);
+  }
+  const allWorkerIds = [...floor.workers.map((w) => w.id), labWorker.id];
+  await must(db.from("worker_attendance").delete().in("worker_id", allWorkerIds).eq("source", "app"), "attendance reset");
+  const attendance = [...firstByDay.entries()].map(([k, first], i) => {
+    const [worker_id, work_date] = k.split("|");
+    return { worker_id, work_date, clock_in_at: new Date(Date.parse(first) - (3 + (i % 6)) * MIN).toISOString(), source: "app" };
+  });
+  attendance.push({ worker_id: labWorker.id, work_date: isoDate(-1), clock_in_at: israelAt(-1, "07:00"), source: "app" });
+  await must(db.from("worker_attendance").insert(attendance), "attendance app");
+  await upsert("worker_attendance", [-2, -3].map((day) => ({
+    worker_id: labWorker.id, work_date: isoDate(day), clock_in_at: israelAt(day, "07:00"), clock_out_at: israelAt(day, "11:00"),
+    source: "csv", external_id: `visual:9011:${isoDate(day)}`, import_batch: "visual-check-seed",
+  })), "source,external_id");
+  counts.worker_attendance = attendance.length + 2;
+  await upsert("worker_hourly_rates", [...floor.workers, { id: labWorker.id }].map((w, i) => ({
+    worker_id: w.id, hourly_rate: 42 + i * 3, effective_from: isoDate(-365),
+  })), "worker_id,effective_from");
+
+  // Supplier roles (G9/G10): Peresh is a subcontractor.
+  await upsert("supplier_roles", [
+    { supplier_code: 5001, role: "raw_material", origin_region: "local", updated_by: "visual-check-seed" },
+    { supplier_code: 5002, role: "raw_material", origin_region: "import", updated_by: "visual-check-seed" },
+    { supplier_code: 5003, role: "subcontractor", origin_region: "local", updated_by: "visual-check-seed" },
+    { supplier_code: 5004, role: "raw_material", origin_region: "local", updated_by: "visual-check-seed" },
+  ], "supplier_code");
+  const { error: paperError } = await db.rpc("refresh_paper_item_catalog");
+  if (paperError) throw new Error(`refresh_paper_item_catalog: ${paperError.message}`);
+
+  // Two import files (landed cost), created once.
+  const existingFiles = await must(db.from("import_files").select("reference"), "import files read");
+  const haveRef = new Set(existingFiles.map((f) => f.reference));
+  const files = [
+    { reference: "יבוא-2026-01 (דמה)", supplier_code: 5002, supplier_name: "גטר נייר (דמה)", incoterm: "FOB", origin_port: "Shanghai", paper_type: "כרומו", currency: "USD", fx_rate: 3.65, fx_date: isoDate(-60), total_tons: 24, order_date: isoDate(-75), status: "final",
+      lines: [{ kind: "goods", stage: "final", amount: 21600, currency: "USD", fx_rate: 3.65 }, { kind: "freight", stage: "final", amount: 14200 }, { kind: "customs", stage: "final", amount: 3100 }, { kind: "deposit", amount: 5700 }] },
+    { reference: "יבוא-2026-02 (דמה)", supplier_code: 5002, supplier_name: "גטר נייר (דמה)", incoterm: "CIF", origin_port: "Rotterdam", paper_type: "אופסט", currency: "EUR", fx_rate: 3.95, fx_date: isoDate(-20), total_tons: 18, order_date: isoDate(-30), status: "estimated",
+      lines: [{ kind: "goods", amount: 15300, currency: "EUR", fx_rate: 3.95 }, { kind: "broker", amount: 1800 }] },
+  ];
+  for (const f of files.filter((x) => !haveRef.has(x.reference))) {
+    const { lines, ...file } = f;
+    const { error } = await db.rpc("save_import_file", { actor: userIds.purchasing, actor_role: "purchasing", file, lines });
+    if (error) throw new Error(`save_import_file: ${error.message}`);
+  }
+  counts.import_files = files.length;
+
+  // Quotes waiting for an answer (S3): 15 sent across the 5 reps + 4 with an outcome.
+  const quoteDays = { repA: [-1, -2, -5], repB: [0, -3, -8], repC: [-4, -1, -1], repD: [-2, -6, -9], repE: [0, -1, -3] };
+  const quotes = [];
+  REP_KEYS.forEach((repKey, r) => {
+    const own = customers.filter((c) => c.repKey === repKey);
+    quoteDays[repKey].forEach((day, i) => {
+      const c = own[i % own.length];
+      quotes.push({
+        id: uuid(`quote:${repKey}:${i}`), sales_user_id: userIds[repKey], client_ref: `bina:${c.code}`, customer_code: c.code,
+        customer_name: c.name, quote_no: `Q-${8100 + r * 10 + i}`, description: TITLES[(r * 3 + i) % TITLES.length],
+        amount: 2400 + r * 1150 + i * 730, currency: "ILS", sent_on: isoDate(day), status: "sent",
+        status_changed_at: israelAt(day, "09:00"), source: "manual",
+      });
+    });
+  });
+  [["repA", "won"], ["repA", "lost"], ["repB", "won"], ["repC", "won"]].forEach(([repKey, status], i) => {
+    const c = customers.find((x) => x.repKey === repKey);
+    quotes.push({
+      id: uuid(`quote:decided:${i}`), sales_user_id: userIds[repKey], client_ref: `bina:${c.code}`, customer_code: c.code,
+      customer_name: c.name, quote_no: `Q-${8200 + i}`, description: TITLES[(i + 5) % TITLES.length], amount: 5200 + i * 900,
+      currency: "ILS", sent_on: isoDate(-14 - i), status, status_changed_at: israelAt(-7 - i, "11:00"),
+      lost_reason: status === "lost" ? "מחיר גבוה מהמתחרה" : null, source: "manual",
+    });
+  });
+  await upsert("sales_quotes_manual", quotes, "id");
+
+  // Employee complaints (H1): anonymous and named, mixed states. Created once (insert-only table rules).
+  const complaintSpecs = [
+    ["safety", "מגן הבטיחות במכונת החיתוך רופף כבר שבוע", true, null, "new"],
+    ["conduct", "אחראי המשמרת מרים את הקול על עובדים חדשים", true, null, "received"],
+    ["pay", "שעות נוספות של חודש נובמבר לא הופיעו בתלוש", false, ["רינה אלמוג", "0521234567", "9003"], "in_progress"],
+    ["shifts", "סידור המשמרות מתפרסם מאוחר מדי ביום חמישי", false, ["משה קורן", "0549876543", null], "resolved"],
+    ["equipment", "חסרות כפפות מתאימות בתחנת הלמינציה", true, null, "resolved"],
+    ["other", "המזגן בחדר האוכל לא עובד", true, null, "new"],
+    ["safety", "רצפה חלקה ליד מכונת האופסט אחרי ניקוי", false, ["דוד ישראלי", "0501112233", "9002"], "received"],
+    ["conduct", "הערות לא נעימות בקבוצת הוואטסאפ של המשמרת", true, null, "in_progress"],
+    ["pay", "לא קיבלתי החזר נסיעות על אוקטובר", false, ["אנה סמירנוב", "0533334444", "9006"], "new"],
+    ["shifts", "בקשה לא לשבץ אותי במשמרת לילה בגלל לימודים", false, ["עדי שושן", "0587778888", "9007"], "resolved"],
+    ["equipment", "המלגזה מצפצפת ולא נטענת עד הסוף", true, null, "received"],
+    ["other", "אין מספיק מקומות חניה לעובדי משמרת בוקר", true, null, "new"],
+  ];
+  const refChars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const refFor = (i) => { const h = crypto.createHash("sha256").update(`complaint:${i}`).digest(); const c = (k) => refChars[h[k] % refChars.length]; return `${c(0)}${c(1)}${c(2)}${c(3)}-${c(4)}${c(5)}${c(6)}${c(7)}`; };
+  const existingComplaints = await must(db.from("employee_complaints").select("public_ref"), "complaints read");
+  const haveComplaint = new Set(existingComplaints.map((c) => c.public_ref));
+  const workerByCode = Object.fromEntries(floor.workers.map((w) => [w.code, w.id]));
+  for (const [i, [category, description, anonymous, who, target]] of complaintSpecs.entries()) {
+    const public_ref = refFor(i);
+    if (haveComplaint.has(public_ref)) continue;
+    const row = { public_ref, category, description, is_anonymous: anonymous };
+    if (!anonymous) Object.assign(row, { contact_name: who[0], contact_phone: who[1], worker_code_entered: who[2], worker_id: who[2] ? workerByCode[who[2]] ?? null : null });
+    const [created] = await must(db.from("employee_complaints").insert(row).select("id"), "complaint insert");
+    const step = async (args) => { const { error } = await db.rpc("update_employee_complaint", { p_complaint_id: created.id, p_actor: userIds.admin, ...args }); if (error) throw new Error(`complaint ${public_ref}: ${error.message}`); };
+    if (target !== "new") await step({ p_action: "receive" });
+    if (target === "in_progress" || target === "resolved") await step({ p_action: "status", p_to_status: "in_progress", p_note: "בבדיקה מול מנהל המשמרת" });
+    if (target === "resolved") await step({ p_action: "status", p_to_status: "resolved", p_note: "טופל ונמסר מענה" });
+  }
+  counts.employee_complaints = complaintSpecs.length;
+
+  // V1.11: a customer known only from BINA documents (no client-index row) and a local customer,
+  // both handled by rep A, next to the client-index customers above.
+  await upsert("bina_dfhazmrashi", [{
+    bina_id: "91090", source_updated_at: ago(15 * MIN), synced_at: ago(10 * MIN),
+    data: { MisparDFHazmana: 91090, ShemLako: "סדנת הכריכה הקטנה (דמה)", KodLako: 7090, Koteret: "חוברות הדרכה", HazmanatLako: "PO-1090",
+      Status: "8", Status1: "8 . בדפוס", Kamut: 400, TarikRishum: binaDate(-12, 9), TarikKabala: binaDate(-12, 9), TarikAspaka: binaDate(6),
+      Soken: "", MhirLako: 3200, MhirSofi: 3200, Sent2Prod: 1, MeusharLeYetsor: 1 },
+  }], "bina_id");
+  const docRef = "bina:7090";
+  const docActive = await must(db.from("sales_account_assignments").select("id").eq("client_ref", docRef).is("valid_to", null), "doc assignment read");
+  if (docActive.length === 0) {
+    await must(db.from("sales_account_assignments").insert({ client_ref: docRef, customer_code: 7090, sales_user_id: userIds.repA, account_manager_name: PEOPLE.repA.full_name,
+      ownership_source: "manual", ownership_confidence: "exact", reason: "visual_check_seed" }), "doc assignment insert");
+  }
+  const localId = uuid("local-client:repA");
+  const localExists = await must(db.from("pending_bina_clients").select("id").eq("id", localId), "local client read");
+  if (localExists.length === 0) {
+    await must(db.from("pending_bina_clients").insert({ id: localId, customer_name: "קפה הפינה החדשה (דמה)", customer_group: "עסקים", status: "פעיל",
+      city: "חיפה", contact_person: "מנהלת המקום", phone: "04-0000000", created_by_sales_user: userIds.repA, sync_status: "pending" }), "local client insert");
+  }
+}
+
 // ---------------------------------------------------------------- main
 const started = Date.now();
 console.log(`seeding ${SUPABASE_URL} (env ${envFile})`);
@@ -765,6 +946,7 @@ const bina = await seedBina(orders, customers, floor);
 await seedProcurement();
 const floorCounts = await seedJobsAndSessions(orders, floor);
 await seedSalesActivity(customers, userIds);
+await seedMeetingFeatures(userIds, floor, customers);
 await seedSyncHealth([
   { source: "DFHazmRashi", storage: "bina_dfhazmrashi", count: orders.length },
   { source: "DFShelita", storage: "bina_dfshelita", count: bina.shelita },

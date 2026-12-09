@@ -40,6 +40,16 @@ export async function loginViaForm(page: Page, role: VisualRole) {
   return user;
 }
 
+/** Worker app login with a worker code (lands on the station picker). */
+export async function workerLogin(page: Page, code: string) {
+  await page.goto("/login");
+  await settle(page);
+  await page.locator('input[inputmode="numeric"]').first().fill(code);
+  await page.locator('button[type="submit"]').first().click();
+  await page.waitForURL((url) => url.pathname === "/station", { timeout: 60_000 });
+  await settle(page);
+}
+
 export async function logout(page: Page) {
   await page.context().clearCookies();
 }
@@ -185,10 +195,11 @@ export type ScreenCheck = {
 export async function captureScreen(
   page: Page,
   testInfo: TestInfo,
-  opts: { screen: string; role: string; outDir: string; console: ReturnType<typeof collectConsoleErrors> },
+  opts: { screen: string; role: string; outDir: string; console: ReturnType<typeof collectConsoleErrors>; viewport?: string },
 ): Promise<ScreenCheck> {
   fs.mkdirSync(opts.outDir, { recursive: true });
-  const viewport = testInfo.project.name;
+  // A flow that opens its own browser context (e.g. admin on desktop, then a worker on a phone) names it here.
+  const viewport = opts.viewport ?? testInfo.project.name;
   const base = `${opts.screen}-${opts.role}-${viewport}`;
   const screenshot = path.join(opts.outDir, `${base}.png`);
   await hideDevOverlay(page);
