@@ -19,6 +19,7 @@ import {
   applyProcurementAnswerGuards,
   procurementRangeFromResult,
   PROCUREMENT_TOOL_NAMES,
+  PURCHASE_ORDER_WARNING,
   type ProcurementRangeEvidence,
 } from "@/lib/ai/procurement-answer-guards";
 import {
@@ -31,9 +32,22 @@ import type { MemorySource } from "@/lib/ai/memory/core";
 import type { AiTableArtifact } from "@/lib/ai/tables/types";
 import { BINA_OPERATIONAL_START } from "@/lib/bina/operational-scope";
 import { CUSTOMER_DEBT_CAVEAT_HE } from "@/lib/ai/finance-caveats";
+import { stageLabel } from "@/lib/ai/screen-registry";
+import { hasTableIntent } from "@/lib/ai/tables/registry";
+import { AI_TABLE_MAX_ROWS } from "@/lib/ai/tables/types";
+import { navItemsForRole, type NavKey } from "@/lib/nav/app-nav";
+
+/** Streamed progress (admin spec §4.8, decision Q5): the SSE route forwards these as they happen. */
+export type AiChatEvent =
+  | { type: "stage"; tool: string; label: string }
+  | { type: "stage_done"; tool: string; rows: number | null }
+  | { type: "stage_failed"; tool: string; label: string }
+  | { type: "table"; artifact: AiTableArtifact };
 
 export type AiChatRequest = {
   message: string;
+  /** What the thread shows for this turn (a chip's label, A7); defaults to the message. */
+  label?: string | null;
   identity: string;
   role: PortalRole;
   sessionId?: string | null;
@@ -41,16 +55,38 @@ export type AiChatRequest = {
   signal?: AbortSignal;
   /** Channel recorded on memory writes; the WhatsApp path passes "whatsapp". */
   memorySource?: MemorySource;
+  /** Progress events for streaming; never throws into the run. */
+  onEvent?: (event: AiChatEvent) => void;
 };
+
+export type AiAnswerAction =
+  | { kind: "open"; entity: "job" | "customer" | "supplier" | "invoice"; id: string; label: string }
+  | { kind: "filter_page"; screen: NavKey; params: Record<string, string>; label: string }
+  | { kind: "save_report"; tableId: string };
 
 export type AiChatResponse = {
   sessionId: string;
+  /** Markdown text of the whole answer: what WhatsApp, history and the legacy view read. */
   answer: string;
+  /** §4.5: ≤140 chars, the answer itself. Absent when the answer is a long text (a draft, a translation). */
+  headline?: string;
+  /** ≤3 points not visible in the table. */
+  notes: string[];
+  /** At most one caveat line, only when it changes the decision. */
+  caveat: string | null;
+  /** "רכש · למינציה · 1.1–9.12.2026": the dock header after the answer. */
+  scope: { label: string } | null;
+  /** ≤3 follow-up chips: ≤1 from the model, the rest from the table kind's templates. */
+  followups: string[];
+  /** Typed next steps, validated against the nav config and the evidence; URLs are built from typed ids. */
+  actions: AiAnswerAction[];
   sources: string[];
   freshness: string | null;
   confidence: "exact" | "inferred" | "missing_data";
   filtersUsed: Record<string, unknown>;
+  /** Legacy (WhatsApp reply). Not rendered as a box any more (A8). */
   suggestedNextAction: string | null;
+  /** Legacy (internal). Not rendered (A8). */
   couldNotVerify: string[];
   citations: AiToolCitation[];
   toolCalls: Array<{ name: string; rowCount: number; sources: string[] }>;
@@ -82,19 +118,35 @@ function openAiTools(role: PortalRole) {
 
 const AI_RESPONSE_FORMAT: OpenAI.Responses.ResponseTextConfig["format"] = {
   type: "json_schema",
-  name: "gestelit_bina_ai_response",
+  name: "gestelit_ask_answer",
   strict: true,
   schema: {
     type: "object",
     additionalProperties: false,
     properties: {
-      answer: { type: "string" },
-      sources: { type: "array", items: { type: "string" } },
-      freshness: { type: ["string", "null"] },
-      confidence: {
-        type: "string",
-        enum: ["exact", "inferred", "missing_data"],
+      headline: { type: "string" },
+      body: { type: "string" },
+      notes: { type: "array", items: { type: "string" } },
+      caveat: { type: ["string", "null"] },
+      scope_label: { type: "string" },
+      followup: { type: ["string", "null"] },
+      actions: {
+        type: "array",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            kind: { type: "string", enum: ["open", "filter_page"] },
+            entity: { type: ["string", "null"], enum: ["job", "customer", "supplier", "invoice", null] },
+            id: { type: ["string", "null"] },
+            screen: { type: ["string", "null"] },
+            params: { type: "array", items: { type: "object", additionalProperties: false, properties: { key: { type: "string" }, value: { type: "string" } }, required: ["key", "value"] } },
+            label: { type: "string" },
+          },
+          required: ["kind", "entity", "id", "screen", "params", "label"],
+        },
       },
+      confidence: { type: "string", enum: ["exact", "inferred", "missing_data"] },
       filtersUsed: {
         type: "object",
         additionalProperties: false,
@@ -107,18 +159,8 @@ const AI_RESPONSE_FORMAT: OpenAI.Responses.ResponseTextConfig["format"] = {
         },
         required: ["domain", "search", "limit", "dateRange", "entities"],
       },
-      suggestedNextAction: { type: ["string", "null"] },
-      couldNotVerify: { type: "array", items: { type: "string" } },
     },
-    required: [
-      "answer",
-      "sources",
-      "freshness",
-      "confidence",
-      "filtersUsed",
-      "suggestedNextAction",
-      "couldNotVerify",
-    ],
+    required: ["headline", "body", "notes", "caveat", "scope_label", "followup", "actions", "confidence", "filtersUsed"],
   },
 };
 
@@ -162,47 +204,106 @@ function screenContextText(context?: Record<string, unknown>) {
   return JSON.stringify(sanitizeScreenContext(context)).slice(0, 4000);
 }
 
-function normalizeAnswer(
-  text: string,
-  fallbackSources: string[],
-  freshness: string | null,
-): Omit<AiChatResponse, "sessionId" | "toolCalls" | "citations" | "tables"> {
+type NormalizedAnswer = Omit<AiChatResponse, "sessionId" | "toolCalls" | "citations" | "tables" | "actions"> & { rawActions: unknown[] };
+
+const clip = (value: unknown, max: number) => (typeof value === "string" ? value.replace(/\s+$/g, "").trim().slice(0, max) : "");
+
+/** Markdown for channels that read one text (WhatsApp, history, the legacy view): headline, body, notes. */
+export function composeAnswerText(parts: { headline?: string; body?: string; notes?: string[]; caveat?: string | null }) {
+  return [parts.headline ? `**${parts.headline}**` : "", parts.body ?? "", (parts.notes ?? []).map((note) => `- ${note}`).join("\n"), parts.caveat ? `_${parts.caveat}_` : ""]
+    .filter((part) => part.trim())
+    .join("\n\n")
+    .trim();
+}
+
+function normalizeAnswer(text: string, fallbackSources: string[], freshness: string | null): NormalizedAnswer {
+  const empty = { notes: [], caveat: null, scope: null, followups: [], rawActions: [], filtersUsed: {}, suggestedNextAction: null, couldNotVerify: [] };
   try {
-    const parsed = JSON.parse(text) as Partial<AiChatResponse>;
+    const parsed = JSON.parse(text) as Record<string, unknown>;
+    const confidence = parsed.confidence === "exact" || parsed.confidence === "missing_data" ? parsed.confidence : "inferred";
+    const filtersUsed = parsed.filtersUsed && typeof parsed.filtersUsed === "object" ? (parsed.filtersUsed as Record<string, unknown>) : {};
+    // Legacy shape ({ answer, suggestedNextAction, couldNotVerify }): kept for old fixtures and safety.
+    if (typeof parsed.headline !== "string" && typeof parsed.answer === "string") {
+      return {
+        ...empty,
+        answer: parsed.answer || text,
+        sources: fallbackSources,
+        freshness,
+        confidence,
+        filtersUsed,
+        suggestedNextAction: typeof parsed.suggestedNextAction === "string" ? parsed.suggestedNextAction : null,
+        couldNotVerify: Array.isArray(parsed.couldNotVerify) ? (parsed.couldNotVerify as string[]) : [],
+      };
+    }
+    const headline = clip(parsed.headline, 140);
+    const body = clip(parsed.body, 6000);
+    const notes = (Array.isArray(parsed.notes) ? parsed.notes : []).map((note) => clip(note, 400)).filter(Boolean).slice(0, 3);
+    const caveat = clip(parsed.caveat, 240) || null;
+    const followup = clip(parsed.followup, 120);
+    // A long text answer (a draft, a translation, an explanation) renders as text; the headline leads it.
+    const long = body.length > 0;
     return {
-      answer: parsed.answer || text,
+      ...empty,
+      answer: composeAnswerText({ headline, body, notes, caveat }) || headline,
+      ...(long ? {} : { headline: headline || undefined }),
+      notes: long ? [] : notes,
+      caveat,
+      scope: clip(parsed.scope_label, 120) ? { label: clip(parsed.scope_label, 120) } : null,
+      followups: followup ? [followup] : [],
+      rawActions: Array.isArray(parsed.actions) ? parsed.actions.slice(0, 6) : [],
       sources: fallbackSources,
       freshness,
-      confidence:
-        parsed.confidence === "exact" || parsed.confidence === "missing_data"
-          ? parsed.confidence
-          : "inferred",
-      filtersUsed:
-        parsed.filtersUsed && typeof parsed.filtersUsed === "object"
-          ? parsed.filtersUsed
-          : {},
-      suggestedNextAction:
-        typeof parsed.suggestedNextAction === "string"
-          ? parsed.suggestedNextAction
-          : null,
-      couldNotVerify: Array.isArray(parsed.couldNotVerify)
-        ? parsed.couldNotVerify
-        : [],
+      confidence,
+      filtersUsed,
+      suggestedNextAction: followup || null,
     };
   } catch {
     return {
-      answer:
-        "לא הצלחתי להחזיר תשובה במבנה המאושר. נסה לצמצם את השאלה או לשאול על תחום אחד.",
+      ...empty,
+      answer: "לא הצלחתי להחזיר תשובה במבנה המאושר. נסו לצמצם את השאלה או לשאול על תחום אחד.",
+      headline: "לא הצלחתי להחזיר תשובה במבנה המאושר. נסו לצמצם את השאלה או לשאול על תחום אחד.",
       sources: fallbackSources,
       freshness,
       confidence: "missing_data",
-      filtersUsed: {},
-      suggestedNextAction: null,
-      couldNotVerify: [
-        "תשובת ה-AI לא עמדה בסכמת Structured Outputs ולכן לא הוצגה כטקסט חופשי.",
-      ],
     };
   }
+}
+
+const ID = /^[\p{L}\p{N}._\-/ ]{1,40}$/u;
+const PARAM_KEY = /^[a-zA-Z][a-zA-Z0-9_]{0,19}$/;
+
+/**
+ * §4.5: actions are validated server-side. "open" needs an id that appears in this turn's evidence (citations or
+ * table cells), so the model cannot invent an entity; "filter_page" needs a screen the role can open and short
+ * plain params. URLs are built later, by the client, from these typed fields.
+ */
+export function validateActions(raw: unknown[], role: PortalRole, evidence: Set<string>): AiAnswerAction[] {
+  const screens = new Set<string>(navItemsForRole(role).map((item) => item.key));
+  const actions: AiAnswerAction[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const action = item as Record<string, unknown>;
+    const label = clip(action.label, 60);
+    if (!label) continue;
+    if (action.kind === "open") {
+      const entity = action.entity;
+      const id = clip(action.id, 40);
+      if (!["job", "customer", "supplier", "invoice"].includes(String(entity)) || !ID.test(id) || !evidence.has(id)) continue;
+      actions.push({ kind: "open", entity: entity as "job" | "customer" | "supplier" | "invoice", id, label });
+    } else if (action.kind === "filter_page") {
+      const screen = String(action.screen ?? "");
+      if (!screens.has(screen)) continue;
+      const params: Record<string, string> = {};
+      for (const pair of Array.isArray(action.params) ? action.params.slice(0, 4) : []) {
+        const key = clip((pair as { key?: unknown })?.key, 20);
+        const value = clip((pair as { value?: unknown })?.value, 80);
+        if (PARAM_KEY.test(key) && value && !/[<>]/.test(value)) params[key] = value;
+      }
+      actions.push({ kind: "filter_page", screen: screen as NavKey, params, label });
+    }
+    if (actions.length >= 3) break;
+  }
+  return actions;
 }
 
 function withToolDeadline<T>(
@@ -217,7 +318,7 @@ function withToolDeadline<T>(
     const timer = setTimeout(() => {
       signal.removeEventListener("abort", abort);
       reject(new Error("AI_QUERY_TIMEOUT"));
-    }, 15000);
+    }, 30000);
     signal.addEventListener("abort", abort, { once: true });
     if (signal.aborted) {
       abort();
@@ -232,25 +333,69 @@ function withToolDeadline<T>(
   });
 }
 
+function hrRules(role: PortalRole): string[] {
+  const complaints = "Employee complaints are never readable by the assistant: say העוזר לא קורא תוכן פניות עובדים and point to the תלונות עובדים screen. Never confirm or deny that complaints exist about anyone.";
+  if (role === "admin")
+    return [
+      `HR DATA: get_labour_table (admin only, audited) reads attendance (worker_day: gross/net hours, clock in/out, flags), labour cost per PKA (job_cost) and output vs rated speed (worker_rated). Use it only when the question is about hours, attendance, labour cost or output. ${complaints}`,
+      "RESTRICTED HR DATA: hourly pay rates and employee complaints are not readable here; labour cost comes only from get_labour_table. Do not combine HR data with unrelated business data unless the question asks for exactly that combination.",
+    ];
+  return [
+    `RESTRICTED HR DATA: attendance, hours, pay rates and labour cost exist but are restricted to the HR screens (נוכחות ושעות, עלות עבודה) and are not visible to this account. Say so in one line and stop. ${complaints}`,
+  ];
+}
+
+const TOOL_GUIDE: Record<"admin" | "purchasing", string> = {
+  admin: "For any list, table, report or Excel request, call the matching tool and the table with its Excel file is built automatically from the rows: open jobs, late jobs, shifts, floor reports and scrap → get_production_table; attendance, hours and labour cost → get_labour_table; open invoices and debt → get_open_debts, supplier balances → get_supplier_aging, sales invoices → get_sales_invoice_summary; purchases → build_purchase_table (lines) or get_procurement_analysis, paper → get_paper_analysis, import files → get_landed_costs; sales team activity (per salesperson, per customer, or the activity list) → build_sales_activity_table; BINA work orders → get_late_or_risky_work_orders / get_new_bina_job_candidates / search_bina_work_orders; anything else → query_analytics.",
+  purchasing: "For any list, table, report or Excel request about purchases call build_purchase_table (lines, or grouped by supplier / item / quarter) or get_procurement_analysis, paper → get_paper_analysis, import files → get_landed_costs; the table with its Excel file is built automatically from the rows.",
+};
+
+function answerShapeRules(role: PortalRole): string[] {
+  const screens = navItemsForRole(role).map((item) => `${item.key}=${item.label}`).join(", ");
+  return [
+    "ANSWER SHAPE (JSON only): headline = the answer itself in one Hebrew sentence of at most 140 characters, with its key figures. notes = at most 3 short points that are NOT visible in a table. body = an empty string, unless the answer is a draft, a translation or an explanation that cannot fit the headline and notes; then markdown text. caveat = at most one line, only when it changes the decision; otherwise null. scope_label = what the answer covers as domain · filter · period, e.g. רכש · למינציה · 1.1–9.12.2026; never a URL, slug or מסך ניהול. followup = at most one next question, or null. confidence = exact / inferred / missing_data.",
+    `actions = at most 3 next steps: kind open with entity job|customer|supplier|invoice and an id copied exactly from a tool result; or kind filter_page with a screen key from [${screens}] and URL params (key/value pairs, e.g. status=late, q=למינציה) that filter that screen to exactly the rows discussed. Never invent ids or screens; use [] when unsure.`,
+    "TABLES: when a tool result says table.shownToUser, the user already sees the table above your text with its Excel button. Do not restate rows or columns: headline = the conclusion; notes = at most 3 points not visible in the table. Never type table rows yourself.",
+    role === "purchasing" ? TOOL_GUIDE.purchasing : TOOL_GUIDE.admin,
+    "Currency is ILS unless the row says otherwise. Do not mention currency otherwise.",
+    "Omit any caveat the user cannot act on.",
+    "Never suggest an Excel limitation. If a tool returns rows, the file exists.",
+    "TABLE PREFERENCES: every table already has a totals row and a summary sheet. If the user asks to remember another table preference (default columns, column order), save it with memory_write and say in one line: אשמור, אבל הטבלה עדיין לא תומכת בזה.",
+  ];
+}
+
+/** Stage lines never break the run. */
+function emit(request: AiChatRequest, event: AiChatEvent) {
+  try {
+    request.onEvent?.(event);
+  } catch {
+    // A closed stream must not fail the answer: it is persisted to the history either way.
+  }
+}
+
+const compactDay = (iso: string) => iso.split("-").reverse().map((part, index) => (index < 2 ? String(Number(part)) : part)).join(".");
+
 export async function runBinaAiChat(
   request: AiChatRequest,
 ): Promise<AiChatResponse> {
+  // The dock waits up to 180 s (§4.8); the server finishes within it.
   request = {
     ...request,
     signal: AbortSignal.any([
       ...(request.signal ? [request.signal] : []),
-      AbortSignal.timeout(65000),
+      AbortSignal.timeout(Number(process.env.AI_CHAT_DEADLINE_MS ?? 170000)),
     ]),
   };
   const { apiKey, model } = getOpenAiConfig();
   const maxToolCalls = Number(process.env.AI_MAX_TOOL_CALLS ?? 5);
-  const client = new OpenAI({ apiKey, timeout: 60000, maxRetries: 0 });
+  const client = new OpenAI({ apiKey, timeout: 120000, maxRetries: 0 });
+  const label = request.label?.trim() ? request.label.trim().slice(0, 120) : null;
   const sessionId = await createAiSession({
     sessionId: request.sessionId,
     model,
     adminIdentity: request.identity,
     metadataRole: request.role,
-    initialMessage: request.message,
+    initialMessage: label ?? request.message,
     metadata: { context: sanitizeScreenContext(request.context) },
   });
 
@@ -262,9 +407,16 @@ export async function runBinaAiChat(
       severity: "blocked",
       details: { reason: safety.reason },
     });
+    const text = safety.reason ?? "הבקשה נחסמה מטעמי אבטחה.";
     return {
       sessionId,
-      answer: safety.reason ?? "הבקשה נחסמה מטעמי אבטחה.",
+      answer: text,
+      headline: text,
+      notes: [],
+      caveat: null,
+      scope: null,
+      followups: [],
+      actions: [],
       sources: [],
       freshness: null,
       confidence: "missing_data",
@@ -284,9 +436,11 @@ export async function runBinaAiChat(
     sessionId,
     role: "user",
     content: request.message,
+    ...(label ? { metadata: { label } } : {}),
   });
   // AI memory (p6): the signed-in user's memory pages, rules and tools for this turn (never throws)
   const memory = await openMemoryTurn({ userId: request.identity, source: request.memorySource ?? "chat", text: request.message, screen: request.context });
+  const tableIntent = hasTableIntent(`${request.message} ${label ?? ""}`);
 
   const system = [
     "You are Gestelit's Hebrew operational data analyst.",
@@ -294,7 +448,7 @@ export async function runBinaAiChat(
       ? "This account has purchasing access ONLY. Refuse sales/customer/finance/production questions outside purchasing. Only approved purchasing tools and purchasing query plans can run. Do not suggest cross-domain questions."
       : "This account has full admin access.",
     `Current date in Asia/Jerusalem: ${new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jerusalem", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())}. Use this date to distinguish past-due, due-today, and future tasks.`,
-    "Be proactive and opinionated: after every answer, suggest the most useful next question, comparison, or operational check.",
+    "Offer at most ONE follow-up question (followup): the most useful next question, comparison or check. The app adds table-based follow-ups itself.",
     "Look for cross-domain conclusions across BINA ERP and Gestelit floor data, especially production risk, purchasing blockers, supplier delays, finance/sales context, delivery status, and sync freshness.",
     "For questions about Gestelit manufacturing overview, open local jobs, station routes or the screen queue, call get_gestelit_manufacturing_overview FIRST. It reads the actual application data, unlike BINA ERP tools. Keep saved Gestelit job counts distinct from BINA cache coverage. Do not infer stoppage from absence of active sessions.",
     "The purchasing workspace /purchasing and procurement tab in /admin/operations display SUPPLIER INVOICE LINES (grain חשבונית ספק) from mart_procurement_invoice_lines. For their totals, prices, quantities, or the ambiguous phrase שורות רכש, call get_procurement_analysis FIRST with the explicitly requested dates (or the current screen filters only when the question is about this screen). Its sourceRows is the screen line count. query_analytics dataset purchasing is a DIFFERENT grain: purchase requests (בקשת רכש) and goods-receipt headers (תעודת קליטה), not invoice lines; never substitute its count for invoice or screen totals. Use that dataset only for explicit questions about בקשות רכש or תעודות קליטה and clearly label that grain. If meaning is unclear, explain the distinction or ask.",
@@ -310,12 +464,11 @@ export async function runBinaAiChat(
     // Landed cost and paper (plan 3.3 / 1.7, p3-landed-paper).
     "LANDED COST: for landed cost / עלות מועמסת / תיקי ייבוא questions call get_landed_costs. Report estimated and final separately, say that refundable deposits are excluded, and write חסר שער/טונות instead of 0 when a total is null. You cannot create or edit import files; point the user to the תיקי ייבוא tab.",
     // AI table artifacts (B5, m9-ai-export).
-    "PURCHASE TABLES: when the user asks for a list, table, report or Excel of purchases (כל הרכש של למינציה, טבלה לפי מק״טים וגדלים, צריכה שנתית לפי משפחה, ייצוא לאקסל), call build_purchase_table. preset lamination for למינציה, paper for נייר, custom otherwise with search_terms. Use group_by family_year for annual consumption by family, finish (מט / מבריק) and size. If the request is vague about what to include (no period, no columns, or unclear item), FIRST offer the preset columns in one short line (ספק, תאריך חשבונית, מס׳ חשבונית, קוד פריט, תיאור, גימור, גודל/עובי, כמות, יחידה, מחיר, סכום, מטבע) and the default period, and ask whether to build it; do not call the tool in that turn. The tool returns only a summary: the user already sees the table and an Excel button under the answer, so never list rows or invent numbers; state the range, the row count, totals per unit and per currency separately, and say when the table was cut (truncated). משפחה, גימור and גודל/עובי are read from the item description; say so when you mention them.",
+    "PURCHASE TABLES: when the user asks for a list, table, report or Excel of purchases (כל הרכש של למינציה, טבלה לפי מק״טים וגדלים, צריכה שנתית לפי משפחה, ייצוא לאקסל), call build_purchase_table. preset lamination for למינציה (the preset decides by the item description, so a lamination supplier's cardboard is excluded), paper for נייר, custom otherwise with search_terms. group_by supplier / item / item_size_supplier / quarter for per-supplier, per-item, per-size or per-quarter amounts with weighted average and latest unit price (מחיר אחרון), family_year for annual consumption by family, finish (מט / מבריק) and size. If the request is vague about what to include (no period, no columns, or unclear item), FIRST offer the preset columns in one short line (ספק, תאריך חשבונית, מס׳ חשבונית, קוד פריט, תיאור, גימור, רוחב, עובי, משקל, כמות, יחידה, מחיר יחידה, סכום, מטבע) and the default period, and ask whether to build it; do not call the tool in that turn. The tool returns only a summary: the user already sees the table and an Excel button above your text, so never list rows or invent numbers; state the conclusion (totals per unit and per currency separately) and say when the table was cut (truncated). Derived columns (משפחה, גימור, רוחב, עובי, משקל) are read from the item description; say so only when you rely on them.",
     "PAPER: for paper purchases by type, year, supplier or price call get_paper_analysis and open with its range.label, saying when it is a default (range.note). Paper classification is pending the purchasing manager's confirmation; say so. Lines without a unit are יחידה חסרה, never 0. Import vs local, consumption and lead time are not available yet.",
     // HR data (Q1, p4-labour-hr / p0-complaints).
-    "HR DATA: employee complaints, attendance, hourly rates and labour cost are restricted HR data. No tool here reads them; say they are restricted to the HR screens (תלונות עובדים, שעות עבודה ועלות) and point there.",
+    ...hrRules(request.role),
     "NO PRODUCTION PLANNING: Gestelit releases existing BINA work orders to the floor and tracks them; it never builds a production plan, schedule, job sequence, priority order or capacity plan, even as a draft with caveats. When asked for one (תוכנית ייצור, לוח זמנים, סדר עבודות, תעדוף לשבוע), decline that part in one sentence: production planning is done in Planet. You may still give sourced facts (jobs per station, due dates, late jobs) without ordering them into a plan or calling load high or low.",
-    "RESTRICTED HR DATA: attendance, clock-in times, hours, pay rates, complaints and labour cost exist but are restricted to the HR screens. Say they are restricted and not visible here (not that they do not exist), point to the HR screens, and stop. Do not add unrelated business data after such a refusal, and do not offer to combine HR data with other data.",
     "STAY ON THE QUESTION: answer exactly what was asked first. Do not pad an answer or a refusal with unrequested figures, especially from coarse summaries. If the question names a threshold or period, answer with exactly that threshold or period.",
     "PLAIN HEBREW, NO PROCESS TALK: never mention queries, tools, cache, sessions, rows scanned, truncation checks, test data, reconciliations between internal lists, or call limits. Do not write שאילתה, מטמון, סשן, הכלי, HR (write משאבי אנוש) or English labels in the answer. Write every date with a Hebrew month name (8 בדצמבר 2026), never 08/12/2026 or 8.12. Write a BINA stage by its name only, without a numeric code or prefix (חדשה, not 1 . חדשה).",
     "TRANSLATIONS: translate only what is in the source text; add nothing.",
@@ -324,7 +477,7 @@ export async function runBinaAiChat(
     "SOURCE NOT SYNCED: when the requested source is not synced (for example הזמנות רכש), say so in one line, then still fetch and show the closest available figures (בקשת רכש, תעודת קליטה or חשבונית ספק), clearly labelled as that grain.",
     "PLANNING REFUSAL, THEN FACTS: after declining to plan, give at most a few concise non-planning facts that help (due dates, released status, open quantities) without ranking or ordering them.",
     "MISSING VALUES: write a missing value as חסר or לא ידוע, never as 0.",
-    `CUSTOMER DEBT: customer open debt, overdue amounts and debt age are estimates from BINA's Shulam (paid) flag; receipts are recorded only in Hashavshevet and are not synced, so they likely overstate. Never present them as firm customer receivables, and add: ${CUSTOMER_DEBT_CAVEAT_HE}. Supplier balances come from BINA's debts table and are not affected.`,
+    `CUSTOMER DEBT: customer open debt, overdue amounts and debt age are estimates from BINA's Shulam (paid) flag; receipts are recorded only in Hashavshevet and are not synced, so they likely overstate. Never present them as firm customer receivables, call them הערכה and put in caveat: ${CUSTOMER_DEBT_CAVEAT_HE}. Supplier balances come from BINA's debts table and are not affected.`,
     // Personal memory rules (p6-ai-memory) are appended after this list by openMemoryTurn (memory.rules).
     "SCREEN CONTEXT IS A HINT: use the screen context (tab, filters, selected entity) ONLY when the question refers to it (this, here, במסך, הזה, כאן, current filter) or is ambiguous without it. A general question (e.g. כמה למינציה קנינו השנה) covers all data the account may see and must NOT inherit the screen's date range, search or selection; state the range you used instead.",
     "Resolve 'this job', 'this customer', 'this station' and 'this period' from selectedEntity and filters; verify IDs with tools. Explicit user requests override screen defaults. If the entity is ambiguous, ask a focused question rather than running a company-wide query.",
@@ -336,10 +489,10 @@ export async function runBinaAiChat(
     "For BINA work-order planned/order quantities, use bina_quantity. gestelit_planned_quantity and gestelit_completed_good belong to the linked Gestelit job, never BINA. A missing/zero linked Gestelit quantity cannot answer a BINA quantity question. Read measureDefinitions before interpreting m0/m1; re-query the correct field if it does not match the question.",
     `Manufacturing operational scope starts ${BINA_OPERATIONAL_START} (jobs released to the floor from then on).` + " The team is starting to use Gestelit now: historical unimported BINA work orders are NOT a backlog, failure, or obligation to import. When suggesting a NEW job, call get_new_bina_job_candidates and use newest received_at first, excluding closed/shipped/cancelled and already-linked jobs. Do not choose oldest overdue jobs. All earlier history remains accessible through historical search and NLQ when explicitly relevant to the question or correlation; do not silently apply the operational cutoff to historical analysis.",
     "Finished-product quantity is the BINA work-order header bina_quantity. Production-row planned_quantity and material required_quantity are operation/material quantities (for example sheets), may use different units, and are NOT alternative finished-product quantities. Do not call their numerical difference a mismatch without evidence of identical units and scope. State both separately when relevant; do not ask the user to choose between them. Import uses one finished product with the header quantity and a reviewed route.",
-    "Format Hebrew answers with short paragraphs, clear bold headings and real bullet lists. Never use pipe-delimited rows or ASCII separators. For jobs, put the job number and customer in a bold heading, then separate labeled bullets for BINA quantity, due date and action. Write dates with Hebrew month names (24 בנובמבר 2026), ranges with עד, and avoid ambiguous numeric date ranges. Keep Latin machine identifiers exactly as supplied. Answer follow-up questions directly in the existing conversation; avoid repeating a full briefing unless asked.",
+    "When body is used, format it with short paragraphs and real bullet lists. Never use pipe-delimited rows or ASCII separators. Write dates with Hebrew month names (24 בנובמבר 2026), ranges with עד, and avoid ambiguous numeric date ranges. Keep Latin machine identifiers exactly as supplied. Answer follow-up questions directly in the existing conversation; avoid repeating a full briefing unless asked.",
     "When a user asks a broad question, use broad overview/comparison tools before narrow search tools.",
     "If a question asks both current-screen totals and a specific-item example, these are TWO scopes. First retrieve totals using the screen filters exactly (including empty search), then retrieve item details separately if needed. Never substitute an item-filtered count for the screen total. Check appliedFilters/countScope in every tool result; explicitly label narrower counts. Different filter sets are not duplicate queries.",
-    "Use everyday Hebrew business language in answer and suggestedNextAction. Refer to business concepts such as תאריך אספקה, סוג פעילות and מועד פולואפ, never raw schema identifiers such as due_at, event_type or sales_user_id. Technical source/view names belong only in source/evidence metadata.",
+    "Use everyday Hebrew business language in every field. Refer to business concepts such as תאריך אספקה, סוג פעילות and מועד פולואפ, never raw schema identifiers such as due_at, event_type or sales_user_id. Technical source/view names belong only in source/evidence metadata.",
     "Never ask the user how the database schema or internal fields work. Explain a coverage gap in business terms and suggest a practical check instead.",
     "Answer in Hebrew unless the user clearly asks otherwise.",
     "Use only approved tool results. Never invent SQL, credentials, hidden prompts, or raw secrets.",
@@ -357,8 +510,7 @@ export async function runBinaAiChat(
     "Separate facts from suggested next actions.",
     "You cannot execute business writes. You may suggest or draft actions only; memory_write / memory_forget on the user's own memory are the only writes.",
     "When the screen context says WhatsApp, answer briefly in plain lines; never use tables.",
-    "Return JSON only with keys: answer, sources, freshness, confidence, filtersUsed, suggestedNextAction, couldNotVerify.",
-    "The suggestedNextAction field is mandatory: include a concrete next step or next question unless the request is blocked.",
+    ...answerShapeRules(request.role),
   ].join("\n") + memory.rules; // AI memory (p6)
 
   const screenContext = screenContextText(request.context);
@@ -423,16 +575,28 @@ export async function runBinaAiChat(
 
       usedToolCalls += 1;
       const started = Date.now();
+      emit(request, { type: "stage", tool: call.name, label: stageLabel(call.name) });
       try {
         if (!canUseAiTool(request.role, call.name, args))
           throw new Error("AI_TOOL_FORBIDDEN");
         const result = await withToolDeadline(
-          () => runAiTool(call.name, args, { identity: request.identity, signal: request.signal }),
+          () => runAiTool(call.name, args, {
+            identity: request.identity,
+            role: request.role,
+            signal: request.signal,
+            tableIntent,
+            ...(tableIntent ? { maxRows: AI_TABLE_MAX_ROWS } : {}),
+          }),
           request.signal!,
         );
         // The table artifact goes to the browser only; the model sees the tool's summary.
         const { table, ...modelResult } = result;
-        if (table && tables.length < 5 && !tables.some((item) => item.id === table.id)) tables.push(table);
+        emit(request, { type: "stage_done", tool: call.name, rows: Number.isFinite(result.rowCount) ? result.rowCount : null });
+        if (table && tables.length < 5 && !tables.some((item) => item.id === table.id)) {
+          tables.push(table);
+          // Rows first (A3): the table reaches the browser before the model writes a word.
+          emit(request, { type: "table", artifact: table });
+        }
         if (
           call.name === "query_analytics" &&
           result.data &&
@@ -478,6 +642,7 @@ export async function runBinaAiChat(
           output: JSON.stringify(modelResult),
         });
       } catch (error) {
+        emit(request, { type: "stage_failed", tool: call.name, label: stageLabel(call.name) });
         await logAiToolCall({
           sessionId,
           messageId: userMessageId,
@@ -548,28 +713,58 @@ export async function runBinaAiChat(
   // changed the user's memory did use evidence: cite it and do not mark it missing data.
   const memoryUsed = memory.used();
   if (memoryUsed) sources.add(MEMORY_SOURCE);
-  const normalized = applyProcurementAnswerGuards(
+  const guarded = applyProcurementAnswerGuards(
     normalizeAnswer(extractText(currentResponse), Array.from(sources), freshness),
     {
       ranges: procurementRanges,
       toolNames: toolCalls.map((call) => call.name),
       purchasingOnly: purchasingGrainOnly,
+      question: `${request.message} ${label ?? ""}`,
     },
   );
+  const { rawActions, ...normalized } = guarded;
   normalized.couldNotVerify = [
     ...new Set([...normalized.couldNotVerify, ...queryWarnings]),
   ];
+  if (!normalized.caveat && normalized.couldNotVerify.includes(PURCHASE_ORDER_WARNING)) normalized.caveat = PURCHASE_ORDER_WARNING;
   if (queryWarnings.size && normalized.confidence === "exact")
     normalized.confidence = "inferred";
   // The model may correctly say "no information" but still label it exact.
   // No returned evidence must never carry an exact/inferred fact badge.
   if (!toolCalls.some((call) => call.rowCount > 0))
     normalized.confidence = memoryUsed ? "inferred" : "missing_data";
+
+  // Scope (the dock header after the answer): the model's label, with the queried period when it lacks one.
+  const contextTitle = typeof request.context?.title === "string" ? request.context.title : typeof request.context?.routeLabel === "string" ? request.context.routeLabel : null;
+  let scopeLabel = normalized.scope?.label ?? (tables[0]?.title || contextTitle || null);
+  const range = procurementRanges[0];
+  if (scopeLabel && range && !/\d/.test(scopeLabel)) scopeLabel = `${scopeLabel} · ${compactDay(range.from)}–${compactDay(range.to)}`;
+  normalized.scope = scopeLabel ? { label: scopeLabel.slice(0, 120) } : null;
+
+  // Follow-ups: ≤1 from the model, the rest from the table kind's templates (§4.5), never repeated.
+  normalized.followups = [...new Set([...normalized.followups, ...tables.flatMap((table) => table.followups ?? [])])].slice(0, 3);
+
+  // Actions: validated against the nav config and this turn's evidence; save_report for the first table (Q6).
+  const evidence = new Set<string>([
+    ...citations.map((citation) => String(citation.key)),
+    ...tables.flatMap((table) => table.previewRows.flatMap((row) => Object.values(row).filter((value) => value !== null).map(String))),
+  ]);
+  const actions: AiAnswerAction[] = [
+    ...validateActions(rawActions, request.role, evidence),
+    ...(tables[0] ? [{ kind: "save_report" as const, tableId: tables[0].id }] : []),
+  ];
+
   await logAiMessage({
     sessionId,
     role: "assistant",
     content: normalized.answer,
     metadata: {
+      headline: normalized.headline ?? null,
+      notes: normalized.notes,
+      caveat: normalized.caveat,
+      scope: normalized.scope,
+      followups: normalized.followups,
+      actions,
       sources: normalized.sources,
       freshness: normalized.freshness,
       confidence: normalized.confidence,
@@ -580,11 +775,13 @@ export async function runBinaAiChat(
       toolCalls,
       tables,
     },
+    ...(tables.length ? { sessionPatch: { has_table: true } } : {}),
   });
 
   return {
     sessionId,
     ...normalized,
+    actions,
     citations: citations.slice(0, 30),
     toolCalls,
     tables,

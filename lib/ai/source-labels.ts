@@ -33,6 +33,12 @@ export const AI_SOURCE_LABELS: Record<string, string> = {
   "jobs + job_item_progress": "עבודות והתקדמות במערכת",
   wip_balances: "יתרות בין תחנות",
   sessions: "משמרות עבודה",
+  status_events: "סטטוסים במשמרות",
+  reports: "דיווחי רצפה",
+  labor_worker_days: "נוכחות ושעות לפי יום",
+  attendance: "החתמות נוכחות",
+  mart_job_labor: "שעות עבודה לפי פק״ע",
+  hourly_rates: "תעריפי שכר שעתי",
   stations: "תחנות ותחזוקה",
   // Finance, sales and deliveries
   mart_bina_finance: "חשבוניות וחובות (BINA; חוב לקוחות משוער לפי סימון שולם)",

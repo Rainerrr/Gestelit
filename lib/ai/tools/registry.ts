@@ -1,4 +1,8 @@
 import type { AiToolResult } from "@/lib/ai/tools/bina-tools";
+import type { PortalRole } from "@/lib/auth/portal-policy";
+import { productionTableTool } from "@/lib/ai/tools/production-tools";
+import { labourTableTool } from "@/lib/ai/tools/labour-tools";
+import { salesActivityTableTool } from "@/lib/ai/tools/sales-table-tool";
 import { purchaseTableTool } from "@/lib/ai/tools/purchase-table-tool";
 import { procurementAiTools } from "@/lib/ai/tools/procurement-tools";
 import {
@@ -23,7 +27,16 @@ export type AiToolDefinition = {
   parameters: Record<string, unknown>;
 };
 /** Server-side facts about the caller; never supplied by the model. */
-export type AiToolContext = { identity?: string; signal?: AbortSignal };
+export type AiToolContext = {
+  identity?: string;
+  signal?: AbortSignal;
+  /** The caller's portal role (tools that re-check access, e.g. labour). */
+  role?: PortalRole;
+  /** Row cap for list tools: 50 for chat by default, up to AI_TABLE_MAX_ROWS for a table request or a download. */
+  maxRows?: number;
+  /** The message asked for a table / list / Excel (admin spec §4.6 "when to attach"). */
+  tableIntent?: boolean;
+};
 export type AiToolExtension = {
   definition: AiToolDefinition;
   run: (args: Record<string, unknown>, context?: AiToolContext) => Promise<AiToolResult>;
@@ -38,6 +51,10 @@ export const aiToolExtensions: AiToolExtension[] = [
   })),
   // m9-ai-export (B5): purchase-line table with an Excel download.
   purchaseTableTool,
+  // P7 (admin spec §4.6): floor tables, labour (admin only, audited) and team sales activity, admin only.
+  productionTableTool,
+  labourTableTool,
+  salesActivityTableTool,
 ];
 
 export function findAiToolExtension(name: string) {

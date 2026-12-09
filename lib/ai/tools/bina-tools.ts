@@ -36,6 +36,7 @@ import { PROCUREMENT_GRAIN_LABELS } from "@/lib/ai/tools/procurement-tools";
 import type { SupplierRole } from "@/lib/procurement/supplier-roles";
 import { sanitizeToolText } from "@/lib/ai/safety";
 import { CUSTOMER_DEBT_CAVEAT_HE, CUSTOMER_DEBT_NOTE } from "@/lib/ai/finance-caveats";
+import { attachTable } from "@/lib/ai/tables/attach";
 
 export type AiToolResult = {
   name: string;
@@ -580,10 +581,23 @@ export const aiToolDefinitions = [
   ...aiToolExtensions.map((tool) => tool.definition),
 ];
 
-export async function runAiTool(name: string, args: ToolArgs, context?: AiToolContext): Promise<AiToolResult> {
+/**
+ * Runs one approved tool. When the caller is known (identity) and the rows map to a table kind (admin spec §4.6),
+ * the rows are attached as a table for the browser (lib/ai/tables/attach.ts); the model keeps a summary.
+ * `noAttach` is set by re-runs of a stored table spec (download, table page), which build their own table.
+ */
+export async function runAiTool(name: string, args: ToolArgs, context?: AiToolContext & { noAttach?: boolean }): Promise<AiToolResult> {
+  const result = await runAiToolCore(name, args, context);
+  if (result.table || !context?.identity || context.noAttach) return result;
+  return attachTable(name, args, result, { identity: context.identity, tableIntent: Boolean(context.tableIntent) });
+}
+
+async function runAiToolCore(name: string, args: ToolArgs, context?: AiToolContext): Promise<AiToolResult> {
   const extension = findAiToolExtension(name);
   if (extension) return extension.run(args, context);
-  const limit = Math.max(1, Math.min(Math.floor(numberArg(args, "limit", 20)), Number(process.env.AI_MAX_ROWS ?? 50)));
+  // A table request (or a table re-run) reads up to maxRows; a plain chat question stays at AI_MAX_ROWS.
+  const cap = context?.maxRows ?? Number(process.env.AI_MAX_ROWS ?? 50);
+  const limit = Math.max(1, Math.min(Math.floor(numberArg(args, "limit", context?.maxRows && context.tableIntent ? cap : 20)), cap));
 
   switch (name) {
     case "get_procurement_analysis": {

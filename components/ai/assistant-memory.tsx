@@ -1,10 +1,10 @@
 "use client";
 
-import Link from "next/link";
+import { MemoryList } from "@/app/account/memory/_components/memory-list";
 
 /**
- * ✦ dock › זיכרון. F0 STUB with the final props; P7 builds the flat list of §4.9 ("{text} · נשמר 9.12.2026 ·
- * [עריכה] [מחיקה]", grouped עליי · העדפות טבלה · מונחים) on the unchanged lib/ai/memory store.
+ * ✦ dock › זיכרון (admin spec §4.9): the newest remembered lines from the flat list ("{text} · נשמר 9.12.2026 ·
+ * [עריכה] [מחיקה]") with a link to the full page /account/memory. Same store and routes as the page.
  */
 export type AssistantMemoryProps = {
   /** Close the dock when navigating to the full page. */
@@ -13,9 +13,9 @@ export type AssistantMemoryProps = {
 
 export function AssistantMemory({ onNavigate }: AssistantMemoryProps) {
   return (
-    <div className="space-y-2 px-4 py-4 text-[13px]">
-      <p className="text-muted-foreground">מה שביקשתם מהעוזר לזכור: העדפות, ברירות מחדל ומונחים.</p>
-      <Link href="/account/memory" onClick={onNavigate} className="text-primary hover:underline">מה העוזר זוכר ›</Link>
+    <div className="py-3">
+      <p className="px-3 pb-2 text-[13px] text-muted-foreground">מה שביקשתם מהעוזר לזכור. {'אפשר לבקש בשיחה: "תזכור ש…".'}</p>
+      <MemoryList limit={8} onNavigate={onNavigate} />
     </div>
   );
 }
