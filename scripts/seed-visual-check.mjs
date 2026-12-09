@@ -774,7 +774,7 @@ async function seedMeetingFeatures(userIds, floor, customers) {
   await upsert("workers", [{ worker_code: "9011", full_name: "שחר רביבו", role: "worker", is_active: true, department: "ייצור" }], "worker_code");
   const [labWorker] = await must(db.from("workers").select("id").eq("worker_code", "9011"), "lab worker");
   await upsert("worker_stations", [{ id: uuid("ws:9011"), worker_id: labWorker.id, station_id: stationId.binding }], "id");
-  const [labJob] = await must(db.from("jobs").select("id,job_number").order("job_number").limit(1), "lab job");
+  const [labJob] = await must(db.from("jobs").select("id,job_number").is("release_at", null).order("job_number").limit(1), "lab job");
   const labSessions = [];
   const labEvents = [];
   const addSession = (key, day, from, to, timeline) => {
