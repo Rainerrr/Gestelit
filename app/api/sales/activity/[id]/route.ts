@@ -30,7 +30,7 @@ export async function PATCH(request: Request, context: RouteContext) {
     return NextResponse.json({ activity });
   } catch (error) {
     const message = error instanceof Error ? error.message : "SALES_ACTIVITY_UPDATE_FAILED";
-    const status = message === "SALES_UNAUTHORIZED" ? 401 : message === "SALES_ACTIVITY_NOT_FOUND" ? 404 : 400;
+    const status = message === "SALES_UNAUTHORIZED" ? 401 : message === "SALES_FORBIDDEN" ? 403 : message.endsWith("_NOT_FOUND") ? 404 : 400;
     return NextResponse.json({ error: message }, { status });
   }
 }

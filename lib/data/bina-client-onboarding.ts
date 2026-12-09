@@ -63,10 +63,32 @@ export type PendingBinaClient = {
   updated_at: string;
 };
 
+/** An existing customer returned with a duplicate answer, so the UI can say "הלקוח קיים, משויך ל-X" and offer "בחר אותו". */
+export type BinaClientMatch = {
+  client_ref: string;
+  customer_code: number | null;
+  local_client_id: string | null;
+  customer_name: string;
+  customer_group: string | null;
+  account_manager: string | null;
+  account_manager_sales_user_id: string | null;
+  /** The signed-in rep is the account manager. */
+  is_own: boolean;
+  source: string | null;
+  sync_status: string | null;
+};
+
 export class BinaClientValidationError extends Error {
-  constructor(public readonly code: string) {
+  /** CLIENT_ALREADY_EXISTS: the customer the new one duplicates. CLIENT_SIMILAR_EXISTS: the closest match. */
+  existingClient?: BinaClientMatch;
+  /** CLIENT_SIMILAR_EXISTS: every likely match (up to 5). */
+  similarClients?: BinaClientMatch[];
+
+  constructor(public readonly code: string, details: { existingClient?: BinaClientMatch; similarClients?: BinaClientMatch[] } = {}) {
     super(code);
     this.name = "BinaClientValidationError";
+    if (details.existingClient) this.existingClient = details.existingClient;
+    if (details.similarClients) this.similarClients = details.similarClients;
   }
 }
 
@@ -158,6 +180,31 @@ function escapeLike(value: string) {
   return value.replaceAll("%", "\\%").replaceAll("_", "\\_");
 }
 
+/**
+ * The Hebrew-tolerant key of a client name without the company suffix ("בע״מ"). Two names with the same key are
+ * the same customer: allow_similar_name cannot create the second one.
+ */
+export function duplicateClientKey(value: string) {
+  return heSearchKey(value.normalize("NFKC").replace(/בע["״'׳]?מ/g, ""));
+}
+
+const MATCH_COLUMNS = "client_ref,customer_code,local_client_id,customer_name,customer_group,account_manager,account_manager_sales_user_id,source,sync_status";
+
+function toMatch(row: Record<string, unknown>, salesUserId: string): BinaClientMatch {
+  return {
+    client_ref: String(row.client_ref),
+    customer_code: (row.customer_code as number | null) ?? null,
+    local_client_id: (row.local_client_id as string | null) ?? null,
+    customer_name: String(row.customer_name ?? ""),
+    customer_group: (row.customer_group as string | null) ?? null,
+    account_manager: (row.account_manager as string | null) ?? null,
+    account_manager_sales_user_id: (row.account_manager_sales_user_id as string | null) ?? null,
+    is_own: row.account_manager_sales_user_id === salesUserId,
+    source: (row.source as string | null) ?? null,
+    sync_status: (row.sync_status as string | null) ?? null,
+  };
+}
+
 export async function createPendingBinaClient(
   salesUser: { id: string; full_name: string },
   input: PendingBinaClientInput,
@@ -170,34 +217,48 @@ export async function createPendingBinaClient(
   if (errors.length > 0) throw new BinaClientValidationError(errors[0]);
 
   const supabase = createServiceSupabase();
-  const { data: possibleMatches, error: matchError } = await supabase
-    .from("mart_sales_client_directory")
-    .select("client_ref,local_client_id,customer_code,customer_name,source,sync_status")
-    .ilike("customer_name", escapeLike(normalized.customer_name))
-    .limit(5);
-  if (matchError) throw new Error(matchError.message);
+  const nameKey = duplicateClientKey(normalized.customer_name);
+  const [byName, byKey, similar] = await Promise.all([
+    supabase.from("sales_customer_directory").select(MATCH_COLUMNS)
+      .ilike("customer_name", escapeLike(normalized.customer_name)).limit(5),
+    nameKey.length >= 2
+      ? supabase.from("sales_customer_directory").select(MATCH_COLUMNS).eq("customer_name_search_key", nameKey).limit(5)
+      : Promise.resolve({ data: [], error: null }),
+    supabase.rpc("search_sales_client_activity", { p_search: normalized.customer_name, p_limit: 5 }),
+  ]);
+  for (const result of [byName, byKey, similar]) if (result.error) throw new Error(result.error.message);
 
-  const exactMatch = (possibleMatches ?? []).find((row) => (
-    String(row.customer_name).localeCompare(normalized.customer_name, "he", { sensitivity: "base" }) === 0
-  ));
-  if (exactMatch) {
-    const error = new BinaClientValidationError("CLIENT_ALREADY_EXISTS");
-    Object.assign(error, { existingClient: exactMatch });
-    throw error;
+  // Likely matches from the tolerant search, with their owner (the RPC rows carry no client_ref or owner).
+  const likely = ((similar.data ?? []) as Array<{ customer_name?: string | null; customer_code?: number | null; local_client_id?: string | null }>)
+    .filter((row) => isLikelySameClientName(normalized.customer_name, String(row.customer_name ?? "")));
+  const refs = [...new Set(likely.map((row) => (
+    row.customer_code != null ? `bina:${row.customer_code}` : row.local_client_id ? `local:${row.local_client_id}` : null
+  )).filter((ref): ref is string => Boolean(ref)))];
+  let similarRows: Array<Record<string, unknown>> = [];
+  if (refs.length > 0) {
+    const { data: owners, error: ownerError } = await supabase.from("sales_customer_directory").select(MATCH_COLUMNS).in("client_ref", refs);
+    if (ownerError) throw new Error(ownerError.message);
+    const byRef = new Map(((owners ?? []) as Array<Record<string, unknown>>).map((row) => [String(row.client_ref), row]));
+    similarRows = refs.map((ref) => byRef.get(ref)).filter((row): row is Record<string, unknown> => Boolean(row));
   }
 
-  if (input.allow_similar_name !== true) {
-    const { data: similarMatches, error: similarError } = await supabase.rpc(
-      "search_sales_client_activity",
-      { p_search: normalized.customer_name, p_limit: 5 },
-    );
-    if (similarError) throw new Error(similarError.message);
-    const likelyMatches = (similarMatches ?? []).filter((row: { customer_name?: string | null }) => (
-      isLikelySameClientName(normalized.customer_name, String(row.customer_name ?? ""))
-    ));
-    if (likelyMatches.length > 0) {
-      throw new BinaClientValidationError("CLIENT_SIMILAR_EXISTS");
-    }
+  // Same name (case-insensitive) or the same Hebrew-tolerant key: always a duplicate, allow_similar_name or not.
+  const candidates = [
+    ...((byName.data ?? []) as Array<Record<string, unknown>>),
+    ...((byKey.data ?? []) as Array<Record<string, unknown>>),
+    ...similarRows,
+  ];
+  const exactMatch = candidates.find((row) => (
+    String(row.customer_name ?? "").localeCompare(normalized.customer_name, "he", { sensitivity: "base" }) === 0
+    || (nameKey.length >= 2 && duplicateClientKey(String(row.customer_name ?? "")) === nameKey)
+  ));
+  if (exactMatch) {
+    throw new BinaClientValidationError("CLIENT_ALREADY_EXISTS", { existingClient: toMatch(exactMatch, salesUser.id) });
+  }
+
+  if (input.allow_similar_name !== true && likely.length > 0) {
+    const similarClients = similarRows.map((row) => toMatch(row, salesUser.id));
+    throw new BinaClientValidationError("CLIENT_SIMILAR_EXISTS", { existingClient: similarClients[0], similarClients });
   }
 
   const { data, error } = await supabase

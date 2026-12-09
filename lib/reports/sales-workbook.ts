@@ -2,6 +2,7 @@ import "server-only";
 
 import ExcelJS from "exceljs";
 import type { SalesListParams, SalesReportData } from "@/lib/data/sales-log";
+import { SALES_EVENT_TYPE_LABELS } from "@/lib/data/sales-log-utils";
 
 const COLORS = {
   ink: "172033",
@@ -21,13 +22,7 @@ const COLORS = {
   white: "FFFFFF",
 };
 
-const eventLabels: Record<string, string> = {
-  meeting: "פגישה",
-  call: "שיחה",
-  lead: "ליד",
-  sale: "מכירה",
-  follow_up: "פולואפ",
-};
+const eventLabels: Record<string, string> = SALES_EVENT_TYPE_LABELS;
 
 const statusLabels: Record<string, string> = {
   new: "חדש",
@@ -39,7 +34,8 @@ const statusLabels: Record<string, string> = {
 };
 
 export type SalesWorkbookOptions = {
-  scope: "admin" | "personal";
+  /** admin = team-wide; personal = entries the user logged; my_customers = every entry on the user's customers. */
+  scope: "admin" | "personal" | "my_customers";
   ownerName?: string;
   filters?: SalesListParams;
 };
@@ -123,7 +119,11 @@ function addSummarySheet(workbook: ExcelJS.Workbook, report: SalesReportData, op
   const sheet = workbook.addWorksheet("סיכום", { properties: { tabColor: { argb: COLORS.brand } } });
   setupSheet(sheet);
   sheet.columns = Array.from({ length: 8 }, () => ({ width: 18 }));
-  const scopeLabel = options.scope === "admin" ? "דוח ניהולי" : `דוח אישי · ${options.ownerName ?? "איש מכירות"}`;
+  const scopeLabel = options.scope === "admin"
+    ? "דוח ניהולי"
+    : options.scope === "my_customers"
+      ? `הלקוחות שלי · ${options.ownerName ?? "מנהל לקוח"}`
+      : `דוח אישי · ${options.ownerName ?? "איש מכירות"}`;
   styleTitle(sheet, "דוח מכירות Gestelit", `${scopeLabel} | ${new Date(report.dateFrom).toLocaleDateString("he-IL")} - ${new Date(report.dateTo).toLocaleDateString("he-IL")} | הופק ${new Date(report.generatedAt).toLocaleString("he-IL")}`);
 
   sectionHeader(sheet, 4, "תמונת מצב");
@@ -201,45 +201,96 @@ function styleBodyRow(row: ExcelJS.Row, alternate: boolean) {
   });
 }
 
+/** Approximate characters per line of a wrapped Arial 10 cell of the given Excel column width. */
+const CHARS_PER_WIDTH_UNIT = 1.1;
+const LINE_HEIGHT_POINTS = 13;
+const MIN_ROW_HEIGHT = 20;
+/** Excel's maximum row height. */
+export const MAX_ROW_HEIGHT = 409;
+
+/**
+ * Row height (points) that shows every line of the wrapped cells. Excel does not grow a row for wrapped text
+ * written by a library, so the height is set from the text: lines per cell = sum over its paragraphs of
+ * ceil(length / characters per line); the tallest cell wins, capped at Excel's maximum.
+ */
+export function estimateWrappedRowHeight(cells: Array<[text: string | null | undefined, width: number]>) {
+  let lines = 1;
+  for (const [text, width] of cells) {
+    if (!text) continue;
+    const perLine = Math.max(1, Math.floor(width * CHARS_PER_WIDTH_UNIT));
+    const cellLines = String(text).split(/\r?\n/).reduce((sum, paragraph) => sum + Math.max(1, Math.ceil(paragraph.length / perLine)), 0);
+    lines = Math.max(lines, cellLines);
+  }
+  return Math.min(MAX_ROW_HEIGHT, Math.max(MIN_ROW_HEIGHT, lines * LINE_HEIGHT_POINTS + 6));
+}
+
+/** The activity sheet's columns, in order (A..S). The notes column is wide and every text column wraps. */
+export const ACTIVITY_SHEET_COLUMNS = [
+  { header: "תאריך ושעה", width: 17 },
+  { header: "לקוח", width: 24 },
+  { header: "קוד לקוח", width: 11 },
+  { header: "מהות", width: 13 },
+  { header: "סיבה", width: 20 },
+  { header: "מצב", width: 12 },
+  { header: "הערות", width: 60 },
+  { header: "צעד הבא", width: 32 },
+  { header: "מועד חזרה", width: 13 },
+  { header: "רושם", width: 16 },
+  { header: "מנהל לקוח", width: 16 },
+  { header: "איש קשר", width: 16 },
+  { header: "קשר בפועל", width: 11 },
+  { header: "סיכום AI", width: 40 },
+  { header: "מטבע", width: 8 },
+  { header: "פייפליין", width: 14 },
+  { header: "הכנסה בפועל", width: 14 },
+  { header: "קבוצה", width: 15 },
+  { header: "אזור", width: 15 },
+] as const;
+
+const column = (header: (typeof ACTIVITY_SHEET_COLUMNS)[number]["header"]) => ACTIVITY_SHEET_COLUMNS.findIndex((item) => item.header === header) + 1;
+const widthOf = (header: (typeof ACTIVITY_SHEET_COLUMNS)[number]["header"]) => ACTIVITY_SHEET_COLUMNS[column(header) - 1].width;
+
 function addActivitySheet(workbook: ExcelJS.Workbook, report: SalesReportData) {
   const sheet = workbook.addWorksheet("פעילויות", { properties: { tabColor: { argb: COLORS.blue } } });
   setupSheet(sheet);
   sheet.views = [{ rightToLeft: true, state: "frozen", ySplit: 4 }];
-  sheet.columns = [
-    { width: 20 }, { width: 16 }, { width: 14 }, { width: 24 }, { width: 13 }, { width: 20 },
-    { width: 14 }, { width: 42 }, { width: 42 }, { width: 24 }, { width: 15 }, { width: 16 }, { width: 14 },
-    { width: 18 }, { width: 17 }, { width: 15 }, { width: 15 },
-  ];
+  sheet.columns = ACTIVITY_SHEET_COLUMNS.map((item) => ({ width: item.width }));
   styleTitle(sheet, "פירוט פעילויות", `${report.rows.length} רשומות | כל הסכומים נשמרים במטבע המקורי`);
-  sheet.mergeCells("A3:Q3");
-  sheet.getCell("A3").value = "הערות וסיכומי AI מופיעים לצורך בקרה תפעולית. מקור הנתונים הוא דיווחי המשתמשים במערכת.";
+  sheet.mergeCells("A3:S3");
+  sheet.getCell("A3").value = "רושם = מי שתיעד את הפעילות; מנהל לקוח = הבעלים הקבוע של הלקוח. הערות מלאות, ללא קיצור.";
   sheet.getCell("A3").font = { name: "Arial", size: 9, italic: true, color: { argb: COLORS.muted } };
   sheet.getCell("A3").alignment = { horizontal: "right" };
-  const headers = ["תאריך ושעה", "איש מכירות", "סוג פעילות", "לקוח", "קוד לקוח", "איש קשר", "קשר בפועל", "תיאור", "סיכום AI", "פעולה הבאה", "תאריך פעולה", "סטטוס", "מטבע", "פייפליין", "הכנסה בפועל", "קבוצה", "אזור"];
-  sheet.getRow(4).values = headers;
+  sheet.getRow(4).values = ACTIVITY_SHEET_COLUMNS.map((item) => item.header);
   styleTableHeader(sheet.getRow(4));
-  sheet.autoFilter = { from: "A4", to: "Q4" };
+  sheet.autoFilter = { from: "A4", to: "S4" };
 
   report.rows.forEach((item, index) => {
     const rowIndex = index + 5;
     const row = sheet.getRow(rowIndex);
+    const nature = item.touch_label ?? eventLabels[item.event_type] ?? item.event_type;
     row.values = [
-      asDate(item.event_at), item.salesperson, eventLabels[item.event_type] ?? item.event_type,
-      item.customer_name, item.customer_code, item.contact_person,
+      asDate(item.event_at), item.customer_name, item.customer_code, nature, item.contact_reason ?? null,
+      statusLabels[item.status] ?? item.status, item.raw_note, item.ai_next_action,
+      item.next_action_date ? asDate(item.next_action_date) : null, item.salesperson, item.account_manager ?? null,
+      item.contact_person,
       item.contact_occurred === true ? "כן" : item.contact_occurred === false ? "לא" : "לא סומן",
-      item.raw_note, item.ai_summary,
-      item.ai_next_action, item.next_action_date ? asDate(item.next_action_date) : null,
-      statusLabels[item.status] ?? item.status, item.currency || "ILS", Number(item.estimated_revenue ?? 0),
-      Number(item.actual_revenue ?? 0), item.customer_group, item.area,
+      item.ai_summary, item.currency || "ILS", Number(item.estimated_revenue ?? 0), Number(item.actual_revenue ?? 0),
+      item.customer_group, item.area,
     ];
-    row.getCell(1).numFmt = "dd/mm/yyyy hh:mm";
-    row.getCell(11).numFmt = "dd/mm/yyyy";
-    row.getCell(14).numFmt = "#,##0.00";
-    row.getCell(15).numFmt = "#,##0.00";
-    row.height = 34;
+    row.getCell(column("תאריך ושעה")).numFmt = "dd/mm/yyyy hh:mm";
+    row.getCell(column("מועד חזרה")).numFmt = "dd/mm/yyyy";
+    row.getCell(column("פייפליין")).numFmt = "#,##0.00";
+    row.getCell(column("הכנסה בפועל")).numFmt = "#,##0.00";
     styleBodyRow(row, index % 2 === 1);
+    row.height = estimateWrappedRowHeight([
+      [item.raw_note, widthOf("הערות")],
+      [item.ai_next_action, widthOf("צעד הבא")],
+      [item.ai_summary, widthOf("סיכום AI")],
+      [item.contact_reason, widthOf("סיבה")],
+      [item.customer_name, widthOf("לקוח")],
+    ]);
     const status = item.status;
-    row.getCell(12).fill = {
+    row.getCell(column("מצב")).fill = {
       type: "pattern",
       pattern: "solid",
       fgColor: { argb: status === "won" ? COLORS.greenSoft : status === "lost" ? COLORS.redSoft : status === "follow_up" ? COLORS.amberSoft : COLORS.blueSoft },
@@ -271,7 +322,11 @@ function addMetadataSheet(workbook: ExcelJS.Workbook, report: SalesReportData, o
   styleTitle(sheet, "פרטי הדוח", "עקיבות, חתך והגדרות שימוש");
   const filters = options.filters ?? {};
   const rows: Array<[string, string | number]> = [
-    ["היקף הרשאה", options.scope === "admin" ? "ניהולי - כל הרשומות המורשות" : `אישי - ${options.ownerName ?? "משתמש מחובר"}`],
+    ["היקף הרשאה", options.scope === "admin"
+      ? "ניהולי - כל הרשומות המורשות"
+      : options.scope === "my_customers"
+        ? `הלקוחות שלי - כל הפעילויות על הלקוחות של ${options.ownerName ?? "משתמש מחובר"}`
+        : `אישי - ${options.ownerName ?? "משתמש מחובר"}`],
     ["הופק בתאריך", new Date(report.generatedAt).toLocaleString("he-IL")],
     ["מתאריך", new Date(report.dateFrom).toLocaleString("he-IL")],
     ["עד תאריך", new Date(report.dateTo).toLocaleString("he-IL")],
@@ -306,10 +361,12 @@ export async function createSalesWorkbook(report: SalesReportData, options: Sale
   workbook.modified = new Date(report.generatedAt);
   workbook.calcProperties.fullCalcOnLoad = true;
 
-  addSummarySheet(workbook, report, options);
+  // The activity list is the first sheet and the one the file opens on (9 Dec meeting: "there's no text on it").
   addActivitySheet(workbook, report);
-  addPerformanceSheet(workbook, report, options.scope === "personal");
+  addSummarySheet(workbook, report, options);
+  addPerformanceSheet(workbook, report, options.scope !== "admin");
   addMetadataSheet(workbook, report, options);
+  workbook.views = [{ x: 0, y: 0, width: 20000, height: 12000, firstSheet: 0, activeTab: 0, visibility: "visible" }];
 
   const bytes = await workbook.xlsx.writeBuffer();
   return Buffer.from(bytes);
