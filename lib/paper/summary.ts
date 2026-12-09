@@ -51,8 +51,8 @@ export type PaperAnalysis = {
 
 /**
  * Default: 1 January four years back, to today in Israel (five calendar years for the
- * trend, plan 1.7/3.4). This is the one stated exception to the 24-month procurement
- * default (Q8); every answer and the screen state the range used.
+ * trend, plan 1.7/3.4). This is the one stated exception to the year-to-date procurement
+ * default (G5); every answer and the screen state the range used.
  */
 export function defaultPaperRange(today = new Date()) {
   const to = israelToday(today);

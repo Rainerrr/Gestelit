@@ -3,23 +3,33 @@ const mocks = vi.hoisted(() => ({ rpc: vi.fn() }));
 vi.mock("@/lib/supabase/client", () => ({ createServiceSupabase: () => ({ rpc: mocks.rpc }) }));
 import { fetchProcurementAnalysis, fetchProcurementDataCheck } from "@/lib/data/operations";
 import { clearMemoryCache } from "@/lib/server/memory-cache";
-import { PROCUREMENT_DEFAULT_MONTHS, defaultProcurementRange, resolveProcurementRange } from "@/lib/procurement/range";
+import { PROCUREMENT_DEFAULT_PERIOD, defaultProcurementRange, procurementRangePresets, resolveProcurementRange } from "@/lib/procurement/range";
 import { parseSupplierRoleFilter, validateSupplierRole } from "@/lib/procurement/supplier-roles";
 
 afterEach(() => { clearMemoryCache(); vi.clearAllMocks(); });
 const rpcReturns = (data: unknown) => mocks.rpc.mockImplementation(() => ({ abortSignal: async () => ({ data, error: null }) }));
 const now = new Date("2026-12-09T22:30:00Z"); // already 10 Dec in Israel
 
-describe("procurement default range (Q8: 24 months, centralised)", () => {
-  it("defaults to 24 months ending on the Israel business date", () => {
-    expect(PROCUREMENT_DEFAULT_MONTHS).toBe(24);
-    expect(defaultProcurementRange(now)).toEqual({ from: "2024-12-10", to: "2026-12-10" });
+describe("procurement default range (G5: year to date, centralised)", () => {
+  it("defaults to 1 January of the Israel business year up to today", () => {
+    expect(PROCUREMENT_DEFAULT_PERIOD).toBe("year_to_date");
+    expect(defaultProcurementRange(now)).toEqual({ from: "2026-01-01", to: "2026-12-10" });
+    // New Year's Eve in UTC is already 1 January in Israel: a one-day range of the new year.
+    expect(defaultProcurementRange(new Date("2026-12-31T22:30:00Z"))).toEqual({ from: "2027-01-01", to: "2027-01-01" });
   });
   it("labels the range in Hebrew and says which parts are defaults", () => {
-    expect(resolveProcurementRange({}, now)).toMatchObject({ source: "default", label: "10 בדצמבר 2024 עד 10 בדצמבר 2026", note: "ברירת מחדל: 24 החודשים האחרונים" });
+    expect(resolveProcurementRange({}, now)).toMatchObject({ source: "default", label: "1 בינואר 2026 עד 10 בדצמבר 2026", note: "ברירת מחדל: מתחילת השנה ועד היום" });
     expect(resolveProcurementRange({ from: "2026-01-01" }, now)).toMatchObject({ from: "2026-01-01", to: "2026-12-10", source: "default_to", label: "1 בינואר 2026 עד 10 בדצמבר 2026" });
     expect(resolveProcurementRange({ from: "2026-01-01", to: "2026-06-30" }, now).source).toBe("requested");
-    expect(resolveProcurementRange({ to: "2026-06-30" }, now)).toMatchObject({ from: "2024-06-30", source: "default_from" });
+    expect(resolveProcurementRange({ to: "2025-06-30" }, now)).toMatchObject({ from: "2025-01-01", source: "default_from", note: "תאריך ההתחלה הוא ברירת מחדל (1 בינואר של שנת תאריך הסיום)" });
+  });
+  it("offers the four range chips (B4) on Israel dates", () => {
+    expect(procurementRangePresets(now)).toEqual([
+      { key: "ytd", label: "מתחילת השנה", from: "2026-01-01", to: "2026-12-10" },
+      { key: "12m", label: "12 חודשים", from: "2025-12-10", to: "2026-12-10" },
+      { key: "last_year", label: "שנה קודמת", from: "2025-01-01", to: "2025-12-31" },
+      { key: "24m", label: "24 חודשים", from: "2024-12-10", to: "2026-12-10" },
+    ]);
   });
 });
 
