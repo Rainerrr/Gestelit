@@ -260,7 +260,7 @@ export async function fetchAllStations(options?: {
   let query = supabase
     .from("stations")
     .select(
-      "id, name, code, station_type, is_active, start_checklist, end_checklist, station_reasons, maintenance_enabled, maintenance_services, created_at, updated_at, worker_stations(count), sessions(count)",
+      "id, name, code, station_type, is_active, start_checklist, end_checklist, station_reasons, maintenance_enabled, maintenance_services, rated_units_per_hour, created_at, updated_at, worker_stations(count), sessions(count)",
     )
     .order("name", { ascending: true });
 

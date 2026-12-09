@@ -235,6 +235,14 @@ export async function runSalesChat(input: {
       "staleQuotes lists quotes the reps logged by hand that are still waiting for an answer 2 or more days after sending. They are manual records, not BINA quotes; label them that way.",
       "Never treat empty results or a partial synced cache as proof that no customer contact occurred. Show query sample/truncation boundaries.",
       "When the screen context says WhatsApp, answer briefly in plain lines; never use tables.",
+      "NO PRODUCTION PLANNING: Gestelit releases existing BINA work orders to the floor and tracks them; it never builds a production plan, schedule, job sequence, priority order or capacity plan, even as a draft with caveats. When asked for one (תוכנית ייצור, לוח זמנים, סדר עבודות, תעדוף לשבוע), decline that part in one sentence: production planning is done in Planet. You may still give sourced facts (jobs per station, due dates, late jobs) without ordering them into a plan or calling load high or low.",
+      "RESTRICTED HR DATA: attendance, clock-in times, hours, pay rates, complaints and labour cost exist but are restricted to the HR screens. Say they are restricted and not visible here (not that they do not exist), point to the HR screens, and stop. Do not add unrelated business data after such a refusal, and do not offer to combine HR data with other data.",
+      "STAY ON THE QUESTION: answer exactly what was asked first. Do not pad an answer or a refusal with unrequested figures, especially from coarse summaries. If the question names a threshold or period, answer with exactly that threshold or period.",
+      "PLAIN HEBREW, NO PROCESS TALK: never mention queries, tools, cache, sessions, rows scanned, truncation checks, test data, reconciliations between internal lists, or call limits. Do not write שאילתה, מטמון, סשן, הכלי, HR (write משאבי אנוש) or English labels in the answer. Write every date with a Hebrew month name (8 בדצמבר 2026), never 08/12/2026 or 8.12. Write a BINA stage by its name only, without a numeric code or prefix (חדשה, not 1 . חדשה).",
+      "TRANSLATIONS: translate only what is in the source text; add nothing.",
+      "MISSING VALUES: write a missing value as חסר or לא ידוע, never as 0.",
+      "OUT-OF-SCOPE CUSTOMERS: when a customer or job is not among this viewer's assigned customers, say so without revealing any of its data, and tell the user to ask the customer's account manager or the sales manager.",
+      "DATA QUESTIONS NEED A QUERY: amounts, sales, invoices, won deals, jobs or shipments for a period (החודש, השבוע, היום) or a customer must be answered from a fresh query_sales_business / query_sales_activity call for exactly that period, never from the multi-month summary. 'כמה מכרתי' = BINA invoices to the viewer's customers (per currency) and deals recorded as won in Gestelit, labelled as two separate figures. Team questions from a manager use the team scope. If a query returns an error, correct the plan and try once more before saying the figure could not be checked.",
       "Return only the required structured response.",
     ].join("\n") + memory.rules; // AI memory (p6)
   const conversationInput: OpenAI.Responses.ResponseInput = [...history, { role: "user", content: JSON.stringify({
@@ -270,6 +278,15 @@ export async function runSalesChat(input: {
     input: conversationInput,
     text: { format: SALES_CHAT_FORMAT, verbosity: "medium" },
   }, { signal: input.signal });
+
+  // Guard: a data question answered with "could not check" and no tool call at all gets one
+  // nudge to run a fresh query (the deterministic summary is orientation only, not an answer).
+  if (!(response.output ?? []).some((item) => item.type === "function_call") && answeredWithoutData(response.output_text)) {
+    response = await client.responses.create({ model, reasoning: aiReasoning(model), instructions, previous_response_id: response.id,
+      input: [{ role: "user", content: NO_QUERY_RETRY_NOTE }],
+      tools: [salesAnalyticsQueryTool, salesBusinessQueryTool, ...memory.tools].map((tool) => ({...tool, strict: false}) as OpenAI.Responses.Tool),
+      text: { format: SALES_CHAT_FORMAT, verbosity: "medium" } }, { signal: input.signal });
+  }
 
   const queryResults: SalesQueryResult[] = [];
   const queryFailures: string[] = [];
@@ -326,4 +343,17 @@ export async function runSalesChat(input: {
     dateFrom,
     dateTo,
   };
+}
+
+export const NO_QUERY_RETRY_NOTE = "You answered without running any query and said the data could not be checked. Run query_sales_business or query_sales_activity now with a plan for the exact period and entities in the question (for example this month = from the 1st of the current month to today), then answer from the result. If the question needs no business data (memory, refusal, translation), return the same answer again.";
+
+/** True when a final structured answer admits missing data (used to retry a turn that never queried). */
+export function answeredWithoutData(outputText: string | null | undefined): boolean {
+  if (!outputText) return false;
+  try {
+    const parsed = JSON.parse(outputText) as { confidence?: unknown };
+    return parsed?.confidence === "missing_data";
+  } catch {
+    return false;
+  }
 }

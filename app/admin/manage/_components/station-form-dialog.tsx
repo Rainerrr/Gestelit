@@ -263,7 +263,8 @@ export const StationFormDialog = ({
         // Maintenance tracking fields
         maintenance_enabled: maintenanceEnabled,
         maintenance_services: maintenanceEnabled ? maintenanceServices : [],
-        rated_units_per_hour: ratedValue,
+        // Send the rated speed only when it was set or changed, so editing other fields never erases it.
+        ...(ratedValue !== (station?.rated_units_per_hour ?? null) ? { rated_units_per_hour: ratedValue } : {}),
       } as Partial<Station>);
 
       notify({ title: "הצלחה", message: "התחנה נשמרה בהצלחה.", variant: "success" });
