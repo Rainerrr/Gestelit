@@ -56,7 +56,10 @@ const values = {
   ADMIN_SESSION_SECRET: previous.ADMIN_SESSION_SECRET || rand(32),
   BINA_SYNC_KEY: previous.BINA_SYNC_KEY || `local-${rand(16)}`,
   CRON_SECRET: previous.CRON_SECRET || rand(24), // local only: lets the visual checks call the cron routes
-  OPENAI_API_KEY: "",
+  // Empty unless a LOCAL Claude bridge is configured (tools/claude-responses-bridge, 127.0.0.1 only): never a paid key.
+  ...(String(previous.OPENAI_BASE_URL || "").startsWith("http://127.0.0.1:")
+    ? { OPENAI_API_KEY: previous.OPENAI_API_KEY || "", OPENAI_BASE_URL: previous.OPENAI_BASE_URL, OPENAI_MODEL: previous.OPENAI_MODEL || "gpt-6-luna" }
+    : { OPENAI_API_KEY: "" }),
   NEXT_TELEMETRY_DISABLED: "1",
   LOCALSTACK_JWT_SECRET: jwtSecret,
   LOCALSTACK_DB: db,
