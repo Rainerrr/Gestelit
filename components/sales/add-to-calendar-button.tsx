@@ -1,4 +1,9 @@
 "use client";
+
+/**
+ * "הוספה ליומן (ICS)" (spec §4.4 פרטים נוספים): ghost button that downloads a one-event .ics for the follow-up.
+ * 44px tap target on phone. Also used by the admin daily log (unchanged props).
+ */
 import { CalendarPlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { buildSalesFollowUpCalendarUrl, buildFollowUpCalendar } from "@/lib/calendar";
@@ -52,10 +57,10 @@ export function AddToCalendarButton({
         size="sm"
         disabled
         title="צריך לבחור תאריך לפני שמוסיפים ליומן"
-        className={cn("h-8 shrink-0 gap-1.5 px-2 text-xs", className)}
+        className={cn("h-11 shrink-0 gap-1.5 px-2 text-[14px] lg:h-8 lg:text-xs", className)}
       >
-        <CalendarPlus className="h-3.5 w-3.5" />
-        הוסף ליומן
+        <CalendarPlus className="h-4 w-4 lg:h-3.5 lg:w-3.5" aria-hidden />
+        הוספה ליומן
       </Button>
     );
   }
@@ -66,7 +71,7 @@ export function AddToCalendarButton({
       type="button"
       variant="ghost"
       size="sm"
-      className={cn("h-8 shrink-0 gap-1.5 px-2 text-xs text-primary", className)}
+      className={cn("h-11 shrink-0 gap-1.5 px-2 text-[14px] text-primary lg:h-8 lg:text-xs", className)}
     >
       <a
         href={calendarUrl}
@@ -82,8 +87,8 @@ export function AddToCalendarButton({
           setTimeout(() => URL.revokeObjectURL(url), 1000);
         }}
       >
-        <CalendarPlus className="h-3.5 w-3.5" />
-        הוסף ליומן
+        <CalendarPlus className="h-4 w-4 lg:h-3.5 lg:w-3.5" aria-hidden />
+        הוספה ליומן
       </a>
     </Button>
   );
