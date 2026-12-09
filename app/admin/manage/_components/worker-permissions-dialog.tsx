@@ -19,7 +19,10 @@ import type { Station, Worker } from "@/lib/types";
 type WorkerPermissionsDialogProps = {
   worker: Worker;
   stations: Station[];
-  trigger: ReactNode;
+  trigger?: ReactNode;
+  /** Controlled open (from a ⋯ menu); omit to use the trigger. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   onFetchAssignments: (workerId: string) => Promise<Station[]>;
   onAssign: (workerId: string, stationId: string) => Promise<void>;
   onRemove: (workerId: string, stationId: string) => Promise<void>;
@@ -34,9 +37,16 @@ export const WorkerPermissionsDialog = ({
   onAssign,
   onRemove,
   onRefresh,
+  open: openProp,
+  onOpenChange,
 }: WorkerPermissionsDialogProps) => {
   const { notify } = useNotification();
-  const [open, setOpen] = useState(false);
+  const [localOpen, setLocalOpen] = useState(false);
+  const open = openProp ?? localOpen;
+  const setOpen = (next: boolean) => {
+    if (openProp === undefined) setLocalOpen(next);
+    onOpenChange?.(next);
+  };
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -108,7 +118,7 @@ export const WorkerPermissionsDialog = ({
 
   return (
     <Dialog open={open} onOpenChange={handleDialogOpenChange}>
-      <DialogTrigger asChild>{trigger}</DialogTrigger>
+      {trigger ? <DialogTrigger asChild>{trigger}</DialogTrigger> : null}
       <DialogContent className="text-right border-border bg-card">
         <DialogHeader>
           <DialogTitle className="text-foreground">הרשאות תחנות עבור {worker.full_name}</DialogTitle>

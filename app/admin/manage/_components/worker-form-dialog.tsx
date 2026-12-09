@@ -31,7 +31,8 @@ type WorkerFormDialogProps = {
   worker?: Worker | null;
   departments: string[];
   onSubmit: (payload: Partial<Worker>) => Promise<void>;
-  trigger: ReactNode;
+  /** Optional: omit when the dialog is opened from a ⋯ menu or a URL param (controlled `open`). */
+  trigger?: ReactNode;
   loading?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -125,7 +126,7 @@ export const WorkerFormDialog = ({
 
   return (
     <Dialog open={controlledOpen} onOpenChange={handleDialogOpenChange}>
-      <DialogTrigger asChild>{trigger}</DialogTrigger>
+      {trigger ? <DialogTrigger asChild>{trigger}</DialogTrigger> : null}
       <DialogContent className="text-right border-border bg-card">
         <DialogHeader>
           <DialogTitle className="text-foreground">{dialogTitle}</DialogTitle>

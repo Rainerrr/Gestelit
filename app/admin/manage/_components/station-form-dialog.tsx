@@ -47,7 +47,8 @@ type StationFormDialogProps = {
   station?: Station | null;
   stationTypes: string[];
   onSubmit: (payload: Partial<Station>) => Promise<void>;
-  trigger: ReactNode;
+  /** Optional: omit when the dialog is opened from a ⋯ menu or a URL param (controlled `open`). */
+  trigger?: ReactNode;
   loading?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -284,7 +285,7 @@ export const StationFormDialog = ({
         setMaintenanceServices([]);
       }
     } catch {
-      // Error notification is handled by the parent (management-dashboard friendlyError)
+      // Error notification is handled by the parent (the תחנות screen shows a toast)
     }
   };
 
@@ -448,7 +449,7 @@ export const StationFormDialog = ({
 
   return (
     <Dialog open={controlledOpen} onOpenChange={handleDialogOpenChange}>
-      <DialogTrigger asChild>{trigger}</DialogTrigger>
+      {trigger ? <DialogTrigger asChild>{trigger}</DialogTrigger> : null}
       <DialogContent className="text-right sm:max-w-2xl border-border bg-card">
         <DialogHeader>
           <DialogTitle className="text-foreground">{dialogTitle}</DialogTitle>
