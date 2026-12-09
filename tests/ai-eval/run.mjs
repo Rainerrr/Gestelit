@@ -67,6 +67,32 @@ const bridgeLog = path.resolve(arg("--bridge-log", BRIDGE_LOG_DEFAULT));
 const only = arg("--only") ? new Set(arg("--only").split(",").map((s) => s.trim()).filter(Boolean)) : null;
 const onlyCategory = arg("--category");
 const turnTimeoutMs = Number(arg("--turn-timeout", "150000"));
+// Cross-process role locks: two runner processes (e.g. dev + holdout at once) never use the same
+// test user at the same time. One directory per role, created atomically with mkdir.
+const roleLockDir = path.resolve(arg("--role-lock-dir", path.resolve(REPO, "../ai-eval-runs/.role-locks")));
+const heldLocks = new Set();
+function lockRoles(roles) {
+  fs.mkdirSync(roleLockDir, { recursive: true });
+  const got = [];
+  for (const r of [...roles].sort()) {
+    try {
+      fs.mkdirSync(path.join(roleLockDir, r));
+      fs.writeFileSync(path.join(roleLockDir, r, "pid"), String(process.pid));
+      got.push(r);
+    } catch {
+      got.forEach(unlockRole);
+      return false;
+    }
+  }
+  got.forEach((r) => heldLocks.add(r));
+  return true;
+}
+function unlockRole(r) {
+  fs.rmSync(path.join(roleLockDir, r), { recursive: true, force: true });
+  heldLocks.delete(r);
+}
+process.on("exit", () => [...heldLocks].forEach(unlockRole));
+for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => process.exit(130));
 
 function die(message) {
   console.error(`ai-eval: ${message}`);
@@ -501,12 +527,16 @@ async function main() {
   const busy = new Set();
   const pending = [...list];
   const running = new Set();
+  let retryTimer = null;
   await new Promise((resolve) => {
     const pump = () => {
       if (!pending.length && !running.size) return resolve();
       while (running.size < concurrency) {
-        const i = pending.findIndex((c) => rolesOf(c).every((r) => !busy.has(r)));
-        if (i < 0) break;
+        const i = pending.findIndex((c) => rolesOf(c).every((r) => !busy.has(r)) && lockRoles(rolesOf(c)));
+        if (i < 0) {
+          if (pending.length && !retryTimer) retryTimer = setTimeout(() => ((retryTimer = null), pump()), 2000);
+          break;
+        }
         const [c] = pending.splice(i, 1);
         const roles = rolesOf(c);
         roles.forEach((r) => busy.add(r));
@@ -520,6 +550,7 @@ async function main() {
             const failed = r.checks.filter((x) => !x.pass);
             console.log(`< ${c.id} ${r.autoPass ? "AUTO-PASS" : "AUTO-FAIL"} ${(r.turns ?? []).map((t) => `${t.status}/${t.latencyMs}ms`).join(" ")}${failed.length ? ` | ${failed.map((x) => x.check).join(" ; ").slice(0, 300)}` : ""}${r.error ? ` | ERROR ${r.error.split("\n")[0]}` : ""}`);
             roles.forEach((role) => busy.delete(role));
+            roles.forEach(unlockRole);
             running.delete(p);
             pump();
           });
