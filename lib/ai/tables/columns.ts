@@ -145,7 +145,8 @@ export const FIELD_DEFS: Record<string, FieldDef> = {
 };
 
 /** Fields that never become a column: internal keys, hashes, scores, sync stamps. */
-const INTERNAL = /(^id$|_id$|^bina_id$|^gestelit_job_id$|hash|^synced_at$|^last_synced_at$|^updated_at$|risk_score|_confidence$|^confidence$|date_quality|currency_group|^ref$|^is_test|_slugs?$|coverage_scope|document_type_label)/;
+// Business numbers that end in "_id" (work_order_id = the PKA) stay; database keys go.
+const INTERNAL = /(^id$|^(?:bina|gestelit_job|job|job_item|worker|station|session|status_event|user|sales_user|supplier_role|file|risk)_id$|hash|^synced_at$|^last_synced_at$|^updated_at$|risk_score|_confidence$|^confidence$|date_quality|currency_group|^ref$|^is_test|_slugs?$|coverage_scope|document_type_label)/;
 
 const looksDate = (value: unknown) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}(?:$|T|\s)/.test(value);
 

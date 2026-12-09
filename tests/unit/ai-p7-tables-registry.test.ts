@@ -70,6 +70,8 @@ describe("buildTable: Hebrew columns, enum words, R7-safe totals", () => {
     expect(table.kind).toBe("open_debts");
     expect(table.columns.map((column) => column.key)).not.toContain("risk_score");
     expect(table.columns.map((column) => column.key)).not.toContain("synced_at");
+    expect(table.columns.map((column) => column.key)).not.toContain("bina_id");
+    expect(buildTable("get_open_debts", {}, { rows: [debt({ related_work_order_id: 91018 })] })!.columns.find((column) => column.key === "related_work_order_id")).toMatchObject({ label: "פק״ע", type: "id" });
     expect(table.columns.find((column) => column.key === "open_amount")).toMatchObject({ label: "יתרה פתוחה", type: "money", sum: true, currency: "ILS" });
     expect(table.rows[0]).toMatchObject({ kind: "חשבונית לקוח", paid_status: "פתוח (הערכה)", party_type: "לקוח" });
     expect(table.totals).toMatchObject({ open_amount: 2000.5, total_amount: 2400 });
