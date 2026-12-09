@@ -837,6 +837,9 @@ async function seedMeetingFeatures(userIds, floor, customers) {
   ], "supplier_code");
   const { error: paperError } = await db.rpc("refresh_paper_item_catalog");
   if (paperError) throw new Error(`refresh_paper_item_catalog: ${paperError.message}`);
+  // The procurement screen reads persisted invoice lines (B6), rebuilt after each BINA sync.
+  const { error: linesError } = await db.rpc("refresh_procurement_invoice_lines");
+  if (linesError) throw new Error(`refresh_procurement_invoice_lines: ${linesError.message}`);
 
   // Two import files (landed cost), created once.
   const existingFiles = await must(db.from("import_files").select("reference"), "import files read");
