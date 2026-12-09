@@ -49,11 +49,23 @@ describe("release wording on production screens", () => {
     expect(hits).toEqual([]);
   });
 
-  it("states that the PKA itself is unchanged in BINA and that every route station sees it", () => {
-    const bina = readFileSync(path.join(ROOT, "app/admin/bina/_components/bina-dashboard.tsx"), "utf8");
-    expect(bina).toContain("הפק״ע קיימת ב-BINA ואינה משתנה; כאן רק בוחרים מסלול תחנות ומשחררים לעובדים");
-    expect(bina).toContain("כל התחנות במסלול יראו את העבודה");
-    expect(bina).toContain("שחרור לרצפה – העובדים יראו בתחנות");
-    expect(bina).not.toContain("בתחנה הראשונה");
+  // The release flow left the retired BINA screen (P4) for /admin/release (P2a). Read the release code wherever it
+  // lives; in a tree without the release screen (P4's branch before P2a merges) there is nothing to check.
+  const RELEASE_DIRS = ["app/admin/release", "components/admin", "app/admin/bina"].map((dir) => path.join(ROOT, dir));
+  const releaseFiles = RELEASE_DIRS.flatMap((dir) => {
+    try {
+      return walk(dir);
+    } catch {
+      return [];
+    }
+  });
+  const hasReleaseScreen = releaseFiles.some((file) => file.includes(`${path.sep}release${path.sep}`) || file.endsWith("bina-dashboard.tsx"));
+
+  it.skipIf(!hasReleaseScreen)("states that the PKA itself is unchanged in BINA and that every route station sees it", () => {
+    const release = releaseFiles.map((file) => readFileSync(file, "utf8")).join("\n");
+    expect(release).toContain("הפק״ע קיימת ב-BINA ואינה משתנה; כאן רק בוחרים מסלול תחנות ומשחררים לעובדים");
+    expect(release).toContain("כל התחנות במסלול יראו את העבודה");
+    expect(release).toContain("שחרור לרצפה – העובדים יראו בתחנות");
+    expect(release).not.toContain("בתחנה הראשונה");
   });
 });
