@@ -1,8 +1,8 @@
-import { config } from "dotenv";
-import path from "path";
+import { loadTestEnv } from "./test-env";
 
-// Load environment variables from .env.local
-config({ path: path.resolve(process.cwd(), ".env.local") });
+// Load environment variables from .env.test (never .env.local) and refuse to
+// run against the production Supabase project.
+loadTestEnv();
 
 // Validate required environment variables
 const requiredEnvVars = [
