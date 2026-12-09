@@ -14,20 +14,25 @@ CREATE OR REPLACE FUNCTION public.get_procurement_analysis(date_from date, date_
  SET search_path TO 'public', 'pg_catalog'
  SET statement_timeout TO '15s'
 AS $function$
-WITH matched AS MATERIALIZED (
+WITH search AS MATERIALIZED (
+ -- Patterns computed once (not per line). key_pattern is NULL unless the Hebrew-tolerant fallback
+ -- applies: key of 3+ characters and no line in the range [and supplier] matches the plain search.
+ SELECT COALESCE(search_text,'')='' AS no_search,
+  public.procurement_contains_pattern(lower(search_text)) AS plain_pattern,
+  CASE WHEN length(public.he_search_key(search_text))>=3
+        AND NOT EXISTS (SELECT 1 FROM public.mart_procurement_invoice_lines_mat x
+          WHERE x.invoice_at>=date_from AND x.invoice_at<date_to+1
+          AND (filter_supplier_code IS NULL OR x.supplier_code=filter_supplier_code)
+          AND x.search_plain LIKE public.procurement_contains_pattern(lower(search_text)))
+       THEN public.procurement_contains_pattern(public.he_search_key(search_text)) END AS key_pattern
+), matched AS MATERIALIZED (
  SELECT l.*,r.role AS supplier_role,r.origin_region
  FROM public.mart_procurement_invoice_lines_mat l
+ CROSS JOIN search s
  LEFT JOIN public.supplier_roles r ON r.supplier_code=l.supplier_code
  WHERE l.invoice_at>=date_from AND l.invoice_at<date_to+1
  AND date_from<=date_to AND date_to-date_from<=3660
- AND (COALESCE(search_text,'')='' OR l.search_plain LIKE public.procurement_contains_pattern(lower(search_text))
-      -- Hebrew-tolerant fallback: only when no line in the range matches the plain search.
-      OR (length(public.he_search_key(search_text))>=3
-          AND l.search_key LIKE public.procurement_contains_pattern(public.he_search_key(search_text))
-          AND NOT EXISTS (SELECT 1 FROM public.mart_procurement_invoice_lines_mat x
-            WHERE x.invoice_at>=date_from AND x.invoice_at<date_to+1
-            AND (filter_supplier_code IS NULL OR x.supplier_code=filter_supplier_code)
-            AND x.search_plain LIKE public.procurement_contains_pattern(lower(search_text)))))
+ AND (s.no_search OR l.search_plain LIKE s.plain_pattern OR l.search_key LIKE s.key_pattern)
  AND (filter_supplier_code IS NULL OR l.supplier_code=filter_supplier_code)
  AND (filter_supplier_role IS NULL
       OR (filter_supplier_role='unassigned' AND r.role IS NULL)
