@@ -428,7 +428,7 @@ export function StationsScreen() {
             <ActiveFilterChips chips={chips} onClearAll={() => { setSearch(""); set({ q: null, type: null }); }} />
           </div>
           <Section title="תחנות" count={loading ? null : rows.length} refreshing={refreshing}
-            footnote={maintenanceError ? <p className="text-[12px] text-ink-3">לא הצלחנו לטעון את מעקב הטיפולים, ולכן עמודת "טיפול הבא" ריקה.</p> : null}>
+            footnote={maintenanceError ? <p className="text-[12px] text-ink-3">לא הצלחנו לטעון את מעקב הטיפולים, ולכן עמודת טיפול הבא ריקה.</p> : null}>
             <DataTable
               density="compact"
               columns={tableColumns}

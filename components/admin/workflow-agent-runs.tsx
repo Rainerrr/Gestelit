@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bot, Play, RefreshCw, Check, X, Loader2 } from "lucide-react";
+import { Play, RefreshCw, Check, X, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type {
   WorkflowAgentConfig,
@@ -121,16 +121,12 @@ export function WorkflowAgentRuns({ refreshKey }: { refreshKey?: unknown }) {
   };
   return (
     <section
-      className="space-y-4 rounded-xl border border-border bg-card p-4 sm:p-6"
+      className="space-y-4"
       aria-label="הרצות סוכנים בעבודות"
     >
       <div className="flex items-center justify-between gap-3">
         <div>
-          <h3 className="flex items-center gap-2 text-lg font-semibold">
-            <Bot className="h-5 w-5 text-slate-500" />
-            סוכנים בעבודות
-          </h3>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <p className="text-[13px] text-muted-foreground">
             הריצו סוכן על מוצר שנוצר ובדקו את המלצותיו. מוצגים עד 100 שלבים
             אחרונים במוצרים פעילים.
           </p>
@@ -256,7 +252,7 @@ export function WorkflowAgentRuns({ refreshKey }: { refreshKey?: unknown }) {
                             ))}
                           </ul>
                           {run.result.warnings.length > 0 && (
-                            <div className="rounded-md bg-amber-500/10 p-3">
+                            <div className="rounded-md bg-due-tint p-3">
                               <p className="mb-2 text-xs font-semibold">
                                 חוסרים ונקודות לבדיקה
                               </p>

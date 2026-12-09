@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { Sparkles, ClipboardCheck, Loader2, AlertTriangle } from "lucide-react";
+import { ClipboardCheck, Loader2, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import type { WorkflowPlan } from "@/lib/workflows/plan";
@@ -91,24 +91,22 @@ export const WorkflowAiPanel = ({
     }
   };
   return (
-    <section
-      className="rounded-xl border border-primary/20 bg-primary/[0.03]"
-      aria-label="עוזר מסלול תחנות"
-    >
+    <section className="space-y-3" aria-label="הצעת מסלול">
+      {/* ✦ chip (spec A1: "עוזר מסלול תחנות" became the chip "✦ הצעת מסלול"; dashed primary = tap to ask). */}
       <button
         type="button"
         onClick={() => setOpen(!open)}
-        className="flex min-h-12 w-full items-center gap-2 px-4 text-right text-sm font-medium"
+        className="inline-flex h-8 items-center gap-1.5 rounded-md border border-dashed border-primary/60 px-2.5 text-[13px] text-foreground hover:bg-primary-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         aria-expanded={open}
       >
-        <Sparkles className="h-4 w-4 text-primary" />
-        עוזר מסלול תחנות
-        <span className="mr-auto text-xs font-normal text-muted-foreground">
-          {open ? "סגירה" : "מתיאור מוצר לרצף תחנות"}
+        <span aria-hidden className="text-primary">✦</span>
+        הצעת מסלול
+        <span className="text-[12px] text-muted-foreground">
+          {open ? "· סגירה" : "· מתיאור המוצר לרצף תחנות"}
         </span>
       </button>
       {open && (
-        <div className="space-y-3 border-t border-primary/10 p-4">
+        <div className="space-y-3 rounded-lg border p-4">
           <label className="block space-y-2 text-sm">
             <span>מה מייצרים ואילו דרישות יש?</span>
             <Textarea
@@ -127,10 +125,10 @@ export const WorkflowAiPanel = ({
             <Button
               type="button"
               size="sm"
+              variant="outline"
               onClick={() => void handleRequest("draft")}
               disabled={busy || disabled}
             >
-              <Sparkles className="ml-2 h-4 w-4" />
               הצע תהליך
             </Button>
             <Button
@@ -200,7 +198,7 @@ export const WorkflowAiPanel = ({
                 ))}
               </ol>
               {!!result.plan.warnings.length && (
-                <div className="rounded-lg bg-amber-500/10 p-3">
+                <div className="rounded-lg bg-due-tint p-3">
                   <p className="mb-2 flex items-center gap-2 text-sm font-medium">
                     <AlertTriangle className="h-4 w-4" />
                     לפני שמתחילים
@@ -228,7 +226,7 @@ export const WorkflowAiPanel = ({
               {stale && (
                 <p
                   role="status"
-                  className="text-sm text-amber-700 dark:text-amber-300"
+                  className="text-sm text-due"
                 >
                   התהליך השתנה מאז ההצעה. בקשו הצעה מעודכנת.
                 </p>

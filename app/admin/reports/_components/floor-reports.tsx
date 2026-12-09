@@ -523,29 +523,26 @@ export function FloorReports() {
 
       <FigureStrip items={figures} loading={loading} updated={updatedText} ariaLabel="דיווחי רצפה במספרים" />
 
-      <div className="space-y-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <PeriodChips<PortalPeriod>
-            value={period}
-            presets={PORTAL_PERIOD_PRESETS}
-            labels={PORTAL_PERIODS}
-            from={customFrom}
-            to={customTo}
-            onChange={(change) => set({ period: change.period === "7d" ? null : change.period, from: change.from ?? null, to: change.to ?? null, id: null })}
-            className="lg:flex-nowrap"
-          />
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <ScopeSwitch
-            size="sm"
-            ariaLabel="מצב"
-            options={[{ value: "all", label: "הכל" }, { value: "open", label: "פתוחים" }]}
-            value={status}
-            onChange={(value) => set({ status: value === "open" ? "open" : null })}
-          />
-          <ToolbarSelect ariaLabel="תחנה" allLabel="כל התחנות" value={stationFilter} options={stationOptions} onChange={(value) => set({ station: value || null })} />
-          <ActiveFilterChips chips={chips} onClearAll={() => set({ station: null, status: null })} />
-        </div>
+      {/* Toolbar (44px at ≥1024): period · status · station · active chips. */}
+      <div className="flex flex-wrap items-center gap-2">
+        <PeriodChips<PortalPeriod>
+          value={period}
+          presets={PORTAL_PERIOD_PRESETS}
+          labels={PORTAL_PERIODS}
+          from={customFrom}
+          to={customTo}
+          onChange={(change) => set({ period: change.period === "7d" ? null : change.period, from: change.from ?? null, to: change.to ?? null, id: null })}
+          className="max-lg:w-[calc(100%+2rem)] lg:w-auto lg:flex-nowrap"
+        />
+        <ScopeSwitch
+          size="sm"
+          ariaLabel="מצב"
+          options={[{ value: "all", label: "הכל" }, { value: "open", label: "פתוחים" }]}
+          value={status}
+          onChange={(value) => set({ status: value === "open" ? "open" : null })}
+        />
+        <ToolbarSelect ariaLabel="תחנה" allLabel="כל התחנות" value={stationFilter} options={stationOptions} onChange={(value) => set({ station: value || null })} />
+        <ActiveFilterChips chips={chips} onClearAll={() => set({ station: null, status: null })} />
       </div>
 
       <div className="grid gap-6 xl:grid-cols-2">

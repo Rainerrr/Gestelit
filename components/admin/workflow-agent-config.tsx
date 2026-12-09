@@ -1,5 +1,5 @@
 "use client";
-import { Bot, ShieldCheck } from "lucide-react";
+import { ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -21,12 +21,11 @@ export function WorkflowAgentSetup({
   return (
     <section
       aria-label={`סוכן AI בתחנה ${stationName}`}
-      className="space-y-4 rounded-xl border border-slate-500/25 bg-slate-500/[0.04] p-4"
+      className="space-y-4 rounded-lg border p-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h4 className="flex items-center gap-2 font-semibold">
-            <Bot className="h-5 w-5 text-slate-500" />
             סוכן AI · {stationName}
           </h4>
           <p className="mt-1 text-xs text-muted-foreground">

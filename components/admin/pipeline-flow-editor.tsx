@@ -125,10 +125,10 @@ const StationNode = ({
     >
       <div
         className={cn(
-          "w-full rounded-xl border bg-card shadow-sm md:w-60",
+          "w-full rounded-lg border bg-card md:w-60",
           selected ? "border-primary ring-2 ring-primary/15" : "border-border",
-          isDragging && "shadow-xl",
-          !item.station.is_active && "border-amber-500",
+          isDragging && "shadow-float",
+          !item.station.is_active && "border-due",
         )}
       >
         <div className="flex items-center gap-2 border-b border-border/60 px-3 py-2">
@@ -175,7 +175,7 @@ const StationNode = ({
           )}
         </button>
         {!item.station.is_active && (
-          <p className="px-3 pb-2 text-xs text-amber-700 dark:text-amber-300">
+          <p className="px-3 pb-2 text-xs text-due">
             תחנה לא פעילה, בחרו תחנה חלופית
           </p>
         )}
@@ -360,7 +360,7 @@ export const PipelineFlowEditor = ({
       {isLocked && (
         <p
           role="status"
-          className="flex items-center gap-2 rounded-lg bg-amber-500/10 p-3 text-sm"
+          className="flex items-center gap-2 rounded-lg bg-due-tint p-3 text-sm"
         >
           <LockKeyhole className="h-4 w-4" />
           התהליך נעול כי הייצור התחיל. אפשר לצפות בתחנות ובנקודות האישור.
@@ -402,7 +402,7 @@ export const PipelineFlowEditor = ({
           </Button>
         </div>
       )}
-      <div className="overflow-hidden rounded-xl border border-border bg-muted/20">
+      <div className="overflow-hidden rounded-lg border border-border bg-muted/20">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-4 py-3">
           <div className="flex items-center gap-2">
             <Workflow className="h-4 w-4 text-primary" />

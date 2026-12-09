@@ -1,18 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
-  CheckCheck,
   MessageSquare,
-  RefreshCw,
-  Search,
   Send,
   UserRound,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import {
   Sheet,
@@ -39,6 +37,8 @@ import {
 } from "@/lib/api/chat";
 import { fetchActiveSessionsAdminApi } from "@/lib/api/admin-management";
 import { cn } from "@/lib/utils";
+import { ScopeSwitch } from "@/components/kit/page/scope-switch";
+import { EmptyLine, InlineError, RefreshingHint, SkeletonRows } from "@/components/kit/data/states";
 import type { ChatMessage, ChatThread } from "@/lib/data/chat";
 import type { ActiveSession } from "@/lib/data/admin-dashboard";
 
@@ -220,56 +220,6 @@ function ConversationList({
   );
 }
 
-function ContextPanel({ thread }: { thread: ChatThread | null }) {
-  if (!thread) {
-    return (
-      <Card className="hidden min-h-[220px] border-border bg-card/60 p-4 lg:block">
-        <ChatEmptyState
-          title="בחר שיחה"
-          description="כאן יוצג הקשר הייצורי: עובד, תחנה, עבודה, סטטוס ופירוט פק״ע אם קיים."
-        />
-      </Card>
-    );
-  }
-
-  const snapshot = thread.context_snapshot ?? {};
-  const rows = [
-    ["עובד", snapshot.workerName],
-    ["קוד עובד", snapshot.workerCode],
-    ["תחנה", snapshot.stationName],
-    ["עבודה", snapshot.jobNumber],
-    ["לקוח", snapshot.customerName],
-    ["פריט", snapshot.jobItemName],
-    ["סטטוס", snapshot.currentStatusLabel],
-  ].filter(([, value]) => Boolean(value));
-
-  return (
-    <Card className="border-border bg-card/70 p-4">
-      <div className="mb-4 flex items-center justify-between gap-3">
-        <div>
-          <h3 className="text-sm font-semibold text-foreground">הקשר תפעולי</h3>
-          <p className="text-xs text-muted-foreground">נשמר בזמן פתיחת השיחה</p>
-        </div>
-        <Badge variant={thread.status === "open" ? "default" : "outline"}>
-          {thread.status === "open" ? "פתוח" : "סגור"}
-        </Badge>
-      </div>
-      <dl className="space-y-3">
-        {rows.map(([label, value]) => (
-          <div key={label} className="rounded-lg bg-muted/30 p-3">
-            <dt className="text-[11px] font-medium text-muted-foreground">
-              {label}
-            </dt>
-            <dd className="mt-1 text-sm font-semibold text-foreground">
-              <bdi>{value}</bdi>
-            </dd>
-          </div>
-        ))}
-      </dl>
-    </Card>
-  );
-}
-
 function MessageThread({
   thread,
   messages,
@@ -443,279 +393,490 @@ function MessageComposer({
   );
 }
 
+/* ==========================================================================================================
+ * Admin side (admin spec §5.11): הודעות לרצפה. One list + one thread (no three empty panes), the new-message
+ * sheet ("במשמרת עכשיו: n עובדים", only connected workers), and nothing marked read unless a thread is opened.
+ * URL state on /admin/messages: ?status=open|all|closed · ?thread=<id> · ?message=1 (&station=<id>) opens the sheet.
+ * ======================================================================================================== */
+
+const STATUS_OPTIONS: { value: "open" | "all" | "closed"; label: string }[] = [
+  { value: "open", label: "פתוחות" },
+  { value: "all", label: "הכל" },
+  { value: "closed", label: "סגורות" },
+];
+
+const isConsoleStatus = (value: string | null): value is "open" | "all" | "closed" => value === "open" || value === "all" || value === "closed";
+
+function useConsoleUrl() {
+  const router = useRouter();
+  const pathname = usePathname() || "/admin/messages";
+  const searchParams = useSearchParams();
+  const setParams = useCallback(
+    (changes: Record<string, string | null>) => {
+      const next = new URLSearchParams(searchParams?.toString() ?? "");
+      for (const [key, value] of Object.entries(changes)) {
+        if (value === null || value === "") next.delete(key);
+        else next.set(key, value);
+      }
+      const query = next.toString();
+      router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+    },
+    [pathname, router, searchParams],
+  );
+  return { searchParams, setParams };
+}
+
+function AdminThreadRow({ thread, active, onOpen }: { thread: ChatThread; active: boolean; onOpen: () => void }) {
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-current={active ? "true" : undefined}
+        className={cn(
+          "block w-full px-3 py-2.5 text-start hover:bg-sunken focus-visible:bg-sunken focus-visible:outline-none",
+          active && "bg-primary-tint shadow-[inset_-2px_0_0_hsl(var(--primary))]",
+        )}
+      >
+        <span className="flex items-baseline justify-between gap-3">
+          <span className={cn("min-w-0 truncate text-[14px]", thread.unread_count > 0 && "font-semibold")}>{threadTitle(thread)}</span>
+          <time className="num shrink-0 text-[12px] text-ink-3">{formatTime(thread.last_message_at ?? thread.created_at)}</time>
+        </span>
+        <span className="mt-0.5 flex items-center gap-2 text-[13px] text-muted-foreground">
+          <span className="min-w-0 flex-1 truncate">{thread.last_message_preview || threadSubtitle(thread) || "אין הודעות עדיין"}</span>
+          {thread.priority === "urgent" ? <span className="shrink-0 text-[12px] font-medium text-due">דחוף</span> : null}
+          {thread.unread_count > 0 ? (
+            <span className="num inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-sunken px-1.5 text-[11px] font-semibold text-foreground">
+              <bdi>{thread.unread_count > 9 ? "9+" : thread.unread_count}</bdi>
+            </span>
+          ) : null}
+        </span>
+      </button>
+    </li>
+  );
+}
+
+function AdminThreadView({ thread, messages, loading, error, onRetry, onSend, onToggleClosed, onBack }: {
+  thread: ChatThread;
+  messages: ChatMessage[];
+  loading: boolean;
+  error: boolean;
+  onRetry: () => void;
+  onSend: (body: string) => Promise<void>;
+  onToggleClosed: () => Promise<void>;
+  onBack: () => void;
+}) {
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const [body, setBody] = useState("");
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState(false);
+  const closed = thread.status === "closed";
+  const snapshot = thread.context_snapshot ?? {};
+  const facts = [snapshot.workerName, snapshot.stationName, snapshot.jobNumber ? `עבודה ${snapshot.jobNumber}` : null, snapshot.currentStatusLabel].filter(Boolean);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ block: "end" });
+  }, [messages.length, thread.id]);
+
+  const send = async (value = body) => {
+    const text = value.trim();
+    if (!text || sending || closed) return;
+    setSending(true);
+    setSendError(false);
+    try {
+      await onSend(text);
+      setBody("");
+    } catch {
+      setSendError(true);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <section aria-label={threadTitle(thread)} className="flex min-h-[420px] min-w-0 flex-col rounded-lg border bg-card lg:h-[calc(100dvh-13rem)]">
+      <header className="flex items-start justify-between gap-3 border-b px-4 py-3">
+        <div className="min-w-0">
+          <button type="button" onClick={onBack} className="mb-1 text-[13px] text-muted-foreground hover:text-foreground lg:hidden">→ כל השיחות</button>
+          <h2 className="truncate text-[15px] font-semibold">{threadTitle(thread)}</h2>
+          {facts.length ? <p className="truncate text-[13px] text-muted-foreground">{facts.join(" · ")}</p> : null}
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          {closed ? <span className="text-[12px] text-ink-3">סגורה</span> : null}
+          {thread.priority === "urgent" ? <span className="text-[12px] font-medium text-due">דחוף</span> : null}
+          <Button type="button" variant="ghost" size="sm" onClick={() => void onToggleClosed()}>{closed ? "פתיחה מחדש" : "סגירת השיחה"}</Button>
+        </div>
+      </header>
+      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 py-3">
+        {loading && !messages.length ? (
+          <div className="space-y-2" aria-hidden>
+            {[0, 1, 2].map((index) => <div key={index} className={cn("h-12 animate-pulse rounded-lg bg-muted", index % 2 ? "ms-auto w-1/2" : "w-3/5")} />)}
+          </div>
+        ) : error ? (
+          <InlineError onRetry={onRetry} />
+        ) : !messages.length ? (
+          <EmptyLine text="אין הודעות בשיחה הזו עדיין." />
+        ) : (
+          messages.map((message) => {
+            const own = message.sender_type === "admin";
+            return (
+              <div key={message.id} className={cn("flex", own ? "justify-start" : "justify-end")}>
+                <div className={cn("max-w-[82%] rounded-lg px-3 py-2", own ? "bg-primary-tint" : "bg-sunken")}>
+                  <p className="mb-0.5 text-[12px] text-muted-foreground">
+                    {message.sender_label} · <time className="num">{formatTime(message.created_at)}</time>
+                  </p>
+                  <p className="whitespace-pre-wrap text-[14px] leading-6">{message.body}</p>
+                </div>
+              </div>
+            );
+          })
+        )}
+        <div ref={bottomRef} />
+      </div>
+      <form
+        className="space-y-2 border-t px-3 py-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void send();
+        }}
+      >
+        {!closed ? (
+          <div className="flex flex-wrap gap-1.5">
+            {QUICK_REPLIES.map((reply) => (
+              <Button key={reply} type="button" variant="outline" size="sm" className="h-8" disabled={sending} onClick={() => void send(reply)}>{reply}</Button>
+            ))}
+          </div>
+        ) : null}
+        <div className="flex items-end gap-2">
+          <Textarea
+            aria-label="הודעה לעובד"
+            value={body}
+            onChange={(event) => setBody(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                void send();
+              }
+            }}
+            placeholder={closed ? "השיחה סגורה. פתחו אותה כדי לשלוח הודעה." : "הודעה לעובד…"}
+            maxLength={1000}
+            rows={2}
+            disabled={closed || sending}
+            className="min-h-[44px] resize-none text-[16px] lg:text-sm"
+          />
+          <Button type="submit" disabled={closed || sending || !body.trim()}>שליחה</Button>
+        </div>
+        {sendError ? <p role="alert" className="text-[12px] text-late">ההודעה לא נשלחה. נסו שוב.</p> : null}
+      </form>
+    </section>
+  );
+}
+
 export function AdminChatConsole() {
   const { hasAccess } = useAdminGuard();
+  const { searchParams, setParams } = useConsoleUrl();
+  const statusParam = searchParams?.get("status") ?? null;
+  const status = isConsoleStatus(statusParam) ? statusParam : "open";
+  const threadId = searchParams?.get("thread") ?? null;
+  const [query, setQuery] = useState(searchParams?.get("q") ?? "");
   const [threads, setThreads] = useState<ChatThread[]>([]);
+  const [selected, setSelected] = useState<ChatThread | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [activeSessions, setActiveSessions] = useState<ActiveSession[]>([]);
-  const [selectedThread, setSelectedThread] = useState<ChatThread | null>(null);
-  const [query, setQuery] = useState("");
-  const [unreadOnly, setUnreadOnly] = useState(false);
-  const [status, setStatus] = useState<"all" | "open" | "closed">("open");
-  const [newSessionId, setNewSessionId] = useState("");
-  const [newBody, setNewBody] = useState("");
-  const [newUrgent, setNewUrgent] = useState(false);
-  const [isLoadingThreads, setIsLoadingThreads] = useState(true);
-  const [isLoadingMessages, setIsLoadingMessages] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [loadingThreads, setLoadingThreads] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadingMessages, setLoadingMessages] = useState(false);
+  const [threadsError, setThreadsError] = useState<string | null>(null);
+  const [messagesError, setMessagesError] = useState(false);
+  const loadedOnce = useRef(false);
+  const readRef = useRef<string | null>(null);
 
   const loadThreads = useCallback(async () => {
-    setError(null);
-    setIsLoadingThreads(true);
+    if (loadedOnce.current) setRefreshing(true);
+    setThreadsError(null);
     try {
-      const { threads: data } = await fetchAdminChatThreadsApi({
-        q: query,
-        status,
-        unreadOnly,
-      });
+      const { threads: data } = await fetchAdminChatThreadsApi({ q: query.trim() || undefined, status });
       setThreads(data);
-      setSelectedThread((current) => {
-        if (!current) return data[0] ?? null;
-        return data.find((thread) => thread.id === current.id) ?? data[0] ?? null;
-      });
-    } catch (loadError) {
-      setError(readableChatError(loadError));
+      loadedOnce.current = true;
+    } catch (error) {
+      setThreadsError(readableChatError(error));
     } finally {
-      setIsLoadingThreads(false);
+      setLoadingThreads(false);
+      setRefreshing(false);
     }
-  }, [query, status, unreadOnly]);
+  }, [query, status]);
 
-  const loadMessages = useCallback(async (thread: ChatThread | null) => {
-    if (!thread) {
-      setMessages([]);
-      return;
-    }
-    setIsLoadingMessages(true);
+  const loadMessages = useCallback(async (id: string) => {
+    setMessagesError(false);
     try {
-      const { messages: data } = await fetchAdminChatMessagesApi(thread.id);
+      const { messages: data } = await fetchAdminChatMessagesApi(id);
       setMessages(data);
-      await markAdminChatThreadReadApi(thread.id);
+    } catch {
+      setMessagesError(true);
     } finally {
-      setIsLoadingMessages(false);
+      setLoadingMessages(false);
     }
   }, []);
 
   useEffect(() => {
-    void loadThreads();
-  }, [loadThreads]);
-
-  useEffect(() => {
     if (hasAccess !== true) return;
-    let cancelled = false;
-    const load = async () => {
-      try {
-        const { sessions } = await fetchActiveSessionsAdminApi();
-        if (!cancelled) setActiveSessions(sessions);
-      } catch {
-        if (!cancelled) setActiveSessions([]);
-      }
-    };
-    void load();
-    const interval = setInterval(() => void load(), 30000);
+    const timer = setTimeout(() => void loadThreads(), query ? 250 : 0);
+    const interval = setInterval(() => void loadThreads(), 15_000);
     return () => {
-      cancelled = true;
+      clearTimeout(timer);
       clearInterval(interval);
     };
-  }, [hasAccess]);
+  }, [hasAccess, loadThreads, query]);
+
+  // The open thread follows ?thread=. Opening it (a click or a link) is the only thing that marks it read (R14).
+  useEffect(() => {
+    if (hasAccess !== true || !threadId) {
+      setSelected(null);
+      setMessages([]);
+      return;
+    }
+    const fromList = threads.find((thread) => thread.id === threadId);
+    if (fromList) setSelected(fromList);
+    if (readRef.current === threadId) return;
+    readRef.current = threadId;
+    setMessages([]);
+    setLoadingMessages(true);
+    void loadMessages(threadId);
+    void markAdminChatThreadReadApi(threadId).catch(() => undefined);
+  }, [hasAccess, threadId, threads, loadMessages]);
 
   useEffect(() => {
-    void loadMessages(selectedThread);
-  }, [loadMessages, selectedThread]);
-
-  useEffect(() => {
-    const interval = setInterval(() => {
-      void loadThreads();
-      void loadMessages(selectedThread);
-    }, 5000);
+    if (!threadId) return;
+    const interval = setInterval(() => void loadMessages(threadId), 5_000);
     return () => clearInterval(interval);
-  }, [loadThreads, loadMessages, selectedThread]);
+  }, [threadId, loadMessages]);
+
+  const openThread = (thread: ChatThread) => {
+    readRef.current = null;
+    setSelected(thread);
+    setParams({ thread: thread.id });
+  };
 
   const send = async (body: string) => {
-    if (!selectedThread) return;
-    const { message } = await sendAdminChatMessageApi(selectedThread.id, body);
+    if (!selected) return;
+    const { message } = await sendAdminChatMessageApi(selected.id, body);
     setMessages((current) => [...current, message]);
-    await loadThreads();
+    void loadThreads();
   };
 
   const toggleClosed = async () => {
-    if (!selectedThread) return;
-    const nextStatus = selectedThread.status === "open" ? "closed" : "open";
-    const { thread } = await updateAdminChatThreadApi(selectedThread.id, {
-      status: nextStatus,
-    });
-    setSelectedThread(thread);
+    if (!selected) return;
+    const { thread } = await updateAdminChatThreadApi(selected.id, { status: selected.status === "open" ? "closed" : "open" });
+    setSelected(thread);
     await loadThreads();
   };
 
-  const createThread = async () => {
-    if (!newSessionId || !newBody.trim()) return;
-    const { thread, message } = await createAdminChatThreadApi({
-      sessionId: newSessionId,
-      body: newBody.trim(),
-      priority: newUrgent ? "urgent" : "normal",
-      subject: "הודעה מהמנהל",
-    });
-    setSelectedThread(thread);
-    setMessages(message ? [message] : []);
-    setNewSessionId("");
-    setNewBody("");
-    setNewUrgent(false);
-    await loadThreads();
-  };
+  if (hasAccess !== true) return null;
 
-  if (hasAccess === null) {
-    return (
-      <div className="flex min-h-[50vh] items-center justify-center">
-        <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary/20 border-t-primary" />
-      </div>
-    );
-  }
-
-  if (hasAccess === false) {
-    return null;
-  }
+  const emptyList = status === "all"
+    ? { text: "עדיין לא נשלחו הודעות. הודעה חדשה נשלחת לעובד שנמצא במשמרת.", action: <button type="button" className="text-primary hover:underline" onClick={() => setParams({ message: "1" })}>הודעה חדשה</button> }
+    : status === "open"
+      ? { text: query ? "אין שיחות פתוחות שמתאימות לחיפוש." : "אין שיחות פתוחות.", action: <button type="button" className="text-primary hover:underline" onClick={() => setParams({ status: "all" })}>כל השיחות</button> }
+      : { text: "אין שיחות סגורות.", action: null };
 
   return (
-    <div className="grid min-h-[calc(100dvh-9rem)] grid-cols-1 gap-4 xl:grid-cols-[340px_minmax(0,1fr)_300px]">
-      <Card className="border-border bg-card/70 p-3">
-        <div className="mb-3 flex items-center gap-2">
-          <div className="relative flex-1">
-            <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="חיפוש עובד, תחנה או עבודה"
-              className="pr-9 text-right"
-            />
-          </div>
-          <Button variant="outline" size="icon" onClick={() => void loadThreads()}>
-            <RefreshCw className="h-4 w-4" />
-          </Button>
+    <div className="grid min-w-0 gap-4 lg:grid-cols-[340px_minmax(0,1fr)]">
+      <div className={cn("min-w-0 space-y-3", threadId && "max-lg:hidden")}>
+        <div className="flex flex-wrap items-center gap-2">
+          <ScopeSwitch size="sm" ariaLabel="מצב השיחה" options={STATUS_OPTIONS} value={status} onChange={(value) => setParams({ status: value === "open" ? null : value })} />
+          <Input
+            type="search"
+            aria-label="חיפוש שיחה"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setParams({ q: event.target.value.trim() || null });
+            }}
+            placeholder="עובד, תחנה או עבודה"
+            className="h-10 min-w-0 flex-1 lg:h-8"
+          />
+          {refreshing ? <RefreshingHint /> : null}
         </div>
-        <div className="mb-3 flex flex-wrap gap-2">
-          {[
-            ["open", "פתוחות"],
-            ["all", "הכל"],
-            ["closed", "סגורות"],
-          ].map(([value, label]) => (
-            <Button
-              key={value}
-              type="button"
-              variant={status === value ? "default" : "outline"}
-              size="sm"
-              onClick={() => setStatus(value as typeof status)}
-            >
-              {label}
-            </Button>
-          ))}
-          <Button
-            type="button"
-            variant={unreadOnly ? "default" : "outline"}
-            size="sm"
-            onClick={() => setUnreadOnly((value) => !value)}
-          >
-            לא נקרא
-          </Button>
+        <div className="rounded-lg border bg-card">
+          {loadingThreads && !threads.length ? (
+            <SkeletonRows count={6} variant="item" />
+          ) : threadsError ? (
+            <InlineError text={threadsError} onRetry={() => void loadThreads()} className="px-3" />
+          ) : !threads.length ? (
+            <EmptyLine text={emptyList.text} action={emptyList.action} />
+          ) : (
+            <ul className="divide-y">
+              {threads.map((thread) => <AdminThreadRow key={thread.id} thread={thread} active={thread.id === threadId} onOpen={() => openThread(thread)} />)}
+            </ul>
+          )}
         </div>
-        {error ? <ChatErrorState onRetry={loadThreads} message={error} /> : null}
-        <ConversationList
-          threads={threads}
-          selectedId={selectedThread?.id ?? null}
-          onSelect={setSelectedThread}
-          isLoading={isLoadingThreads}
-        />
-      </Card>
-
-      <div className="flex min-h-[560px] flex-col overflow-hidden rounded-xl border border-border bg-card/40">
-        <MessageThread
-          thread={selectedThread}
-          messages={messages}
-          isLoading={isLoadingMessages}
-          mode="admin"
-        />
-        <MessageComposer
-          disabled={!selectedThread || selectedThread.status === "closed"}
-          placeholder={
-            selectedThread?.status === "closed"
-              ? "השיחה סגורה. פתח אותה כדי לשלוח הודעה."
-              : "כתוב הודעה לעובד..."
-          }
-          onSend={send}
-        />
       </div>
-
-      <div className="space-y-3">
-        <Card className="border-border bg-card/70 p-4">
-          <h3 className="text-sm font-semibold text-foreground">הודעה חדשה</h3>
-          <p className="mt-1 text-xs text-muted-foreground">
-            שליחה לעובד בסשן ייצור פעיל בלבד.
-          </p>
-          <div className="mt-3 space-y-3">
-            <select
-              value={newSessionId}
-              onChange={(event) => setNewSessionId(event.target.value)}
-              className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground"
-            >
-              <option value="">בחר עובד פעיל</option>
-              {activeSessions.map((session) => (
-                <option key={session.id} value={session.id}>
-                  {session.workerName} · {session.stationName} · {session.jobNumber}
-                </option>
-              ))}
-            </select>
-            <Textarea
-              value={newBody}
-              onChange={(event) => setNewBody(event.target.value)}
-              placeholder="כתוב הודעה קצרה לעובד..."
-              className="min-h-[86px] text-right"
-            />
-            <div className="flex items-center justify-between gap-2">
-              <Button
-                type="button"
-                variant={newUrgent ? "default" : "outline"}
-                size="sm"
-                onClick={() => setNewUrgent((value) => !value)}
-              >
-                דחוף
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                disabled={!newSessionId || !newBody.trim()}
-                onClick={() => void createThread()}
-              >
-                שלח
-              </Button>
-            </div>
+      <div className={cn("min-w-0", !threadId && "max-lg:hidden")}>
+        {selected ? (
+          <AdminThreadView
+            thread={selected}
+            messages={messages}
+            loading={loadingMessages}
+            error={messagesError}
+            onRetry={() => void loadMessages(selected.id)}
+            onSend={send}
+            onToggleClosed={toggleClosed}
+            onBack={() => setParams({ thread: null })}
+          />
+        ) : threadId && loadingThreads ? (
+          <div className="rounded-lg border bg-card"><SkeletonRows count={4} variant="item" /></div>
+        ) : (
+          <div className="rounded-lg border bg-card">
+            <EmptyLine text={threads.length ? "בחרו שיחה מהרשימה כדי לקרוא ולהשיב." : "כשעובד ישלח הודעה או שתשלחו הודעה חדשה, השיחה תופיע כאן."} />
           </div>
-        </Card>
-        <ContextPanel thread={selectedThread} />
-        {selectedThread ? (
-          <Card className="border-border bg-card/70 p-4">
-            <h3 className="mb-3 text-sm font-semibold text-foreground">פעולות</h3>
-            <div className="space-y-2">
-              <Button
-                type="button"
-                variant="outline"
-                className="w-full justify-start"
-                onClick={() => void markAdminChatThreadReadApi(selectedThread.id)}
-              >
-                <CheckCheck className="h-4 w-4" />
-                סמן כנקרא
-              </Button>
-              <Button
-                type="button"
-                variant={selectedThread.status === "open" ? "outline" : "default"}
-                className="w-full justify-start"
-                onClick={() => void toggleClosed()}
-              >
-                {selectedThread.status === "open" ? "סגור שיחה" : "פתח מחדש"}
-              </Button>
-            </div>
-          </Card>
-        ) : null}
+        )}
       </div>
     </div>
+  );
+}
+
+/**
+ * "הודעה לרצפה" sheet (admin spec §5.11). Header "במשמרת עכשיו: {n} עובדים"; the recipient list holds only the
+ * workers connected right now (open sessions), optionally starting with one station's workers. Sends one message
+ * as a new thread. Used by /admin/messages and, through FloorMessageSheetFromUrl, by עבודות and משמרת.
+ */
+export function FloorMessageSheet({ open, onOpenChange, stationId, onSent }: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** Start with this station's workers (?station=). */
+  stationId?: string | null;
+  onSent?: (thread: ChatThread) => void;
+}) {
+  const [sessions, setSessions] = useState<ActiveSession[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(false);
+  const [sessionId, setSessionId] = useState("");
+  const [body, setBody] = useState("");
+  const [urgent, setUrgent] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(false);
+    try {
+      const { sessions: data } = await fetchActiveSessionsAdminApi();
+      const sorted = [...data].sort((a, b) => a.workerName.localeCompare(b.workerName, "he"));
+      setSessions(sorted);
+      const atStation = stationId ? sorted.filter((session) => session.stationId === stationId) : [];
+      setSessionId(atStation.length === 1 ? atStation[0].id : sorted.length === 1 ? sorted[0].id : "");
+    } catch {
+      setError(true);
+    } finally {
+      setLoading(false);
+    }
+  }, [stationId]);
+
+  useEffect(() => {
+    if (!open) return;
+    setBody("");
+    setUrgent(false);
+    setSendError(false);
+    void load();
+  }, [open, load]);
+
+  const ordered = stationId
+    ? [...sessions.filter((s) => s.stationId === stationId), ...sessions.filter((s) => s.stationId !== stationId)]
+    : sessions;
+
+  const handleSend = async () => {
+    if (!sessionId || !body.trim()) return;
+    setSending(true);
+    setSendError(false);
+    try {
+      const { thread } = await createAdminChatThreadApi({ sessionId, body: body.trim(), priority: urgent ? "urgent" : "normal", subject: "הודעה מהמנהל" });
+      onOpenChange(false);
+      onSent?.(thread);
+    } catch {
+      setSendError(true);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent side="left" dir="rtl" className="flex w-full flex-col gap-4 overflow-y-auto sm:max-w-[440px]">
+        <SheetHeader className="text-start">
+          <SheetTitle>הודעה לרצפה</SheetTitle>
+          <SheetDescription>
+            {loading ? "בודק מי במשמרת…" : error ? "לא הצלחנו לבדוק מי במשמרת." : <>במשמרת עכשיו: <span className="num">{sessions.length}</span> עובדים</>}
+          </SheetDescription>
+        </SheetHeader>
+        {error ? (
+          <InlineError onRetry={() => void load()} />
+        ) : loading ? (
+          <SkeletonRows count={3} variant="line" />
+        ) : !sessions.length ? (
+          <EmptyLine
+            className="px-0"
+            text="אין עובדים במשמרת כרגע, ולכן אין למי לשלוח הודעה."
+            action={<Link href="/admin/messages?status=all" className="text-primary hover:underline" onClick={() => onOpenChange(false)}>שיחות קודמות</Link>}
+          />
+        ) : (
+          <form
+            className="space-y-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void handleSend();
+            }}
+          >
+            <label className="block space-y-1 text-[12px] text-muted-foreground">
+              <span>למי</span>
+              <select
+                value={sessionId}
+                onChange={(event) => setSessionId(event.target.value)}
+                className="h-10 w-full rounded-md border border-input bg-card px-2.5 text-[16px] text-foreground lg:h-9 lg:text-sm"
+              >
+                <option value="">בחירת עובד במשמרת</option>
+                {ordered.map((session) => (
+                  <option key={session.id} value={session.id}>
+                    {session.workerName} · {session.stationName}{session.jobNumber ? ` · ${session.jobNumber}` : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block space-y-1 text-[12px] text-muted-foreground">
+              <span>הודעה</span>
+              <Textarea value={body} onChange={(event) => setBody(event.target.value)} maxLength={1000} rows={4} className="text-[16px] lg:text-sm" placeholder="הודעה קצרה לעובד…" />
+            </label>
+            <label className="flex items-center gap-2 text-[13px]">
+              <input type="checkbox" checked={urgent} onChange={(event) => setUrgent(event.target.checked)} className="h-4 w-4 accent-[hsl(var(--primary))]" />
+              דחוף
+            </label>
+            {sendError ? <p role="alert" className="text-[12px] text-late">ההודעה לא נשלחה. נסו שוב.</p> : null}
+            <div className="flex items-center gap-2">
+              <Button type="submit" disabled={sending || !sessionId || !body.trim()}>שליחה</Button>
+              <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>ביטול</Button>
+            </div>
+          </form>
+        )}
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+/**
+ * The sheet driven by the URL (`?message=1&station=<id>`), for the pages that open it: עבודות and משמרת (P2a) mount
+ * <FloorMessageSheetFromUrl /> once and link to "?message=1&station=…". After sending it opens the thread.
+ */
+export function FloorMessageSheetFromUrl() {
+  const router = useRouter();
+  const { searchParams, setParams } = useConsoleUrl();
+  const open = searchParams?.get("message") === "1";
+  return (
+    <FloorMessageSheet
+      open={open}
+      stationId={searchParams?.get("station") ?? null}
+      onOpenChange={(next) => {
+        if (!next) setParams({ message: null, station: null });
+      }}
+      onSent={(thread) => router.push(`/admin/messages?thread=${thread.id}`)}
+    />
   );
 }
 
