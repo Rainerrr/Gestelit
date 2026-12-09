@@ -1,27 +1,62 @@
 import ExcelJS from "exceljs";
 
 /**
- * Shared Excel builder: every sheet is right-to-left, has a bold frozen header
- * with Hebrew labels, and an optional explanatory note row above the header.
- * Numbers stay numbers and ISO dates become real Excel dates, so the user can
- * sort, filter and sum in Excel. Values come from the caller (the DB), never
- * from model text.
+ * Shared Excel builder (admin UX spec §3.7): one builder for every page export and every AI table.
+ * Every sheet is right-to-left with a bold frozen Hebrew header in row 1, an autofilter, widths measured from
+ * the content, typed number formats, real Excel dates and an optional `סה״כ` row with =SUBTOTAL(109, …) on
+ * `sum: true` columns (so totals follow Excel filters). Workbook `details` become a "פרטים" sheet at the end.
+ * Values come from the caller (the DB), never from model text.
+ *
+ * Backward compatible: "text" | "number" | "date" still work, and a sheet `note` still renders above the header
+ * (deprecated: new callers put the note in `details.caveats` so row 1 is always the header).
  */
-export type XlsxCellValue = string | number | boolean | null | undefined;
+export type XlsxCellValue = string | number | boolean | Date | null | undefined;
+
+/** Column types (§3.7). "number" is the legacy alias of "decimal"; "text" | "date" keep their meaning. */
+export type XlsxColumnType =
+  | "text" | "id" | "integer" | "decimal" | "money" | "unit_price" | "percent" | "hours" | "date" | "datetime"
+  | "number";
+
 export type XlsxColumn = {
   key: string;
   label: string;
+  /** Excel width in characters; omitted = measured from the content (p95, capped at 50). */
   width?: number;
-  /** date: ISO yyyy-mm-dd (or full timestamp) shown as dd/mm/yyyy; number: numeric format. */
-  type?: "text" | "number" | "date";
+  type?: XlsxColumnType;
+  /** money / unit_price: ISO currency of the column ("ILS" default → "₪"). */
+  currency?: string;
+  /** Include the column in the SUBTOTAL totals row (numeric types only). */
+  sum?: boolean;
+  /** Enum translation: raw value → Hebrew label ("raw_material" → "ספק חומר גלם"). */
+  labels?: Record<string, string>;
 };
 export type XlsxSheet = {
   name: string;
+  /** @deprecated Put caveats in the workbook `details`; kept so existing exports keep their layout. */
   note?: string;
   columns: XlsxColumn[];
   rows: Array<Record<string, XlsxCellValue>>;
+  /** Add a "סה״כ" row with SUBTOTAL(109) on `sum` columns. Defaults to true when any column has `sum`. */
+  totals?: boolean;
 };
-export type XlsxWorkbookSpec = { sheets: XlsxSheet[]; creator?: string };
+
+/** The "פרטים" sheet (§3.7): who, what, when, from where, and the caveats that change a decision. */
+export type XlsxDetails = {
+  title: string;
+  range?: string | null;
+  /** Hebrew filter labels, e.g. { "חיפוש": "למינציה", "ספק": "גטר" }. */
+  filters?: Record<string, string> | Array<[string, string]>;
+  generatedAt?: Date | string;
+  generatedBy?: string | null;
+  source?: string | null;
+  freshness?: string | null;
+  rowCount?: number | null;
+  caveats?: string[];
+};
+
+export type XlsxWorkbookSpec = { sheets: XlsxSheet[]; creator?: string; details?: XlsxDetails };
+
+export { xlsxFilename } from "./xlsx-filename";
 
 export const XLSX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
@@ -44,15 +79,84 @@ function toDate(value: XlsxCellValue) {
   return toDate(local);
 }
 
+/** Date + time in Israel, stored as wall-clock UTC so Excel shows the same clock everywhere. */
+function toDateTime(value: XlsxCellValue) {
+  if (value instanceof Date) return value;
+  if (typeof value !== "string") return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return toDate(value);
+  if (!Number.isFinite(Date.parse(value))) return null;
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Jerusalem", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(new Date(value));
+  const get = (type: string) => Number(parts.find((part) => part.type === type)?.value ?? 0);
+  return new Date(Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute")));
+}
+
+const NUMERIC_TYPES = new Set<XlsxColumnType>(["integer", "decimal", "money", "unit_price", "percent", "hours", "number"]);
+export const isNumericColumn = (column: Pick<XlsxColumn, "type">) => Boolean(column.type && NUMERIC_TYPES.has(column.type));
+
+const CURRENCY_SYMBOLS: Record<string, string> = { ILS: "₪", NIS: "₪", USD: "$", EUR: "€", GBP: "£" };
+const symbolFor = (currency?: string) => CURRENCY_SYMBOLS[(currency || "ILS").toUpperCase()] ?? (currency || "₪");
+
+/** numFmt per column type (§3.7). No "#,##0.##" (it prints "5,000."). */
+export function numFmtFor(column: Pick<XlsxColumn, "type" | "currency">): string | undefined {
+  switch (column.type) {
+    case "integer": return "#,##0";
+    case "decimal":
+    case "number": return "#,##0.00";
+    case "hours": return "#,##0.00";
+    case "money": return `#,##0.00 "${symbolFor(column.currency)}"`;
+    case "unit_price": return `#,##0.00## "${symbolFor(column.currency)}"`;
+    case "percent": return "0.0%";
+    case "date": return "dd/mm/yyyy";
+    case "datetime": return "dd/mm/yyyy hh:mm";
+    case "id": return "@";
+    default: return undefined;
+  }
+}
+
 function cellValue(column: XlsxColumn, value: XlsxCellValue): ExcelJS.CellValue {
   if (value === null || value === undefined || value === "") return null;
-  if (column.type === "date") return toDate(value) ?? String(value);
-  if (column.type === "number") {
+  if (column.labels && typeof value === "string" && column.labels[value] !== undefined) return column.labels[value];
+  if (column.type === "date") return value instanceof Date ? value : toDate(value) ?? String(value);
+  if (column.type === "datetime") return toDateTime(value) ?? String(value);
+  if (column.type === "id") return String(value);
+  if (isNumericColumn(column)) {
     const number = typeof value === "number" ? value : Number(value);
-    return Number.isFinite(number) ? number : String(value);
+    // Unknown is a blank cell, never text in a numeric column (the legacy "number" type kept its text fallback).
+    if (Number.isFinite(number)) return number;
+    return column.type === "number" ? String(value) : null;
   }
+  if (value instanceof Date) return value;
   return typeof value === "boolean" ? (value ? "כן" : "לא") : value;
 }
+
+/** Display length of a value for width measuring. */
+const textLength = (column: XlsxColumn, value: ExcelJS.CellValue) => {
+  if (value === null || value === undefined) return 0;
+  if (value instanceof Date) return column.type === "datetime" ? 16 : 10;
+  if (typeof value === "number") return new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(value).length + (column.type === "money" || column.type === "unit_price" ? 2 : 0);
+  return String(value).length;
+};
+
+/** Width from the content: p95 of the cell lengths, at least the header, capped at 50. */
+function measuredWidth(column: XlsxColumn, values: ExcelJS.CellValue[]) {
+  if (column.width) return column.width;
+  const lengths = values.map((value) => textLength(column, value)).sort((a, b) => a - b);
+  const p95 = lengths.length ? lengths[Math.min(lengths.length - 1, Math.floor(lengths.length * 0.95))] : 0;
+  return Math.min(50, Math.max(8, column.label.length + 2, p95 + 2));
+}
+
+const columnLetter = (index: number) => {
+  let n = index;
+  let out = "";
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    out = String.fromCharCode(65 + rem) + out;
+    n = Math.floor((n - 1) / 26);
+  }
+  return out;
+};
 
 export function buildWorkbook(spec: XlsxWorkbookSpec): ExcelJS.Workbook {
   const book = new ExcelJS.Workbook();
@@ -73,31 +177,98 @@ export function buildWorkbook(spec: XlsxWorkbookSpec): ExcelJS.Workbook {
       headerRow = 2;
     }
     const header = sheet.getRow(headerRow);
+    const values = sheetSpec.rows.map((row) => sheetSpec.columns.map((column) => cellValue(column, row[column.key])));
     sheetSpec.columns.forEach((column, index) => {
       const cell = header.getCell(index + 1);
       cell.value = column.label;
       cell.font = { bold: true };
-      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF1F5F9" } };
-      cell.alignment = { horizontal: "right", vertical: "middle" };
-      cell.border = { bottom: { style: "thin", color: { argb: "FFCBD5E1" } } };
+      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF1F1F3" } };
+      cell.alignment = { horizontal: isNumericColumn(column) ? "left" : "right", vertical: "middle" };
+      cell.border = { bottom: { style: "thin", color: { argb: "FFC9C9CF" } } };
       const sheetColumn = sheet.getColumn(index + 1);
-      sheetColumn.width = column.width ?? (column.type === "date" ? 13 : column.type === "number" ? 12 : 22);
-      if (column.type === "date") sheetColumn.numFmt = "dd/mm/yyyy";
-      if (column.type === "number") sheetColumn.numFmt = "#,##0.##";
+      sheetColumn.width = column.width ?? (column.type === "text" || !column.type ? measuredWidth(column, values.map((row) => row[index])) : Math.max(measuredWidth(column, values.map((row) => row[index])), column.type === "date" ? 12 : 10));
+      const numFmt = numFmtFor(column);
+      if (numFmt) sheetColumn.numFmt = numFmt;
     });
-    for (const row of sheetSpec.rows) sheet.addRow(sheetSpec.columns.map((column) => cellValue(column, row[column.key])));
+    for (const row of values) sheet.addRow(row);
     // The header row keeps its plain format even though the column carries a number format.
     header.eachCell((cell) => { cell.numFmt = "@"; });
+    const firstData = headerRow + 1;
+    const lastData = headerRow + sheetSpec.rows.length;
+    const sumColumns = sheetSpec.columns.filter((column) => column.sum && isNumericColumn(column));
+    if ((sheetSpec.totals ?? sumColumns.length > 0) && sumColumns.length && sheetSpec.rows.length) {
+      const totals = sheet.addRow([]);
+      totals.getCell(1).value = `סה״כ (${sheetSpec.rows.length} שורות)`;
+      sheetSpec.columns.forEach((column, index) => {
+        if (!column.sum || !isNumericColumn(column)) return;
+        const letter = columnLetter(index + 1);
+        totals.getCell(index + 1).value = { formula: `SUBTOTAL(109,${letter}${firstData}:${letter}${lastData})` };
+      });
+      totals.eachCell({ includeEmpty: true }, (cell) => {
+        cell.font = { bold: true };
+        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF1F1F3" } };
+        cell.border = { top: { style: "double", color: { argb: "FFC9C9CF" } } };
+      });
+    }
     sheet.views = [{ rightToLeft: true, state: "frozen", ySplit: headerRow, xSplit: 0 }];
     if (sheetSpec.rows.length && sheetSpec.columns.length)
-      sheet.autoFilter = { from: { row: headerRow, column: 1 }, to: { row: headerRow, column: sheetSpec.columns.length } };
+      sheet.autoFilter = { from: { row: headerRow, column: 1 }, to: { row: lastData, column: sheetSpec.columns.length } };
   }
-  if (!spec.sheets.length) book.addWorksheet("ריק", { views: [{ rightToLeft: true }] });
+  if (spec.details) addDetailsSheet(book, spec.details, used);
+  if (!spec.sheets.length && !spec.details) book.addWorksheet("ריק", { views: [{ rightToLeft: true }] });
   return book;
 }
 
+const DETAILS_SHEET = "פרטים";
+
+function addDetailsSheet(book: ExcelJS.Workbook, details: XlsxDetails, used: Set<string>) {
+  const sheet = book.addWorksheet(safeSheetName(DETAILS_SHEET, used), { views: [{ rightToLeft: true }] });
+  const generatedAt = details.generatedAt ? new Date(details.generatedAt) : new Date();
+  const filters = Array.isArray(details.filters) ? details.filters : Object.entries(details.filters ?? {});
+  const rows: Array<[string, ExcelJS.CellValue]> = [
+    ["כותרת", details.title],
+    ["טווח", details.range ?? null],
+    ["סינון", filters.length ? filters.map(([key, value]) => `${key}: ${value}`).join(" · ") : "ללא"],
+    ["הופק", toDateTime(generatedAt.toISOString())],
+    ["הופק על ידי", details.generatedBy ?? null],
+    ["מקור", details.source ?? null],
+    ["עדכניות BINA", details.freshness ?? null],
+    ["מספר שורות", details.rowCount ?? null],
+  ];
+  for (const caveat of details.caveats ?? []) rows.push(["הערה", caveat]);
+  for (const [label, value] of rows) {
+    if (value === null || value === undefined || value === "") continue;
+    const row = sheet.addRow([label, value]);
+    row.getCell(1).font = { bold: true };
+    row.getCell(2).alignment = { wrapText: true, vertical: "top", horizontal: "right" };
+    if (value instanceof Date) row.getCell(2).numFmt = "dd/mm/yyyy hh:mm";
+  }
+  sheet.getColumn(1).width = 16;
+  sheet.getColumn(2).width = 80;
+}
+
+
 export async function buildWorkbookBuffer(spec: XlsxWorkbookSpec): Promise<Uint8Array> {
   return new Uint8Array(await buildWorkbook(spec).xlsx.writeBuffer());
+}
+
+/** Browser build: the same workbook as a Blob (used by kit ExportButton through a lazy import of this module). */
+export async function buildWorkbookBlob(spec: XlsxWorkbookSpec): Promise<Blob> {
+  const buffer = await buildWorkbook(spec).xlsx.writeBuffer();
+  return new Blob([buffer as ArrayBuffer], { type: XLSX_CONTENT_TYPE });
+}
+
+/** Browser download of a built workbook. */
+export async function downloadWorkbook(spec: XlsxWorkbookSpec, filename: string) {
+  const blob = await buildWorkbookBlob(spec);
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename.endsWith(".xlsx") ? filename : `${filename}.xlsx`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /** Download response; the ASCII fallback name keeps old browsers happy, filename* carries Hebrew. */

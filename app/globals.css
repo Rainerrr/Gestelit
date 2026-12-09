@@ -4,107 +4,105 @@
 
 @layer base {
   :root {
-    /* Light mode - professional with strong contrast */
-    --background: 240 20% 97%;
-    --foreground: 250 18% 15%;
-
-    /* Cards - clean white with definition */
+    /* Admin UX spec §1.3: graphite neutrals, one house purple for action, red/amber/green for meaning only. */
+    --background: 240 5% 96.5%;
+    --foreground: 240 11% 11%;
     --card: 0 0% 100%;
-    --card-foreground: 250 18% 15%;
-
-    /* Popovers/tooltips */
+    --card-foreground: 240 11% 11%;
     --popover: 0 0% 100%;
-    --popover-foreground: 250 18% 15%;
-
-    /* Blue primary - rich and accessible */
+    --popover-foreground: 240 11% 11%;
     --primary: 271 53% 37%;
     --primary-foreground: 0 0% 100%;
-
-    /* Secondary - warm off-white, NOT gray */
-    --secondary: 250 20% 96%;
-    --secondary-foreground: 250 18% 15%;
-
-    /* Muted - subtle but visible */
-    --muted: 250 12% 94%;
-    --muted-foreground: 220 9% 40%;
-
-    /* Accent - visible hover states */
-    --accent: 271 30% 94%;
-    --accent-foreground: 250 18% 15%;
-
-    /* Destructive */
-    --destructive: 0 72% 51%;
+    --primary-fill: 271 53% 37%;
+    --primary-fill-foreground: 0 0% 100%;
+    --primary-tint: 273 56% 97%;
+    --secondary: 240 8% 95%;
+    --secondary-foreground: 240 11% 11%;
+    --muted: 240 8% 95%;
+    --muted-foreground: 240 5% 34%;
+    --accent: 240 8% 95%;
+    --accent-foreground: 240 11% 11%;
+    --destructive: 0 70% 42%;
     --destructive-foreground: 0 0% 100%;
-
-    /* Border - visible and defined */
-    --border: 250 14% 89%;
-    --input: 250 14% 89%;
-
-    /* Ring for focus states */
+    --border: 240 7% 89.4%;
+    --input: 240 7% 89.4%;
     --ring: 271 53% 37%;
-    --radius: 0.75rem;
+    --radius: 0.5rem;
 
-    /* Chart colors - vibrant for light backgrounds */
-    --chart-1: 271 53% 37%;
-    --chart-2: 160 60% 35%;
-    --chart-3: 12 80% 50%;
-    --chart-4: 43 80% 48%;
-    --chart-5: 27 90% 50%;
+    --sunken: 240 8% 95%;
+    --rule-strong: 240 6% 80%;
+    --ink-3: 240 4% 44%;
+    --late: 0 70% 42%;
+    --late-tint: 0 79% 96%;
+    --due: 28 86% 30%;
+    --due-tint: 36 86% 94%;
+    --ok: 152 59% 26%;
+    --ok-tint: 148 42% 94%;
 
-    /* Chart/tooltip theming */
-    --chart-grid: 220 13% 88%;
-    --chart-axis: 220 9% 50%;
+    /* Charts: graphite default, purple = the highlighted series. */
+    --chart-1: 240 5% 34%;
+    --chart-2: 271 53% 37%;
+    --chart-3: 0 70% 42%;
+    --chart-4: 28 86% 30%;
+    --chart-5: 240 5% 70%;
+    --shadow-float: 0 8px 24px -8px hsl(240 10% 10% / .18), 0 2px 6px -2px hsl(240 10% 10% / .10);
+
+    /* Chart/tooltip theming (kept for existing Recharts callers) */
+    --chart-grid: 240 7% 89.4%;
+    --chart-axis: 240 4% 44%;
     --tooltip-bg: 0 0% 100%;
-    --tooltip-border: 220 13% 80%;
-    --tooltip-text: 250 18% 15%;
-    --tooltip-text-muted: 220 9% 40%;
+    --tooltip-border: 240 6% 80%;
+    --tooltip-text: 240 11% 11%;
+    --tooltip-text-muted: 240 5% 34%;
   }
 
   .dark {
-    /* Dark mode - refined with blue accent */
-    --background: 224 47% 6%;
-    --foreground: 210 40% 98%;
-
-    --card: 224 40% 8%;
-    --card-foreground: 210 40% 98%;
-
-    --popover: 224 40% 10%;
-    --popover-foreground: 210 40% 98%;
-
-    --primary: 271 65% 70%;
-    /* Dark text on the light purple fill: 6.4:1 (white on it was 2.9:1, below WCAG AA). */
+    /* Graphite, not navy. */
+    --background: 240 8% 7%;
+    --foreground: 240 5% 92%;
+    --card: 240 8% 10%;
+    --card-foreground: 240 5% 92%;
+    --popover: 240 8% 10%;
+    --popover-foreground: 240 5% 92%;
+    --primary: 271 76% 76%;
+    /* Kept dark: existing bg-primary chips stay readable. The filled button uses --primary-fill. */
     --primary-foreground: 271 60% 10%;
+    --primary-fill: 271 50% 54%;
+    --primary-fill-foreground: 0 0% 100%;
+    --primary-tint: 272 23% 16%;
+    --secondary: 240 7% 8.4%;
+    --secondary-foreground: 240 5% 92%;
+    --muted: 240 7% 8.4%;
+    --muted-foreground: 240 5% 70%;
+    --accent: 240 7% 14%;
+    --accent-foreground: 240 5% 92%;
+    --destructive: 0 86% 70%;
+    --destructive-foreground: 240 8% 7%;
+    --border: 240 7% 18%;
+    --input: 240 6% 24%;
+    --ring: 271 76% 76%;
+    --sunken: 240 7% 8.4%;
+    --rule-strong: 240 6% 24%;
+    --ink-3: 240 4% 60%;
+    --late: 0 86% 70%;
+    --late-tint: 356 33% 17%;
+    --due: 38 90% 62%;
+    --due-tint: 38 39% 15%;
+    --ok: 152 55% 55%;
+    --ok-tint: 166 37% 14%;
+    --chart-1: 240 5% 70%;
+    --chart-2: 271 76% 76%;
+    --chart-3: 0 86% 70%;
+    --chart-4: 38 90% 62%;
+    --chart-5: 240 5% 40%;
+    --shadow-float: 0 8px 24px -8px hsl(0 0% 0% / .6);
 
-    --secondary: 215 27% 16%;
-    --secondary-foreground: 210 40% 98%;
-
-    --muted: 215 27% 16%;
-    --muted-foreground: 217.9 10.6% 64.9%;
-
-    --accent: 215 27% 20%;
-    --accent-foreground: 210 40% 98%;
-
-    --destructive: 0 62.8% 40.6%;
-    --destructive-foreground: 0 0% 98%;
-
-    --border: 215 27% 20%;
-    --input: 215 27% 24%;
-    --ring: 271 65% 70%;
-
-    /* Chart colors - brighter for dark backgrounds */
-    --chart-1: 271 65% 70%;
-    --chart-2: 160 58% 49%;
-    --chart-3: 12 78% 60%;
-    --chart-4: 43 74% 62%;
-    --chart-5: 27 87% 62%;
-
-    /* Chart/tooltip theming */
-    --chart-grid: 215 27% 22%;
-    --chart-axis: 217 10% 55%;
-    --tooltip-bg: 224 40% 10%;
-    --tooltip-border: 215 27% 26%;
-    --tooltip-text: 210 40% 98%;
-    --tooltip-text-muted: 217 10% 65%;
+    --chart-grid: 240 7% 18%;
+    --chart-axis: 240 4% 60%;
+    --tooltip-bg: 240 8% 10%;
+    --tooltip-border: 240 6% 24%;
+    --tooltip-text: 240 5% 92%;
+    --tooltip-text-muted: 240 5% 70%;
   }
 
   * {
@@ -284,5 +282,15 @@
   /* Ensure minimum touch target size (WCAG 2.5.5) */
   .touch-target {
     @apply min-h-[44px] min-w-[44px];
+  }
+
+  /* Figures, money, dates and IDs (spec §1.2). Use instead of font-mono. */
+  .num {
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+
+  /* The ledger touch: totals rows sit under a double rule (spec §1.4). */
+  .rule-double {
+    border-top: 3px double hsl(var(--rule-strong));
   }
 }

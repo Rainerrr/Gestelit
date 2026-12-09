@@ -1,0 +1,581 @@
+"use client";
+
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
+import { createPortal } from "react-dom";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { X } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { usePortal } from "@/contexts/PortalContext";
+import { activeNavKey, titleForPath } from "@/lib/nav/app-nav";
+import { currentScreenFilters, mergeScreenContext } from "@/lib/ai/screen-context";
+import { chipsForScreen, discoveryLine, stageLabel } from "@/lib/ai/screen-registry";
+import { tokens, kit } from "@/components/kit/tokens";
+import { getAssistantScreenContext, useCurrentScreenContext } from "@/components/ai/use-assistant-screen-context";
+import { sendChat, failureCopy, loadConversation } from "@/components/ai/assistant-transport";
+import { AssistantThread } from "@/components/ai/assistant-thread";
+import { AssistantComposer, type ComposerHandle } from "@/components/ai/assistant-composer";
+import { AssistantHistory } from "@/components/ai/assistant-history";
+import { AssistantSaved } from "@/components/ai/assistant-saved";
+import { AssistantMemory } from "@/components/ai/assistant-memory";
+import { AiTableArtifacts } from "@/components/ai/table-artifact";
+import { ASK_LIMIT_MS } from "@/components/ai/ask-progress";
+import type { AiTableArtifact } from "@/lib/ai/tables/types";
+import type { AskInput, AssistantConversation, AssistantStreamEvent, StageLine } from "@/components/ai/assistant-types";
+
+/**
+ * ✦ שאלו, the one assistant (admin spec §4.1–4.3). It docks at the end (left) edge and pushes the content
+ * (400px, resizable 360–560, remembered per user); on phone it is a full-screen sheet. There is no floating
+ * launcher anywhere: entry points are the top-bar field and button, Ctrl/⌘ J, the phone ✦ tab, AskChips, and the
+ * URL `?ask=1&q=…` (opens and sends; linkable, survives refresh).
+ *
+ * API for pages and kit:  const dock = useAssistantDock();
+ *   dock.ask({ prompt, label }, scope?)   send (the thread shows `label`)
+ *   dock.open({ prefill? })                open with the composer prefilled ("טבלה של … לפי …")
+ *   dock.close() · dock.toggle() · dock.isOpen · dock.width
+ * Legacy: window event "gestelit:admin-ai-open" {detail: {prompt}} still sends (pages not yet migrated).
+ */
+
+type DockTab = "chat" | "history" | "saved" | "memory";
+
+export type AssistantDockApi = {
+  isOpen: boolean;
+  width: number;
+  open: (options?: { prefill?: string; tab?: DockTab }) => void;
+  close: () => void;
+  toggle: () => void;
+  ask: (input: AskInput, scope?: Record<string, unknown>) => void;
+};
+
+const NOOP_API: AssistantDockApi = { isOpen: false, width: 0, open: () => undefined, close: () => undefined, toggle: () => undefined, ask: () => undefined };
+
+type DockState = {
+  conversation: AssistantConversation;
+  busy: boolean;
+  startedAt: number | null;
+  stages: StageLine[];
+  liveTables: AiTableArtifact[];
+  error: { code: string; input: AskInput } | null;
+  tab: DockTab;
+  prefill: string | null;
+};
+
+type DockContextValue = AssistantDockApi & {
+  state: DockState;
+  title: string;
+  setTab: (tab: DockTab) => void;
+  newChat: () => void;
+  stop: () => void;
+  retry: () => void;
+  openConversation: (id: string) => void;
+  setWidth: (width: number) => void;
+  clearPrefill: () => void;
+};
+
+const DockContext = createContext<DockContextValue | null>(null);
+
+/** The dock API; a no-op outside the portal shell (e.g. on /sales, where the sales ask sheet owns ✦). */
+export function useAssistantDock(): AssistantDockApi {
+  return useContext(DockContext) ?? NOOP_API;
+}
+
+const freshConversation = (): AssistantConversation => ({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, label: "שיחה חדשה", messages: [] });
+
+/** Survives remounts (moving between /admin and /purchasing remounts the shell). Per user. */
+const memory = new Map<string, Pick<DockState, "conversation" | "tab">>();
+
+const WIDTH_KEY = "gestelit:dock:width";
+export const DOCK_MIN = 360;
+export const DOCK_MAX = 560;
+export const DOCK_DEFAULT = 400;
+
+const readWidth = (userKey: string) => {
+  try {
+    const value = Number(window.localStorage.getItem(`${WIDTH_KEY}:${userKey}`));
+    return Number.isFinite(value) && value >= DOCK_MIN && value <= DOCK_MAX ? value : DOCK_DEFAULT;
+  } catch {
+    return DOCK_DEFAULT;
+  }
+};
+const writeWidth = (userKey: string, width: number) => {
+  try {
+    window.localStorage.setItem(`${WIDTH_KEY}:${userKey}`, String(width));
+  } catch {
+    // Storage blocked: the width holds for this page view.
+  }
+};
+
+/** Mounted once by the portal AppShell (inside Suspense: it reads the URL). */
+export function AssistantDockProvider({ children, enabled = true }: { children: ReactNode; enabled?: boolean }) {
+  const pathname = usePathname() || "/admin";
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  const { user } = usePortal();
+  const userKey = `${user?.id ?? "anon"}:${user?.portal_role ?? ""}:${user?.session_version ?? ""}`;
+  const remembered = memory.get(userKey);
+
+  const [open, setOpen] = useState(false);
+  const [width, setWidthState] = useState(DOCK_DEFAULT);
+  const [state, setState] = useState<DockState>(() => ({
+    conversation: remembered?.conversation ?? freshConversation(),
+    busy: false,
+    startedAt: null,
+    stages: [],
+    liveTables: [],
+    error: null,
+    tab: remembered?.tab ?? "chat",
+    prefill: null,
+  }));
+  const busyRef = useRef(false);
+  const active = useRef<{ controller: AbortController; epoch: number; input: AskInput } | null>(null);
+  const epoch = useRef(0);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const title = titleForPath(pathname);
+
+  useEffect(() => {
+    setWidthState(readWidth(userKey));
+  }, [userKey]);
+
+  useEffect(() => {
+    memory.set(userKey, { conversation: state.conversation, tab: state.tab });
+  }, [userKey, state.conversation, state.tab]);
+
+  useEffect(() => () => active.current?.controller.abort(), []);
+
+  /* ---------- URL: ?ask=1 opens, &q= sends once ---------- */
+  const replaceParams = useCallback((mutate: (params: URLSearchParams) => void) => {
+    const next = new URLSearchParams(window.location.search);
+    mutate(next);
+    const query = next.toString();
+    router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+  }, [pathname, router]);
+
+  const setUrlOpen = useCallback((value: boolean) => {
+    const has = new URLSearchParams(window.location.search).get("ask") === "1";
+    if (value === has) return;
+    replaceParams((params) => {
+      if (value) params.set("ask", "1");
+      else {
+        params.delete("ask");
+        params.delete("q");
+      }
+    });
+  }, [replaceParams]);
+
+  /* ---------- Ask ---------- */
+  const ask = useCallback(async (input: AskInput, scope?: Record<string, unknown>) => {
+    const prompt = input.prompt.trim();
+    if (!enabled || !prompt || busyRef.current) return;
+    busyRef.current = true;
+    setOpen(true);
+    setUrlOpen(true);
+    const controller = new AbortController();
+    const requestEpoch = ++epoch.current;
+    active.current = { controller, epoch: requestEpoch, input };
+    let timedOut = false;
+    const timeout = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, ASK_LIMIT_MS);
+    const conversation = stateRef.current.conversation;
+    const stages: StageLine[] = [];
+    setState((previous) => ({
+      ...previous,
+      tab: "chat",
+      busy: true,
+      startedAt: Date.now(),
+      stages: [],
+      liveTables: [],
+      error: null,
+      conversation: {
+        ...previous.conversation,
+        label: previous.conversation.messages.length ? previous.conversation.label : (input.label ?? prompt).slice(0, 60),
+        screen: previous.conversation.screen ?? title,
+        messages: [...previous.conversation.messages, { role: "user", content: prompt, label: input.label }],
+      },
+    }));
+
+    const onEvent = (event: AssistantStreamEvent) => {
+      if (requestEpoch !== epoch.current) return;
+      if (event.type === "stage") stages.push({ tool: event.tool, label: event.label || stageLabel(event.tool) });
+      else if (event.type === "stage_done") {
+        const stage = [...stages].reverse().find((item) => item.tool === event.tool && !item.done);
+        if (stage) Object.assign(stage, { done: true, rows: event.rows ?? null });
+      } else if (event.type === "stage_failed") {
+        const stage = [...stages].reverse().find((item) => item.tool === event.tool && !item.done);
+        if (stage) Object.assign(stage, { done: true, failed: true });
+        else stages.push({ tool: event.tool, label: event.label ?? stageLabel(event.tool), done: true, failed: true });
+      }
+      setState((previous) => ({
+        ...previous,
+        stages: [...stages],
+        liveTables: event.type === "table" ? [...previous.liveTables, event.artifact] : previous.liveTables,
+      }));
+    };
+
+    try {
+      const pathContext = getAssistantScreenContext(pathname);
+      const context = mergeScreenContext(
+        { pathname, routeLabel: title, screen: title, ...(scope ? { selectedEntity: scope } : {}) },
+        pathContext as Record<string, unknown>,
+        currentScreenFilters(),
+      );
+      // The new contract keys (counts, table, selection) ride along; lib/ai/screen-context.ts (P7) admits them.
+      const fullContext = { ...context, counts: pathContext.counts, table: pathContext.table, selection: pathContext.selection, title };
+      const answer = await sendChat({ message: prompt, label: input.label, sessionId: conversation.sessionId, context: fullContext, signal: controller.signal, onEvent });
+      if (requestEpoch !== epoch.current || controller.signal.aborted) return;
+      setState((previous) => ({
+        ...previous,
+        conversation: {
+          ...previous.conversation,
+          sessionId: answer.sessionId ?? previous.conversation.sessionId,
+          messages: [...previous.conversation.messages, { role: "assistant", content: answer.answer, answer, stages: stages.length ? [...stages] : undefined }],
+        },
+      }));
+    } catch (failure) {
+      if (requestEpoch !== epoch.current) return;
+      const code = controller.signal.aborted ? (timedOut ? "CHAT_TIMEOUT" : "CHAT_CANCELLED") : failure instanceof Error ? failure.message : "REQUEST_FAILED";
+      setState((previous) => ({
+        ...previous,
+        error: { code, input },
+        // Tables that streamed in before a timeout stay visible (spec §4.8).
+        conversation: previous.liveTables.length
+          ? { ...previous.conversation, messages: [...previous.conversation.messages, { role: "assistant", content: "", answer: { answer: "", tables: previous.liveTables }, stages: [...stages] }] }
+          : previous.conversation,
+      }));
+    } finally {
+      window.clearTimeout(timeout);
+      if (requestEpoch === epoch.current) {
+        active.current = null;
+        busyRef.current = false;
+        setState((previous) => ({ ...previous, busy: false, startedAt: null, liveTables: [] }));
+      }
+    }
+  }, [enabled, pathname, setUrlOpen, title]);
+
+  const stop = useCallback(() => {
+    const pending = active.current;
+    if (!pending) return;
+    epoch.current += 1;
+    pending.controller.abort();
+    active.current = null;
+    busyRef.current = false;
+    setState((previous) => ({ ...previous, busy: false, startedAt: null, liveTables: [], error: { code: "CHAT_CANCELLED", input: pending.input } }));
+  }, []);
+
+  const retry = useCallback(() => {
+    const failed = stateRef.current.error?.input;
+    if (!failed) return;
+    // Drop the failed user turn so the retry does not repeat it.
+    setState((previous) => {
+      const messages = [...previous.conversation.messages];
+      if (messages.at(-1)?.role === "user") messages.pop();
+      return { ...previous, error: null, conversation: { ...previous.conversation, messages } };
+    });
+    setTimeout(() => void ask(failed), 0);
+  }, [ask]);
+
+  const openDock = useCallback((options?: { prefill?: string; tab?: DockTab }) => {
+    if (!enabled) return;
+    setOpen(true);
+    setUrlOpen(true);
+    setState((previous) => ({ ...previous, tab: options?.tab ?? (options?.prefill !== undefined ? "chat" : previous.tab), prefill: options?.prefill ?? previous.prefill }));
+  }, [enabled, setUrlOpen]);
+
+  const close = useCallback(() => {
+    setOpen(false);
+    setUrlOpen(false);
+  }, [setUrlOpen]);
+
+  const toggle = useCallback(() => {
+    if (open) close();
+    else openDock();
+  }, [open, close, openDock]);
+
+  const newChat = useCallback(() => {
+    if (busyRef.current) return;
+    setState((previous) => ({ ...previous, conversation: freshConversation(), error: null, tab: "chat" }));
+  }, []);
+
+  const openConversation = useCallback((id: string) => {
+    if (busyRef.current) return;
+    loadConversation(id)
+      .then((conversation) => setState((previous) => ({ ...previous, conversation, tab: "chat", error: null })))
+      .catch(() => setState((previous) => ({ ...previous, tab: "chat", error: { code: "REQUEST_FAILED", input: { prompt: "" } } })));
+  }, []);
+
+  const setWidth = useCallback((value: number) => {
+    const clamped = Math.round(Math.min(DOCK_MAX, Math.max(DOCK_MIN, value)));
+    setWidthState(clamped);
+    writeWidth(userKey, clamped);
+  }, [userKey]);
+
+  const setTab = useCallback((tab: DockTab) => setState((previous) => ({ ...previous, tab })), []);
+  const clearPrefill = useCallback(() => setState((previous) => ({ ...previous, prefill: null })), []);
+
+  // URL → state. A `q` is sent once, then removed (ask=1 stays, so refresh keeps the dock open, not re-asks).
+  const askParam = searchParams?.get("ask");
+  const qParam = searchParams?.get("q");
+  const handledQ = useRef<string | null>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    if (askParam === "1") setOpen(true);
+    else setOpen(false);
+    if (askParam === "1" && qParam && handledQ.current !== qParam) {
+      handledQ.current = qParam;
+      void ask({ prompt: qParam });
+      replaceParams((params) => params.delete("q"));
+    }
+  }, [enabled, askParam, qParam, ask, replaceParams]);
+
+  // Ctrl/⌘ J toggles. Legacy pages dispatch "gestelit:admin-ai-open".
+  useEffect(() => {
+    if (!enabled) return;
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.key === "j" || event.key === "J") && (event.metaKey || event.ctrlKey)) {
+        event.preventDefault();
+        toggle();
+      }
+    };
+    const onLegacy = (event: Event) => {
+      const prompt = (event as CustomEvent<{ prompt?: string; label?: string }>).detail?.prompt;
+      if (prompt) void ask({ prompt, label: (event as CustomEvent<{ label?: string }>).detail?.label });
+      else openDock();
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("gestelit:admin-ai-open", onLegacy);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("gestelit:admin-ai-open", onLegacy);
+    };
+  }, [enabled, toggle, ask, openDock]);
+
+  const value = useMemo<DockContextValue>(() => ({
+    isOpen: enabled && open,
+    width,
+    open: openDock,
+    close,
+    toggle,
+    ask: (input, scope) => void ask(input, scope),
+    state,
+    title,
+    setTab,
+    newChat,
+    stop,
+    retry,
+    openConversation,
+    setWidth,
+    clearPrefill,
+  }), [enabled, open, width, openDock, close, toggle, ask, state, title, setTab, newChat, stop, retry, openConversation, setWidth, clearPrefill]);
+
+  return <DockContext.Provider value={value}>{children}</DockContext.Provider>;
+}
+
+/* ---------- The panel ---------- */
+
+const TABS: { id: DockTab; label: string }[] = [
+  { id: "chat", label: "שיחה" },
+  { id: "history", label: "היסטוריה" },
+  { id: "saved", label: "שמורים" },
+  { id: "memory", label: "זיכרון" },
+];
+
+/** "עבודות · באיחור · 3": the nav label + the page's filters + its row count. Never a slug or "מסך ניהול". */
+function useHeaderContext(title: string, pathname: string, answerScope: string | null) {
+  const context = useCurrentScreenContext(pathname);
+  if (answerScope) return answerScope;
+  const filters = Object.values((context.filters as Record<string, string> | undefined) ?? {}).filter(Boolean).slice(0, 2);
+  const rows = context.table?.rowCount ?? (context.counts as Record<string, number> | undefined)?.rows;
+  return [title || "כל הנתונים", ...filters, typeof rows === "number" ? String(rows) : null].filter(Boolean).join(" · ");
+}
+
+const DISCOVERY_KEY = "gestelit:dock:seen";
+
+/**
+ * The dock panel. `variant="docked"` (desktop, rendered by the shell at the end of the row) or `"sheet"` (phone,
+ * full screen). Reads everything from AssistantDockProvider.
+ */
+export function AssistantDock({ variant }: { variant: "docked" | "sheet" }) {
+  const dock = useContext(DockContext);
+  const pathname = usePathname() || "/admin";
+  const { user } = usePortal();
+  const composer = useRef<ComposerHandle>(null);
+  const resizing = useRef<{ startX: number; startWidth: number } | null>(null);
+  const [seenNote, setSeenNote] = useState<string | null>(null);
+  const state = dock?.state;
+  const lastScope = state?.conversation.messages.filter((turn) => turn.role === "assistant").at(-1)?.answer?.scope?.label ?? null;
+  const headerContext = useHeaderContext(dock?.title ?? "", pathname, lastScope);
+  const screenKey = activeNavKey(pathname);
+  const role = user?.portal_role ?? "admin";
+  const liveContext = useCurrentScreenContext(pathname);
+
+  const handleSend = useCallback((text: string) => dock?.ask({ prompt: text }), [dock]);
+
+  // Prefill ("טבלה של … לפי …"): the cursor goes into the first gap.
+  useEffect(() => {
+    if (!dock?.isOpen || state?.prefill == null) return;
+    const text = state.prefill;
+    const gap = text.indexOf("…");
+    composer.current?.setText(text, gap >= 0 ? gap : undefined);
+    dock.clearPrefill();
+  }, [dock, state?.prefill]);
+
+  // First open on a screen: one muted discovery line, remembered per user per screen.
+  useEffect(() => {
+    if (!dock?.isOpen || !screenKey) return;
+    const line = discoveryLine(screenKey, role);
+    if (!line) return;
+    const key = `${DISCOVERY_KEY}:${user?.id ?? "anon"}:${screenKey}`;
+    try {
+      if (window.localStorage.getItem(key)) return;
+      window.localStorage.setItem(key, "1");
+    } catch {
+      // ignore
+    }
+    queueMicrotask(() => setSeenNote(line));
+  }, [dock?.isOpen, screenKey, role, user?.id]);
+
+  useEffect(() => {
+    if (dock?.isOpen && variant === "sheet") {
+      const previous = document.body.style.overflow;
+      document.body.style.overflow = "hidden";
+      return () => {
+        document.body.style.overflow = previous;
+      };
+    }
+  }, [dock?.isOpen, variant]);
+
+  if (!dock || !dock.isOpen || !state) return null;
+
+  const chips = chipsForScreen(screenKey, {
+    role,
+    counts: (liveContext.counts as Record<string, number> | undefined) ?? {},
+    filters: (liveContext.filters as Record<string, string> | undefined) ?? {},
+  }).slice(0, 4);
+
+  const onResizeStart = (event: ReactPointerEvent<HTMLDivElement>) => {
+    resizing.current = { startX: event.clientX, startWidth: dock.width };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const onResizeMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!resizing.current) return;
+    // The dock sits on the left; its handle is on its right edge: dragging right widens it.
+    dock.setWidth(resizing.current.startWidth + (event.clientX - resizing.current.startX));
+  };
+  const onResizeEnd = () => {
+    resizing.current = null;
+  };
+
+  const empty = (
+    <div className="space-y-3">
+      {seenNote ? <p className="text-[13px] text-muted-foreground">{seenNote}</p> : null}
+      {chips.length ? (
+        <div className="flex flex-wrap gap-2">
+          {chips.map((chip) => (
+            <button key={chip.id} type="button" onClick={() => dock.ask({ prompt: chip.prompt || chip.label, label: chip.label })} className={cn(kit.askChip, tokens.focusRing)}>
+              <span aria-hidden className="text-primary">{chip.kind === "export" ? "⤓" : "✦"}</span>
+              {chip.label}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <p className="text-[13px] text-muted-foreground">שאלו על הנתונים במסך הזה או על כל העסק. תשובה עם טבלה יוצאת גם לאקסל.</p>
+      )}
+    </div>
+  );
+
+  const panel = (
+    <section
+      role={variant === "sheet" ? "dialog" : "complementary"}
+      aria-modal={variant === "sheet" ? true : undefined}
+      aria-label="שאלו את הנתונים"
+      dir="rtl"
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          dock.close();
+        }
+      }}
+      className={cn(
+        "flex flex-col bg-card text-foreground",
+        variant === "docked" ? "sticky top-0 h-dvh shrink-0 border-s" : "fixed inset-0 z-[60]",
+      )}
+      style={variant === "docked" ? { width: dock.width } : undefined}
+    >
+      {variant === "docked" ? (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="שינוי רוחב"
+          onPointerDown={onResizeStart}
+          onPointerMove={onResizeMove}
+          onPointerUp={onResizeEnd}
+          onPointerCancel={onResizeEnd}
+          className="absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize hover:bg-primary/20"
+        />
+      ) : null}
+      <header className="shrink-0 border-b px-4 pt-3">
+        <div className="flex items-start gap-2">
+          <div className="min-w-0 flex-1">
+            <h2 className="text-[15px] font-semibold"><span aria-hidden className="text-primary">✦</span> שאלו</h2>
+            <p className="truncate text-[12px] text-muted-foreground" title={headerContext}>{headerContext}</p>
+          </div>
+          <button type="button" onClick={dock.newChat} disabled={state.busy} className={cn("h-8 shrink-0 rounded-md px-2 text-[13px] text-primary hover:bg-sunken disabled:opacity-50", tokens.focusRing)}>+ שיחה חדשה</button>
+          <button type="button" onClick={dock.close} aria-label="סגירה" className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-md hover:bg-sunken", tokens.focusRing)}>
+            <X className="h-4 w-4" aria-hidden />
+          </button>
+        </div>
+        <div role="tablist" aria-label="שאלו" className="mt-2 flex gap-4">
+          {TABS.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={state.tab === tab.id}
+              onClick={() => dock.setTab(tab.id)}
+              className={cn("relative h-9 text-[13px]", state.tab === tab.id ? "font-semibold text-foreground" : "text-muted-foreground hover:text-foreground", tokens.focusRing)}
+            >
+              {tab.label}
+              {state.tab === tab.id ? <span aria-hidden className="absolute inset-x-0 -bottom-px h-0.5 rounded-full bg-primary" /> : null}
+            </button>
+          ))}
+        </div>
+      </header>
+      {state.tab === "chat" ? (
+        <>
+          <AssistantThread
+            turns={state.conversation.messages}
+            busy={state.busy}
+            startedAt={state.startedAt}
+            stages={state.stages}
+            error={state.error ? failureCopy(state.error.code) : null}
+            onRetry={state.error?.input.prompt ? dock.retry : undefined}
+            onAsk={(input) => dock.ask(input)}
+            onStop={dock.stop}
+            empty={empty}
+            pending={state.liveTables.length ? <AiTableArtifacts tables={state.liveTables} /> : null}
+          />
+          <AssistantComposer ref={composer} busy={state.busy} startedAt={state.startedAt} onSend={handleSend} onStop={dock.stop} large={variant === "sheet"} />
+        </>
+      ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {state.tab === "history" ? <AssistantHistory onOpen={dock.openConversation} screen={dock.title} /> : null}
+          {state.tab === "saved" ? <AssistantSaved onRun={(input) => dock.ask(input)} /> : null}
+          {state.tab === "memory" ? <AssistantMemory onNavigate={variant === "sheet" ? dock.close : undefined} /> : null}
+        </div>
+      )}
+    </section>
+  );
+
+  return variant === "sheet" ? createPortal(panel, document.body) : panel;
+}

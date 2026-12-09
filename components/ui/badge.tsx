@@ -4,17 +4,19 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@/lib/utils"
 
 const badgeVariants = cva(
-  "inline-flex items-center rounded-md border px-2.5 py-0.5 text-xs font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2",
+  "inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-full border px-2 text-[12px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring",
   {
     variants: {
       variant: {
-        default:
-          "border-transparent bg-primary text-primary-foreground shadow hover:bg-primary/80",
-        secondary:
-          "border-transparent bg-secondary text-secondary-foreground hover:bg-secondary/80",
-        destructive:
-          "border-transparent bg-destructive text-destructive-foreground shadow hover:bg-destructive/80",
-        outline: "text-foreground",
+        /** Neutral tint (no longer filled purple, spec §1.6). */
+        default: "border-transparent bg-sunken text-muted-foreground",
+        secondary: "border-transparent bg-sunken text-muted-foreground",
+        /** Red text on a red tint: never a filled red surface. */
+        destructive: "border-transparent bg-late-tint text-late",
+        outline: "border-border text-foreground",
+        late: "border-transparent bg-late-tint text-late",
+        due: "border-transparent bg-due-tint text-due",
+        ok: "border-transparent bg-ok-tint text-ok",
       },
     },
     defaultVariants: {

@@ -22,10 +22,21 @@ const recordFields = (line: string) => cells(line.includes("|")
   ? line.replace(/\*\*/g, "").replace(/\s+[—–]\s+(?=[^:—–|\n]{1,40}:)/g, " | ")
   : line);
 
+/** A real compact table for markdown pipe tables (fallback only: tools send rows through the table channel). */
+function PipeTable({ headers, rows }: { headers: string[]; rows: string[][] }) {
+  const numeric = headers.map((_, index) => rows.length > 0 && rows.every((row) => /^[-+]?[\d.,%₪\s]+$/.test((row[index] ?? "").replace(/\*\*/g, "").trim()) || !(row[index] ?? "").trim()));
+  return <div role="group" aria-label="נתוני ההשוואה" className="overflow-x-auto rounded-lg border bg-card">
+    <table className="w-full min-w-max border-collapse text-[13px] leading-5">
+      <thead className="bg-sunken"><tr className="border-b border-rule-strong">{headers.map((header, i) => <th key={i} scope="col" className={`h-8 whitespace-nowrap px-2.5 text-[12px] font-semibold text-muted-foreground ${numeric[i] ? "text-end" : "text-start"}`}><Inline text={header}/></th>)}</tr></thead>
+      <tbody className="divide-y divide-border">{rows.map((row, r) => <tr key={r} className="h-9">{headers.map((_, i) => <td key={i} className={`px-2.5 ${numeric[i] ? "whitespace-nowrap text-end num" : "max-w-[18rem] text-start"}`}><Inline text={row[i] ?? ""}/></td>)}</tr>)}</tbody>
+    </table>
+  </div>;
+}
+
 function RecordCard({ fields, headers }: { fields: string[]; headers?: string[] }) {
-  return <div className="min-w-0 rounded-xl border border-border bg-card p-3.5">
+  return <div className="min-w-0 rounded-lg border border-border bg-card px-3 py-2.5">
     {headers ? <dl className="grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2">{fields.map((field, i) => <div key={i} className="min-w-0"><dt className="text-xs text-muted-foreground"><Inline text={headers[i] ?? ""}/></dt><dd className="font-medium"><Inline text={field}/></dd></div>)}</dl> : <>
-      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 border-b border-border/60 pb-2"><span className="font-semibold text-primary"><Inline text={fields[0]}/></span><span className="font-medium"><Inline text={fields[1]}/></span></div>
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 border-b border-border/60 pb-2"><span className="font-semibold"><Inline text={fields[0]}/></span><span className="font-medium"><Inline text={fields[1]}/></span></div>
       <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2">{fields.slice(2).map((field, i) => {
         const colon = field.indexOf(":");
         return <div key={i} className="min-w-0">{colon >= 0 && <dt className="text-xs text-muted-foreground"><Inline text={field.slice(0, colon)}/></dt>}<dd className="font-medium"><Inline text={colon >= 0 ? field.slice(colon + 1).trim() : field}/></dd></div>;
@@ -46,7 +57,7 @@ export function AnswerText({ text }: { text: string }) {
       const headers = cells(line); i += 2;
       const rows: string[][] = [];
       while (i < lines.length && lines[i].includes("|") && lines[i].trim()) rows.push(cells(lines[i++]));
-      blocks.push(<div key={blocks.length} className="grid gap-2" role="group" aria-label="נתוני ההשוואה">{rows.map((row, index) => <RecordCard key={index} fields={row} headers={headers}/>)}</div>);
+      blocks.push(<PipeTable key={blocks.length} headers={headers} rows={rows}/>);
       continue;
     }
     if (recordFields(line).length >= 3) {
@@ -61,12 +72,12 @@ export function AnswerText({ text }: { text: string }) {
       const ordered = /^\d+[.)]/.test(line);
       while (i < lines.length && listLine.test(lines[i]) && recordFields(lines[i]).length < 3) rows.push(stripList(lines[i++]));
       const items = rows.map((row, index) => <li key={index} className="ps-1"><Inline text={row}/></li>);
-      blocks.push(ordered ? <ol key={blocks.length} className="list-decimal space-y-2 ps-5 marker:text-muted-foreground">{items}</ol> : <ul key={blocks.length} className="list-disc space-y-2 ps-5 marker:text-primary/60">{items}</ul>);
+      blocks.push(ordered ? <ol key={blocks.length} className="list-decimal space-y-2 ps-5 marker:text-muted-foreground">{items}</ol> : <ul key={blocks.length} className="list-disc space-y-2 ps-5 marker:text-ink-3">{items}</ul>);
       continue;
     }
     const paragraph = [line]; i++;
     while (i < lines.length && lines[i].trim() && !listLine.test(lines[i]) && !/^#{1,4}\s/.test(lines[i]) && recordFields(lines[i]).length < 3) paragraph.push(lines[i++]);
     blocks.push(<p key={blocks.length} className="whitespace-pre-wrap"><Inline text={paragraph.join("\n")}/></p>);
   }
-  return <div dir="rtl" className="min-w-0 space-y-4 text-start text-[14px] leading-[1.85] [overflow-wrap:anywhere]">{blocks}</div>;
+  return <div dir="rtl" className="min-w-0 space-y-3 text-start text-[14px] leading-6 [overflow-wrap:anywhere]">{blocks}</div>;
 }

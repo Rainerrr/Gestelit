@@ -66,6 +66,13 @@ const MAX_BACKOFF_MS = 30000;
 
 type NotificationProviderProps = {
   children: ReactNode;
+  /** false = no stream, no polling, no API calls (e.g. a purchasing user, who cannot read admin notifications). */
+  enabled?: boolean;
+  /**
+   * Legacy view-time scans (cleanup, due-jobs, maintenance POSTs). The portal shell passes false: opening a page
+   * never POSTs (admin UX spec R14). The scans belong in a cron.
+   */
+  sideEffects?: boolean;
 };
 
 const notificationTypeToVariant: Record<string, ToastVariant> = {
@@ -88,10 +95,10 @@ type StreamEvent =
   | { type: "delete"; notificationId: string }
   | { type: "error"; message: string };
 
-export const NotificationProvider = ({ children }: NotificationProviderProps) => {
+export const NotificationProvider = ({ children, enabled = true, sideEffects = true }: NotificationProviderProps) => {
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [toasts, setToasts] = useState<ToastNotification[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(enabled);
   const [portalMounted, setPortalMounted] = useState(false);
   const mountedRef = useRef(true);
   const lastCleanupRef = useRef<string | null>(null);
@@ -274,6 +281,11 @@ export const NotificationProvider = ({ children }: NotificationProviderProps) =>
   // Main connection effect
   useEffect(() => {
     mountedRef.current = true;
+    if (!enabled) {
+      return () => {
+        mountedRef.current = false;
+      };
+    }
     connect();
 
     return () => {
@@ -288,19 +300,21 @@ export const NotificationProvider = ({ children }: NotificationProviderProps) =>
       }
       stopPolling();
     };
-  }, [connect, stopPolling]);
+  }, [connect, stopPolling, enabled]);
 
   // Daily cleanup - run once per day on mount
   useEffect(() => {
+    if (!enabled || !sideEffects) return;
     const today = new Date().toISOString().slice(0, 10);
     if (lastCleanupRef.current !== today) {
       lastCleanupRef.current = today;
       void cleanupNotificationsAdminApi().catch(() => {});
     }
-  }, []);
+  }, [enabled, sideEffects]);
 
   // Check due jobs and maintenance periodically
   useEffect(() => {
+    if (!enabled || !sideEffects) return;
     void checkDueJobsAdminApi().catch(() => {});
     void triggerMaintenanceCheckApi().catch(() => {});
 
@@ -310,7 +324,7 @@ export const NotificationProvider = ({ children }: NotificationProviderProps) =>
     }, DUE_JOBS_CHECK_INTERVAL);
 
     return () => clearInterval(interval);
-  }, []);
+  }, [enabled, sideEffects]);
 
   const markAsRead = useCallback(async (id: string) => {
     setNotifications((prev) =>
@@ -385,59 +399,26 @@ export const NotificationProvider = ({ children }: NotificationProviderProps) =>
   );
 };
 
-const variantStyles: Record<ToastVariant, { bg: string; text: string; border: string; icon: string }> = {
-  success: {
-    bg: "bg-emerald-950/90",
-    text: "text-emerald-100",
-    border: "border-emerald-500/50",
-    icon: "✓",
-  },
-  error: {
-    bg: "bg-red-950/90",
-    text: "text-red-100",
-    border: "border-red-500/50",
-    icon: "✕",
-  },
-  warning: {
-    bg: "bg-yellow-950/90",
-    text: "text-yellow-100",
-    border: "border-yellow-500/50",
-    icon: "⚠",
-  },
-  info: {
-    bg: "bg-blue-950/90",
-    text: "text-blue-100",
-    border: "border-blue-500/50",
-    icon: "ℹ",
-  },
+/** Toast tone: a dot + word colour only; the surface stays neutral (spec R3, §1.4 shadow-float). */
+const variantDot: Record<ToastVariant, string> = {
+  success: "bg-ok",
+  error: "bg-late",
+  warning: "bg-due",
+  info: "bg-ink-3",
 };
 
-const iconBgStyles: Record<ToastVariant, string> = {
-  success: "bg-emerald-500/20 text-emerald-300",
-  error: "bg-red-500/20 text-red-300",
-  warning: "bg-yellow-500/20 text-yellow-300",
-  info: "bg-blue-500/20 text-blue-300",
-};
-
-const ToastItem = ({ toast }: { toast: ToastNotification }) => {
-  const style = variantStyles[toast.variant];
-  const iconBg = iconBgStyles[toast.variant];
-
-  return (
-    <div
-      className={`pointer-events-auto w-full rounded-xl border-2 px-4 py-4 shadow-2xl backdrop-blur-md ${style.bg} ${style.border} ${style.text} ${
-        toast.exiting ? "animate-toast-out" : "animate-toast-in"
-      }`}
-    >
-      <div className="flex items-start gap-3">
-        <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-base font-bold ${iconBg}`}>
-          {style.icon}
-        </div>
-        <div className="flex-1 min-w-0">
-          <div className="text-sm font-bold leading-tight">{toast.title}</div>
-          <div className="mt-1 text-sm opacity-80 leading-snug line-clamp-2">{toast.message}</div>
-        </div>
+const ToastItem = ({ toast }: { toast: ToastNotification }) => (
+  <div
+    className={`pointer-events-auto w-full rounded-lg border bg-popover px-4 py-3 text-popover-foreground shadow-float ${
+      toast.exiting ? "animate-toast-out" : "animate-toast-in"
+    }`}
+  >
+    <div className="flex items-start gap-2.5">
+      <span aria-hidden className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${variantDot[toast.variant]}`} />
+      <div className="min-w-0 flex-1">
+        <div className="text-[14px] font-semibold leading-5">{toast.title}</div>
+        <div className="mt-0.5 line-clamp-2 text-[13px] leading-5 text-muted-foreground">{toast.message}</div>
       </div>
     </div>
-  );
-};
+  </div>
+);

@@ -27,7 +27,7 @@ const formatDate = (value: string) =>
 const StatusDot = ({ tone }: { tone: "ok" | "wait" | "off" }) => (
   <span
     aria-hidden
-    className={`inline-block h-2 w-2 rounded-full ${tone === "ok" ? "bg-emerald-600" : tone === "wait" ? "bg-amber-500" : "bg-muted-foreground/50"}`}
+    className={`inline-block h-2 w-2 rounded-full ${tone === "ok" ? "bg-ok" : tone === "wait" ? "bg-due" : "bg-ink-3"}`}
   />
 );
 
@@ -111,10 +111,15 @@ export const WhatsAppLinkSection = () => {
   // to the server console), so the flow can be checked locally.
   const canLink = enabled || process.env.NODE_ENV !== "production";
 
+  // Admin spec §5.24: in production the card is hidden while the service is off (unless a number is already
+  // linked). Outside production it stays, so the flow can be tested before the service is switched on.
+  if (link === null && !loadFailed) return null;
+  if (!enabled && link?.state !== "linked" && process.env.NODE_ENV === "production") return null;
+
   return (
-    <section className="space-y-4 rounded-xl border bg-card p-5" aria-labelledby="whatsapp-heading">
+    <section className="space-y-4 border-t pt-6" aria-labelledby="whatsapp-heading">
       <div className="space-y-1">
-        <h2 id="whatsapp-heading" className="text-lg font-semibold">
+        <h2 id="whatsapp-heading" className="text-[15px] font-semibold">
           וואטסאפ
         </h2>
         <p className="text-sm text-muted-foreground">
@@ -123,7 +128,7 @@ export const WhatsAppLinkSection = () => {
       </div>
 
       {loadFailed && (
-        <p role="alert" className="text-sm text-red-700">
+        <p role="alert" className="text-sm text-late">
           לא ניתן לטעון את מצב החיבור כרגע.
         </p>
       )}
@@ -200,7 +205,7 @@ export const WhatsAppLinkSection = () => {
 
       {notice && <p className="text-sm text-muted-foreground">{notice}</p>}
       {message && (
-        <p role="alert" className="text-sm text-red-700">
+        <p role="alert" className="text-sm text-late">
           {message}
         </p>
       )}

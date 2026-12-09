@@ -4,13 +4,14 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@/lib/utils"
 
 const alertVariants = cva(
-  "relative w-full rounded-lg border px-4 py-3 text-sm [&>svg+div]:translate-y-[-3px] [&>svg]:absolute [&>svg]:left-4 [&>svg]:top-4 [&>svg]:text-foreground [&>svg~*]:pl-7",
+  "relative w-full text-[13px] leading-5 [&>svg]:absolute [&>svg]:right-0 [&>svg]:top-0.5 [&>svg]:h-4 [&>svg]:w-4 [&>svg~*]:pr-6",
   {
     variants: {
+      /** One footnote line, text tone only: no filled box (spec §1.6). */
       variant: {
-        default: "bg-background text-foreground",
-        destructive:
-          "border-destructive/50 text-destructive dark:border-destructive [&>svg]:text-destructive",
+        default: "text-muted-foreground [&>svg]:text-ink-3",
+        warning: "text-due [&>svg]:text-due",
+        destructive: "text-late [&>svg]:text-late",
       },
     },
     defaultVariants: {

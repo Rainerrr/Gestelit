@@ -2,8 +2,8 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { AiTableArtifactView, formatTableCell } from "@/components/ai/table-artifact";
-import { AssistantChat } from "@/components/ai/assistant-chat";
+import { AiTableArtifactView, formatAiCell } from "@/components/ai/table-artifact";
+import { AssistantAnswerView } from "@/components/ai/assistant-answer";
 import type { AiTableArtifact } from "@/lib/ai/tables/types";
 
 beforeEach(() => {
@@ -35,7 +35,9 @@ describe("AI table artifact", () => {
     const grid = screen.getByRole("table");
     expect(within(grid).getByText("גימור *")).toBeTruthy();
     expect(within(grid).getByText("10.2.2026")).toBeTruthy();
-    expect(screen.getByText("מוצגות 2 מתוך 120 שורות; הקובץ כולל את כולן.")).toBeTruthy();
+    expect(screen.getByText("מוצגות 2 מתוך 120 · הקובץ כולל את כולן")).toBeTruthy();
+    // Admin tables open full-width (P7 page); the filled Excel button is the only filled button.
+    expect(screen.getByRole("link", { name: "⤢ פתיחה כטבלה" }).getAttribute("href")).toBe(`/admin/ask/table/${table.id}`);
   });
   it("hides the download once the stored spec expired", () => {
     render(<AiTableArtifactView table={table} now={Date.parse("2026-12-11T00:00:00Z")} />);
@@ -43,14 +45,20 @@ describe("AI table artifact", () => {
     expect(screen.getByText(/הקישור פג/)).toBeTruthy();
   });
   it("formats missing values as a dash, never as 0", () => {
-    expect(formatTableCell({ type: "number" }, null)).toBe("—");
-    expect(formatTableCell({ type: "number" }, 0)).toBe("0");
+    expect(formatAiCell({ type: "number" }, null)).toBe("—");
+    expect(formatAiCell({ type: "number" }, 0)).toBe("0");
   });
-  it("shows tables under an assistant answer", async () => {
-    const request = vi.fn(async () => ({ answer: "בניתי טבלה", tables: [{ ...table, expiresAt: undefined }] }));
-    render(<AssistantChat title="עוזר" screen="רכש" context={{}} prompts={[]} embedded request={request} />);
-    fireEvent.change(screen.getByRole("textbox", { name: "הודעה לעוזר" }), { target: { value: "כל הרכש של למינציה" } });
-    fireEvent.click(screen.getByRole("button", { name: "שליחת הודעה" }));
-    expect(await screen.findByRole("link", { name: "הורדה ל-Excel" })).toBeTruthy();
+  it("renders the table before the prose of an answer (rows first, A3)", () => {
+    const { container } = render(<AssistantAnswerView answer={{ answer: "בניתי טבלה של רכש למינציה", tables: [{ ...table, expiresAt: undefined }] }} />);
+    expect(screen.getByRole("link", { name: "הורדה ל-Excel" })).toBeTruthy();
+    const html = container.innerHTML;
+    expect(html.indexOf("<table")).toBeLessThan(html.indexOf("בניתי טבלה"));
+  });
+  it("shows the headline first and the follow-ups as chips when the new contract is present", () => {
+    const ask = vi.fn();
+    const { container } = render(<AssistantAnswerView answer={{ answer: "", headline: "12 שורות · 36,440 ₪", followups: ["לפי ספק"] }} onAsk={ask} />);
+    expect(container.querySelector("p")?.textContent).toBe("12 שורות · 36,440 ₪");
+    fireEvent.click(screen.getByRole("button", { name: /לפי ספק/ }));
+    expect(ask).toHaveBeenCalledWith({ prompt: "לפי ספק", label: "לפי ספק" });
   });
 });
