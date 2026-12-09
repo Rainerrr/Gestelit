@@ -34,6 +34,24 @@ const BINA_TABLES = {
 
 type BinaTableName = keyof typeof BINA_TABLES;
 
+/** Source tables of the persisted procurement lines (mart_procurement_invoice_lines_mat, B6). */
+const PROCUREMENT_LINE_TABLES = new Set<string>(["HeshSapakRashi", "HeshSapakNigrar"]);
+
+/**
+ * Rebuilds the persisted procurement invoice lines after a sync changed their source rows. A failed
+ * refresh never fails the sync (the BINA rows are stored); the screen keeps the previous lines until the
+ * next successful refresh, and the error is returned and logged.
+ */
+async function refreshProcurementLines(supabase: ReturnType<typeof createServiceSupabase>) {
+  const { data, error } = await supabase.rpc("refresh_procurement_invoice_lines");
+  clearMemoryCache("bina:procurement");
+  if (error) {
+    console.error("[bina-sync] refresh_procurement_invoice_lines failed", error.message);
+    return { ok: false as const, error: error.message };
+  }
+  return { ok: true as const, ...(data as Record<string, unknown>) };
+}
+
 interface BinaRow {
   bina_id: string;
   data: Record<string, unknown>;
@@ -246,6 +264,7 @@ export async function POST(request: Request) {
   let sentCount = 0;
   let upsertedCount = 0;
   let failedCount = 0;
+  let procurementLinesChanged = false;
 
   for (const [tableName, rows] of Object.entries(payload.tables)) {
     const supabaseTable = BINA_TABLES[tableName as BinaTableName];
@@ -280,6 +299,7 @@ export async function POST(request: Request) {
     });
     // Invalidate even after partial success: the committed prefix is real data.
     if (changed > 0) clearMemoryCache("bina:");
+    if (changed > 0 && PROCUREMENT_LINE_TABLES.has(tableName)) procurementLinesChanged = true;
     const counts = { changed, unchanged: upserted - changed };
 
     if (error) {
@@ -315,6 +335,8 @@ export async function POST(request: Request) {
   }
 
   clearMemoryCache("bina:sync-status");
+  // Also after a partial sync: the committed prefix is real data.
+  const procurementRefresh = procurementLinesChanged ? await refreshProcurementLines(supabase) : null;
   const hasUpsertErrors = Object.values(results).some((result) => result.error);
   if (hasUpsertErrors) {
     await finishSyncRun(supabase, runId, {
@@ -327,7 +349,7 @@ export async function POST(request: Request) {
       error: "BINA_PARTIAL_SYNC_REJECTED",
     });
     return NextResponse.json(
-      { ok: false, error: "BINA_PARTIAL_SYNC_REJECTED", results },
+      { ok: false, error: "BINA_PARTIAL_SYNC_REJECTED", results, procurementRefresh },
       { status: 500 },
     );
   }
@@ -365,7 +387,7 @@ export async function POST(request: Request) {
   });
 
   return NextResponse.json(
-    { ok: true, results },
+    { ok: true, results, procurementRefresh },
     { status: 200 },
   );
 }
