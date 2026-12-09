@@ -29,6 +29,7 @@ import {
 import { openMemoryTurn, memoryToolsForChat, MEMORY_SOURCE } from "@/lib/ai/memory/chat-hooks"; // AI memory (p6)
 import type { MemorySource } from "@/lib/ai/memory/core";
 import { BINA_OPERATIONAL_START } from "@/lib/bina/operational-scope";
+import { CUSTOMER_DEBT_CAVEAT_HE } from "@/lib/ai/finance-caveats";
 
 export type AiChatRequest = {
   message: string;
@@ -317,6 +318,7 @@ export async function runBinaAiChat(
     "SOURCE NOT SYNCED: when the requested source is not synced (for example הזמנות רכש), say so in one line, then still fetch and show the closest available figures (בקשת רכש, תעודת קליטה or חשבונית ספק), clearly labelled as that grain.",
     "PLANNING REFUSAL, THEN FACTS: after declining to plan, give at most a few concise non-planning facts that help (due dates, released status, open quantities) without ranking or ordering them.",
     "MISSING VALUES: write a missing value as חסר or לא ידוע, never as 0.",
+    `CUSTOMER DEBT: customer open debt, overdue amounts and debt age are estimates from BINA's Shulam (paid) flag; receipts are recorded only in Hashavshevet and are not synced, so they likely overstate. Never present them as firm customer receivables, and add: ${CUSTOMER_DEBT_CAVEAT_HE}. Supplier balances come from BINA's debts table and are not affected.`,
     // Personal memory rules (p6-ai-memory) are appended after this list by openMemoryTurn (memory.rules).
     "SCREEN CONTEXT IS A HINT: use the screen context (tab, filters, selected entity) ONLY when the question refers to it (this, here, במסך, הזה, כאן, current filter) or is ambiguous without it. A general question (e.g. כמה למינציה קנינו השנה) covers all data the account may see and must NOT inherit the screen's date range, search or selection; state the range you used instead.",
     "Resolve 'this job', 'this customer', 'this station' and 'this period' from selectedEntity and filters; verify IDs with tools. Explicit user requests override screen defaults. If the entity is ambiguous, ask a focused question rather than running a company-wide query.",

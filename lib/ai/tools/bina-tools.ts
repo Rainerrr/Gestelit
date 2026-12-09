@@ -34,6 +34,7 @@ import { aiToolExtensions, findAiToolExtension } from "@/lib/ai/tools/registry";
 import { PROCUREMENT_GRAIN_LABELS } from "@/lib/ai/tools/procurement-tools";
 import type { SupplierRole } from "@/lib/procurement/supplier-roles";
 import { sanitizeToolText } from "@/lib/ai/safety";
+import { CUSTOMER_DEBT_CAVEAT_HE, CUSTOMER_DEBT_NOTE } from "@/lib/ai/finance-caveats";
 
 export type AiToolResult = {
   name: string;
@@ -443,7 +444,7 @@ export const aiToolDefinitions = [
   {
     type: "function" as const,
     name: "get_open_debts",
-    description: "Get finance rows including open supplier debts and invoices.",
+    description: `Get open finance rows: customer invoices not marked paid and open supplier debts. ${CUSTOMER_DEBT_NOTE}`,
     parameters: {
       type: "object",
       properties: {
@@ -470,7 +471,7 @@ export const aiToolDefinitions = [
   {
     type: "function" as const,
     name: "get_sales_invoice_summary",
-    description: "Get BINA customer invoice/sales summary rows.",
+    description: `Get BINA customer invoice/sales summary rows. paid_flag (Shulam) is not a reliable receipt record: ${CUSTOMER_DEBT_NOTE}`,
     parameters: {
       type: "object",
       properties: {
@@ -740,6 +741,7 @@ export async function runAiTool(name: string, args: ToolArgs): Promise<AiToolRes
           openPurchase,
           overdueSuppliers,
           openFinance,
+          ...(openFinance.some((row) => row.kind === "customer_invoice") ? { customerDebtCaveat: CUSTOMER_DEBT_CAVEAT_HE } : {}),
           openDeliveries,
           linkedRiskSignals: {
             purchasingTouchingRiskyOrders: linkedPurchasing,
@@ -1083,7 +1085,8 @@ export async function runAiTool(name: string, args: ToolArgs): Promise<AiToolRes
     }
     case "get_open_debts": {
       const { rows } = await fetchBinaFinance({ search: stringArg(args, "search"), limit, openOnly: true });
-      return rowsResult(name, rows, ["mart_bina_finance_transactions"]);
+      const result = rowsResult(name, rows, ["mart_bina_finance_transactions"]);
+      return { ...result, data: { rows: result.data, customerDebtCaveat: CUSTOMER_DEBT_CAVEAT_HE, interpretation: CUSTOMER_DEBT_NOTE } };
     }
     case "get_delivery_status": {
       const deliveryState = stringArg(args, "delivery_state");
