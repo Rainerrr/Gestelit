@@ -327,16 +327,28 @@ export function AssistantDockProvider({ children, enabled = true }: { children: 
   const askParam = searchParams?.get("ask");
   const qParam = searchParams?.get("q");
   const handledQ = useRef<string | null>(null);
+  const askRef = useRef(ask);
+  const replaceRef = useRef(replaceParams);
+  useEffect(() => {
+    askRef.current = ask;
+    replaceRef.current = replaceParams;
+  });
+  // Only a change of ?ask opens or closes the dock: navigating to another page (whose URL has no ?ask) keeps it
+  // as it was, so a conversation survives moving between screens.
+  const previousAsk = useRef<{ ask: string | null; path: string } | null>(null);
   useEffect(() => {
     if (!enabled) return;
-    if (askParam === "1") setOpen(true);
-    else setOpen(false);
-    if (askParam === "1" && qParam && handledQ.current !== qParam) {
-      handledQ.current = qParam;
-      void ask({ prompt: qParam });
-      replaceParams((params) => params.delete("q"));
-    }
-  }, [enabled, askParam, qParam, ask, replaceParams]);
+    const before = previousAsk.current;
+    previousAsk.current = { ask: askParam ?? null, path: pathname };
+    if (askParam === "1" && before?.ask !== "1") setOpen(true);
+    else if (askParam !== "1" && before?.ask === "1" && before.path === pathname) setOpen(false);
+  }, [enabled, askParam, pathname]);
+  useEffect(() => {
+    if (!enabled || askParam !== "1" || !qParam || handledQ.current === qParam) return;
+    handledQ.current = qParam;
+    void askRef.current({ prompt: qParam });
+    replaceRef.current((params) => params.delete("q"));
+  }, [enabled, askParam, qParam]);
 
   // Ctrl/⌘ J toggles. Legacy pages dispatch "gestelit:admin-ai-open".
   useEffect(() => {
