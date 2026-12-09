@@ -4,6 +4,7 @@ import { createServiceSupabase } from "@/lib/supabase/client";
 import { compactDate } from "@/lib/calendar";
 import { resolveProcurementRange } from "@/lib/procurement/range";
 import { parseSupplierRoleFilter, type SupplierRole } from "@/lib/procurement/supplier-roles";
+import { isLatinOnlyQuery, qwertyToHebrew } from "@/lib/search/hebrew";
 function validProcurementRange(from: string, to: string) {
   return Boolean(compactDate(from) && compactDate(to) && from <= to && Date.parse(to) - Date.parse(from) <= 3660 * 86400000);
 }
@@ -19,13 +20,26 @@ export async function fetchProcurementAnalysis(
   const search = (input.search ?? "").trim().slice(0, 150);
   // Shared by the admin screen and AI; no user-scoped sales data is cached here.
   return cachedFor(`bina:procurement:${JSON.stringify([from, to, search, supplierCode ?? null, supplierRole ?? null])}`, 60_000, async () => {
-    const { data, error } = await createServiceSupabase().rpc("get_procurement_analysis", {
-      date_from: from, date_to: to, search_text: search,
-      filter_supplier_code: supplierCode ?? null, filter_supplier_role: supplierRole ?? null,
-    }).abortSignal(AbortSignal.timeout(20000));
-    if (error || !data) throw Error("PROCUREMENT_UNAVAILABLE");
+    const run = async (searchText: string) => {
+      const { data, error } = await createServiceSupabase().rpc("get_procurement_analysis", {
+        date_from: from, date_to: to, search_text: searchText,
+        filter_supplier_code: supplierCode ?? null, filter_supplier_role: supplierRole ?? null,
+      }).abortSignal(AbortSignal.timeout(20000));
+      if (error || !data) throw Error("PROCUREMENT_UNAVAILABLE");
+      return data;
+    };
+    const matchedLines = (result: unknown) => Number((result as { coverage?: { matchedInvoiceLines?: number } }).coverage?.matchedInvoiceLines ?? 0);
+    // The SQL search is Hebrew-tolerant already (spelling variants, as a fallback when nothing matches plainly).
+    // A Latin-only search that matched nothing is retried as Hebrew typed on an English keyboard ("ndhr" → "גיר").
+    let data = await run(search);
+    let keyboardLayoutSearch: string | null = null;
+    if (search && isLatinOnlyQuery(search) && matchedLines(data) === 0) {
+      const mapped = qwertyToHebrew(search);
+      const retry = await run(mapped);
+      if (matchedLines(retry) > 0) { data = retry; keyboardLayoutSearch = mapped; }
+    }
     return Object.assign(describeRowTimestamps(data), {
-      appliedFilters: { from, to, search, ...(supplierCode ? { supplierCode } : {}), ...(supplierRole ? { supplierRole } : {}) },
+      appliedFilters: { from, to, search, ...(keyboardLayoutSearch ? { keyboardLayoutSearch } : {}), ...(supplierCode ? { supplierCode } : {}), ...(supplierRole ? { supplierRole } : {}) },
       range,
       countScope: "sourceRows and all coverage counts apply ONLY to appliedFilters. A specific item/supplier search is not a total for the whole screen or company.",
       lineCountMeaning: "coverage.matchedInvoiceLines is the count BEFORE annotation exclusion. sourceRows is the included purchase count AFTER exclusion. matchedInvoiceLines = sourceRows + coverage.excludedNonFinancialLines. This expected difference is NOT a discrepancy, sync gap or lost purchases.",

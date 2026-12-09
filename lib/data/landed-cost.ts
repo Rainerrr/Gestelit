@@ -1,17 +1,25 @@
 import { createServiceSupabase } from "@/lib/supabase/client";
+import { isLatinOnlyQuery, qwertyToHebrew } from "@/lib/search/hebrew";
 import type { CostLine, ImportFileInput, LandedDefaults, validateLandedDefault } from "@/lib/landed-cost/calculator";
 export * from "@/lib/landed-cost/calculator";
 
 export async function fetchLandedCosts(input: { fileId?: string | null; search?: string } = {}) {
   const fileId = input.fileId && /^[0-9a-f-]{36}$/i.test(input.fileId) ? input.fileId : null;
   if (input.fileId && !fileId) throw Error("INVALID_IMPORT_FILE");
-  const { data, error } = await createServiceSupabase()
-    .rpc("get_landed_costs", {
-      file_id: fileId,
-      search_text: (input.search ?? "").trim().slice(0, 100),
-    })
-    .abortSignal(AbortSignal.timeout(20000));
-  if (error || !data) throw Error("LANDED_COST_UNAVAILABLE");
+  const search = (input.search ?? "").trim().slice(0, 100);
+  const run = async (searchText: string) => {
+    const { data, error } = await createServiceSupabase()
+      .rpc("get_landed_costs", { file_id: fileId, search_text: searchText })
+      .abortSignal(AbortSignal.timeout(20000));
+    if (error || !data) throw Error("LANDED_COST_UNAVAILABLE");
+    return data as { files?: unknown[] };
+  };
+  // The SQL search is Hebrew-tolerant; a Latin-only search with no file is retried as wrong-keyboard Hebrew.
+  let data = await run(search);
+  if (search && isLatinOnlyQuery(search) && !(data.files?.length)) {
+    const retry = await run(qwertyToHebrew(search));
+    if (retry.files?.length) data = retry;
+  }
   return data as {
     files: Array<Record<string, unknown>>;
     lines: Array<Record<string, unknown>>;
