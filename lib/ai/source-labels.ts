@@ -35,8 +35,8 @@ export const AI_SOURCE_LABELS: Record<string, string> = {
   sessions: "משמרות עבודה",
   stations: "תחנות ותחזוקה",
   // Finance, sales and deliveries
-  mart_bina_finance: "חשבוניות וחובות (BINA)",
-  mart_bina_finance_transactions: "תנועות כספיות (BINA)",
+  mart_bina_finance: "חשבוניות וחובות (BINA; חוב לקוחות משוער לפי סימון שולם)",
+  mart_bina_finance_transactions: "תנועות כספיות (BINA; חוב לקוחות משוער לפי סימון שולם)",
   mart_bina_finance_summary_by_currency_confidence: "סיכום כספי לפי מטבע",
   mart_bina_sales_status: "חשבוניות לקוח (BINA)",
   mart_bina_delivery_status: "תעודות משלוח (BINA)",

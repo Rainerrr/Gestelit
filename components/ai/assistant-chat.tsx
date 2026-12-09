@@ -11,6 +11,8 @@ import { AnswerText, BidiText } from "./answer-text";
 import { hebrewTimestamp } from "@/lib/format/hebrew";
 import { copyTextToClipboard } from "@/lib/utils/copy-to-clipboard";
 import { aiSourceLabel } from "@/lib/ai/source-labels";
+import { AiTableArtifacts } from "./table-artifact";
+import type { AiTableArtifact } from "@/lib/ai/tables/types";
 
 export type AssistantAnswer = {
   answer: string;
@@ -22,6 +24,8 @@ export type AssistantAnswer = {
   suggestedNextAction?: string | null;
   suggestedQuestions?: string[];
   couldNotVerify?: string[];
+  /** Tables built from the database this turn (B5 / A5), each with an Excel download. */
+  tables?: AiTableArtifact[];
 };
 export type AssistantTurn = { role: "user" | "assistant"; content: string; answer?: AssistantAnswer };
 export type AssistantConversation = { id: string; label: string; sessionId?: string; messages: AssistantTurn[] };
@@ -61,6 +65,7 @@ function AnswerDetails({ answer, ask, disabled }: { answer: AssistantAnswer; ask
   const [copied, setCopied] = useState(false);
   const freshness = dateLabel(answer.freshness);
   return <>
+    <AiTableArtifacts tables={answer.tables} />
     {answer.suggestedNextAction && <div className="mt-4 rounded-xl border border-primary/15 bg-primary/5 px-3 py-2.5"><p className="mb-1 text-[11px] font-semibold text-primary">הצעד הבא</p><AnswerText text={answer.suggestedNextAction} /></div>}
     {(answer.couldNotVerify ?? []).length > 0 && <div className="mt-3 space-y-1 rounded-xl border border-amber-500/15 bg-amber-500/5 p-3 text-xs leading-5 text-muted-foreground"><p className="font-medium text-foreground">גבולות המידע</p>{answer.couldNotVerify!.map((item, i) => <p key={i}><BidiText text={item}/></p>)}</div>}
     <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">

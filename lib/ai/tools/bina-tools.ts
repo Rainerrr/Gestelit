@@ -30,10 +30,12 @@ import {
   fetchBinaWorkOrders,
 } from "@/lib/data/bina";
 import { fetchAvailableMetrics } from "@/lib/ai/semantic-catalog";
-import { aiToolExtensions, findAiToolExtension } from "@/lib/ai/tools/registry";
+import { aiToolExtensions, findAiToolExtension, type AiToolContext } from "@/lib/ai/tools/registry";
+import type { AiTableArtifact } from "@/lib/ai/tables/types";
 import { PROCUREMENT_GRAIN_LABELS } from "@/lib/ai/tools/procurement-tools";
 import type { SupplierRole } from "@/lib/procurement/supplier-roles";
 import { sanitizeToolText } from "@/lib/ai/safety";
+import { CUSTOMER_DEBT_CAVEAT_HE, CUSTOMER_DEBT_NOTE } from "@/lib/ai/finance-caveats";
 
 export type AiToolResult = {
   name: string;
@@ -42,6 +44,8 @@ export type AiToolResult = {
   sources: string[];
   citations?: AiToolCitation[];
   freshness?: string | null;
+  /** A table for the browser (B5). Never sent to the model; the orchestrator strips it. */
+  table?: AiTableArtifact;
 };
 
 export type AiToolCitation = {
@@ -443,7 +447,7 @@ export const aiToolDefinitions = [
   {
     type: "function" as const,
     name: "get_open_debts",
-    description: "Get finance rows including open supplier debts and invoices.",
+    description: `Get open finance rows: customer invoices not marked paid and open supplier debts. ${CUSTOMER_DEBT_NOTE}`,
     parameters: {
       type: "object",
       properties: {
@@ -470,7 +474,7 @@ export const aiToolDefinitions = [
   {
     type: "function" as const,
     name: "get_sales_invoice_summary",
-    description: "Get BINA customer invoice/sales summary rows.",
+    description: `Get BINA customer invoice/sales summary rows. paid_flag (Shulam) is not a reliable receipt record: ${CUSTOMER_DEBT_NOTE}`,
     parameters: {
       type: "object",
       properties: {
@@ -576,9 +580,9 @@ export const aiToolDefinitions = [
   ...aiToolExtensions.map((tool) => tool.definition),
 ];
 
-export async function runAiTool(name: string, args: ToolArgs): Promise<AiToolResult> {
+export async function runAiTool(name: string, args: ToolArgs, context?: AiToolContext): Promise<AiToolResult> {
   const extension = findAiToolExtension(name);
-  if (extension) return extension.run(args);
+  if (extension) return extension.run(args, context);
   const limit = Math.max(1, Math.min(Math.floor(numberArg(args, "limit", 20)), Number(process.env.AI_MAX_ROWS ?? 50)));
 
   switch (name) {
@@ -740,6 +744,7 @@ export async function runAiTool(name: string, args: ToolArgs): Promise<AiToolRes
           openPurchase,
           overdueSuppliers,
           openFinance,
+          ...(openFinance.some((row) => row.kind === "customer_invoice") ? { customerDebtCaveat: CUSTOMER_DEBT_CAVEAT_HE } : {}),
           openDeliveries,
           linkedRiskSignals: {
             purchasingTouchingRiskyOrders: linkedPurchasing,
@@ -1083,7 +1088,8 @@ export async function runAiTool(name: string, args: ToolArgs): Promise<AiToolRes
     }
     case "get_open_debts": {
       const { rows } = await fetchBinaFinance({ search: stringArg(args, "search"), limit, openOnly: true });
-      return rowsResult(name, rows, ["mart_bina_finance_transactions"]);
+      const result = rowsResult(name, rows, ["mart_bina_finance_transactions"]);
+      return { ...result, data: { rows: result.data, customerDebtCaveat: CUSTOMER_DEBT_CAVEAT_HE, interpretation: CUSTOMER_DEBT_NOTE } };
     }
     case "get_delivery_status": {
       const deliveryState = stringArg(args, "delivery_state");

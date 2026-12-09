@@ -1,4 +1,5 @@
 import type { AiToolResult } from "@/lib/ai/tools/bina-tools";
+import { purchaseTableTool } from "@/lib/ai/tools/purchase-table-tool";
 import { procurementAiTools } from "@/lib/ai/tools/procurement-tools";
 import {
   procurementExtraToolDefinitions,
@@ -21,9 +22,11 @@ export type AiToolDefinition = {
   description: string;
   parameters: Record<string, unknown>;
 };
+/** Server-side facts about the caller; never supplied by the model. */
+export type AiToolContext = { identity?: string; signal?: AbortSignal };
 export type AiToolExtension = {
   definition: AiToolDefinition;
-  run: (args: Record<string, unknown>) => Promise<AiToolResult>;
+  run: (args: Record<string, unknown>, context?: AiToolContext) => Promise<AiToolResult>;
 };
 
 export const aiToolExtensions: AiToolExtension[] = [
@@ -33,6 +36,8 @@ export const aiToolExtensions: AiToolExtension[] = [
     definition,
     run: (args: Record<string, unknown>) => runProcurementExtraTool(definition.name, args),
   })),
+  // m9-ai-export (B5): purchase-line table with an Excel download.
+  purchaseTableTool,
 ];
 
 export function findAiToolExtension(name: string) {
