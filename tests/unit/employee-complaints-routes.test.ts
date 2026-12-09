@@ -63,7 +63,13 @@ const post = (body: unknown, headers: Record<string, string> = {}) =>
   POST(
     new Request("http://localhost:3000/api/complaints", {
       method: "POST",
-      headers: { "content-type": "application/json", host: "localhost:3000", "x-forwarded-for": "10.0.0.7", ...headers },
+      headers: {
+        "content-type": "application/json",
+        host: "localhost:3000",
+        "x-forwarded-for": "10.0.0.7",
+        "content-length": String(Buffer.byteLength(JSON.stringify(body))),
+        ...headers,
+      },
       body: JSON.stringify(body),
     }),
   );
@@ -132,6 +138,29 @@ describe("POST /api/complaints", () => {
     expect(db.rpc[0].name).toBe("consume_sales_login_rate_limit");
     expect(String(db.rpc[0].args.p_key_hash)).toMatch(/^[0-9a-f]{64}$/);
     expect(JSON.stringify(db.rpc[0].args)).not.toContain("10.0.0.7");
+  });
+
+  it("keys the IP bucket on the proxy-appended address, then checks a global hourly bucket", async () => {
+    await post({ category: "safety", description: "מגן חסר במכונה", mode: "anonymous" }, { "x-forwarded-for": "1.1.1.1, 10.0.0.7" });
+    await post({ category: "safety", description: "מגן חסר במכונה", mode: "anonymous" }, { "x-forwarded-for": "2.2.2.2, 10.0.0.7" });
+    // two submissions x (IP bucket + global bucket); no photo, so no photo bucket
+    expect(db.rpc).toHaveLength(4);
+    expect(db.rpc[0].args.p_key_hash).toBe(db.rpc[2].args.p_key_hash);
+    expect(db.rpc[1].args.p_key_hash).toBe(db.rpc[3].args.p_key_hash);
+    expect(db.rpc[0].args.p_key_hash).not.toBe(db.rpc[1].args.p_key_hash);
+    expect(db.rpc[1].args).toMatchObject({ p_limit: 61, p_window_seconds: 3600 });
+  });
+
+  it("refuses a body without Content-Length before reading it", async () => {
+    const res = await POST(
+      new Request("http://localhost:3000/api/complaints", {
+        method: "POST",
+        headers: { "content-type": "application/json", host: "localhost:3000" },
+        body: JSON.stringify({ category: "safety", description: "מגן חסר במכונה", mode: "anonymous" }),
+      }),
+    );
+    expect(res.status).toBe(411);
+    expect(db.inserts).toHaveLength(0);
   });
 
   it("returns field errors for invalid input without saving", async () => {

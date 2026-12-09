@@ -59,6 +59,11 @@ export const NotificationCenter = () => {
         router.push("/admin/maintenance");
         break;
       }
+      case "view_complaints": {
+        const id = typeof payload.complaintId === "string" ? payload.complaintId : null;
+        router.push(id ? `/admin/hr/complaints/${encodeURIComponent(id)}` : "/admin/hr/complaints");
+        break;
+      }
     }
   };
 

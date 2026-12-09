@@ -27,7 +27,8 @@ export type NotificationActionType =
   | "view_session"
   | "approve_qa"
   | "view_job"
-  | "view_maintenance";
+  | "view_maintenance"
+  | "view_complaints";
 
 export interface Notification {
   id: string;
