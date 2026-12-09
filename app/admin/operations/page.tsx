@@ -1,7 +1,7 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { Briefcase } from "lucide-react";
+import { Briefcase, Loader2 } from "lucide-react";
 import { AdminLayout } from "@/app/admin/_components/admin-layout";
 import { AdminPageHeader } from "@/app/admin/_components/admin-page-header";
 import { useAdminGuard } from "@/hooks/useAdminGuard";
@@ -9,7 +9,8 @@ import { useAssistantScreenContext } from "@/components/ai/use-assistant-screen-
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { defaultProcurementRange } from "@/lib/procurement/range";
+import { defaultProcurementRange, procurementRangePresets } from "@/lib/procurement/range";
+import { hebrewQuarterLabel, israelInvoiceDate } from "@/lib/procurement/quarter";
 import { ProcurementDataCheckButton } from "./_components/procurement-data-check";
 import { SupplierRolesEditor } from "./_components/supplier-roles-editor";
 import { ImportFilesTab } from "./_components/import-files-tab";
@@ -36,7 +37,16 @@ type Procurement = {
     excludedNonFinancialLines?: number;
     matchedInvoiceLines?: number;
   };
+  appliedFilters?: { search?: string; keyboardLayoutSearch?: string };
+  /** Present only when a search is set (B3 detail table). */
+  invoiceLines?: { lines: Row[]; total_count: number; truncated: boolean } | null;
 };
+type ProcurementFilters = { from: string; to: string; search: string };
+/** Typing pauses this long before the filters apply; Enter applies at once (and cancels the wait). */
+const FILTER_DEBOUNCE_MS = 600;
+const sameFilters = (a: ProcurementFilters, b: ProcurementFilters) =>
+  a.from === b.from && a.to === b.to && a.search.trim() === b.search.trim();
+const validFilters = (f: ProcurementFilters) => Boolean(f.from && f.to && f.from <= f.to);
 const states: Record<string, string> = {
   open: "פתוח",
   in_progress: "בטיפול",
@@ -64,10 +74,13 @@ export default function OperationsPage({
       workers: [],
     }),
     [report, setReport] = useState<Procurement | null>(null);
-  const [search, setSearch] = useState(""),
-    [from, setFrom] = useState(() => defaultProcurementRange().from),
-    [to, setTo] = useState(() => defaultProcurementRange().to);
+  // draft = what the inputs show; applied = what was last requested (B4: Enter or a typing pause).
+  const [draft, setDraft] = useState<ProcurementFilters>(() => ({ ...defaultProcurementRange(), search: "" })),
+    [applied, setApplied] = useState<ProcurementFilters>(() => ({ ...defaultProcurementRange(), search: "" }));
+  const { from, to } = applied,
+    search = applied.search.trim();
   const [message, setMessage] = useState(""),
+    [loadError, setLoadError] = useState(""),
     [busy, setBusy] = useState(false),
     [revision, setRevision] = useState(0),
     [task, setTask] = useState<Row>({
@@ -106,6 +119,22 @@ export default function OperationsPage({
           : { dateFrom: from, dateTo: to, search },
     selectedEntity: { section: tab },
   });
+  useEffect(() => {
+    if (sameFilters(draft, applied) || !validFilters(draft)) return;
+    const timer = setTimeout(() => setApplied(draft), FILTER_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [draft, applied]);
+  const handleFiltersSubmit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    // Invalid dates are flagged under the form; same values as the last request = nothing new to
+    // fetch (the typing pause may already have applied them).
+    if (validFilters(draft) && !sameFilters(draft, applied)) setApplied(draft);
+  };
+  const handlePreset = (range: { from: string; to: string }) => {
+    const next = { ...draft, ...range };
+    setDraft(next);
+    setApplied(next);
+  };
   const load = useCallback(
     async (signal: AbortSignal) => {
       if (tab === "paper" || tab === "imports") {
@@ -125,10 +154,11 @@ export default function OperationsPage({
         if (!signal.aborted) {
           if (tab === "procurement") setReport(body);
           else setData(body);
+          setLoadError("");
         }
       } catch {
         if (!signal.aborted)
-          setMessage("לא הצלחנו לטעון. בדקו את התאריכים ונסו לרענן.");
+          setLoadError("לא הצלחנו לטעון. בדקו את התאריכים ונסו לרענן.");
       } finally {
         if (!signal.aborted) setBusy(false);
       }
@@ -136,12 +166,10 @@ export default function OperationsPage({
     [tab, query],
   );
   useEffect(() => {
+    // Filters are already debounced/submitted, so load at once; a newer request aborts this one.
     const controller = new AbortController();
-    const timer = setTimeout(() => void load(controller.signal), 250);
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
+    void load(controller.signal);
+    return () => controller.abort();
   }, [load, revision]);
   async function save(kind: string, value: Row) {
     setBusy(true);
@@ -259,6 +287,7 @@ export default function OperationsPage({
                 onClick={() => {
                   setTab(key);
                   setMessage("");
+                  setLoadError("");
                 }}
               >
                 {label}
@@ -271,47 +300,100 @@ export default function OperationsPage({
           )}
         </div>
         {message && <p role="status">{message}</p>}
-        {busy && <p role="status">טוען…</p>}
+        {loadError && (
+          <p role="alert" className="text-destructive">
+            {loadError}
+          </p>
+        )}
+        {busy && tab !== "procurement" && <p role="status">טוען…</p>}
         {tab === "procurement" && (
           <>
-            <Card className="grid gap-4 p-5 md:grid-cols-4">
-              <label className="text-sm">
-                מתאריך
-                <Input
-                  type="date"
-                  dir="ltr"
-                  value={from}
-                  onChange={(e) => setFrom(e.target.value)}
-                />
-              </label>
-              <label className="text-sm">
-                עד תאריך
-                <Input
-                  type="date"
-                  dir="ltr"
-                  value={to}
-                  onChange={(e) => setTo(e.target.value)}
-                />
-              </label>
-              <label className="text-sm">
-                פריט או ספק
-                <Input
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="למשל נייר, קרטון או שם ספק"
-                />
-              </label>
-              <div className="flex flex-wrap gap-2 self-end">
-                <Button asChild variant="outline">
-                  <a href={`/api/admin/operations?${query}&export=xlsx`}>
-                    ייצוא ל-Excel
-                  </a>
-                </Button>
-                <ProcurementDataCheckButton from={from} to={to} search={search} />
+            <Card className="space-y-4 p-5">
+              <form
+                className="grid gap-4 md:grid-cols-4"
+                onSubmit={handleFiltersSubmit}
+                aria-label="סינון ניתוח רכש"
+              >
+                <label className="text-sm">
+                  מתאריך
+                  <Input
+                    type="date"
+                    dir="ltr"
+                    value={draft.from}
+                    onChange={(e) => setDraft({ ...draft, from: e.target.value })}
+                  />
+                </label>
+                <label className="text-sm">
+                  עד תאריך
+                  <Input
+                    type="date"
+                    dir="ltr"
+                    value={draft.to}
+                    onChange={(e) => setDraft({ ...draft, to: e.target.value })}
+                  />
+                </label>
+                <label className="text-sm">
+                  פריט או ספק
+                  <Input
+                    type="search"
+                    value={draft.search}
+                    onChange={(e) => setDraft({ ...draft, search: e.target.value })}
+                    placeholder="למשל נייר, קרטון או שם ספק"
+                    enterKeyHint="search"
+                  />
+                </label>
+                <div className="flex flex-wrap items-center gap-2 self-end">
+                  <Button type="submit" disabled={busy && sameFilters(draft, applied)}>
+                    הצגה
+                  </Button>
+                  <Button asChild variant="outline">
+                    <a href={`/api/admin/operations?${query}&export=xlsx`}>
+                      ייצוא ל-Excel
+                    </a>
+                  </Button>
+                  <ProcurementDataCheckButton from={from} to={to} search={search} />
+                </div>
+              </form>
+              {!validFilters(draft) && (
+                <p role="alert" className="text-sm text-destructive">
+                  {draft.from && draft.to
+                    ? "תאריך ההתחלה מאוחר מתאריך הסיום. תקנו את הטווח כדי לעדכן."
+                    : "בחרו תאריך התחלה ותאריך סיום."}
+                </p>
+              )}
+              <div className="flex flex-wrap items-center gap-2" aria-label="טווח מהיר">
+                {procurementRangePresets().map((preset) => (
+                  <Button
+                    key={preset.key}
+                    type="button"
+                    size="sm"
+                    variant={
+                      draft.from === preset.from && draft.to === preset.to
+                        ? "secondary"
+                        : "outline"
+                    }
+                    aria-pressed={draft.from === preset.from && draft.to === preset.to}
+                    onClick={() => handlePreset(preset)}
+                  >
+                    {preset.label}
+                  </Button>
+                ))}
+                {busy && (
+                  <span
+                    role="status"
+                    className="flex items-center gap-2 text-sm text-muted-foreground"
+                  >
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                    {report ? "מעדכן…" : "טוען…"}
+                  </span>
+                )}
               </div>
             </Card>
-            {report && !busy && (
-              <>
+            {report && (
+              <div
+                className={`space-y-6 transition-opacity ${busy ? "opacity-60" : ""}`}
+                aria-busy={busy}
+              >
                 <div className="grid gap-4 sm:grid-cols-3">
                   <Metric title="שורות רכש בטווח" value={report.sourceRows} />
                   <Metric
@@ -332,6 +414,50 @@ export default function OperationsPage({
                     הרכש (למשל הערות והוראות בחשבונית). הן נשמרות בנתוני המקור.
                   </p>
                 )}
+                {report.invoiceLines && (
+                  <>
+                    <div>
+                      <h2 className="text-xl font-semibold">פירוט שורות רכש</h2>
+                      <p className="mt-2 text-sm text-muted-foreground">
+                        כל שורות חשבוניות הספק שתואמות לחיפוש, מהחדשה לישנה, כפי
+                        שנרשמו ב-BINA. סיכום לפי רבעון מופיע בהמשך.
+                        {report.appliedFilters?.keyboardLayoutSearch && (
+                          <>
+                            {" "}
+                            החיפוש הוקלד במקלדת אנגלית, ולכן חיפשנו{" "}
+                            <bdi>{report.appliedFilters.keyboardLayoutSearch}</bdi>.
+                          </>
+                        )}
+                      </p>
+                    </div>
+                    <DataTable
+                      key={`lines-${query}`}
+                      rows={report.invoiceLines.lines}
+                      columns={[
+                        ["invoice_at", "תאריך"],
+                        ["invoice_no", "חשבונית"],
+                        ["supplier_name", "ספק"],
+                        ["item_code", "קוד פריט"],
+                        ["item_name", "פריט"],
+                        ["quantity", "כמות"],
+                        ["unit", "יחידה"],
+                        ["unit_price", "מחיר ליחידה"],
+                        ["line_amount", "סכום"],
+                        ["currency", "מטבע"],
+                      ]}
+                    />
+                    {report.invoiceLines.truncated && (
+                      <p role="status" className="rounded-lg border bg-muted/30 p-3 text-sm">
+                        מוצגות{" "}
+                        <bdi>{report.invoiceLines.lines.length.toLocaleString("he-IL")}</bdi>{" "}
+                        השורות האחרונות מתוך{" "}
+                        <bdi>{report.invoiceLines.total_count.toLocaleString("he-IL")}</bdi>.
+                        צמצמו את טווח התאריכים או החיפוש, או ייצאו ל-Excel (עד 5,000
+                        שורות).
+                      </p>
+                    )}
+                  </>
+                )}
                 <div>
                   <h2 className="text-xl font-semibold">
                     מחירים לפי רבעון וספק
@@ -344,6 +470,7 @@ export default function OperationsPage({
                   </p>
                 </div>
                 <DataTable
+                  key={`quarters-${query}`}
                   rows={report.quarters}
                   columns={[
                     ["quarter", "רבעון"],
@@ -370,6 +497,7 @@ export default function OperationsPage({
                   הזמנות פתוחות ועונתיות. ההחזרות מוצגות בנפרד.
                 </p>
                 <DataTable
+                  key={`forecast-${query}`}
                   rows={report.forecast}
                   columns={[
                     ["item_code", "קוד פריט"],
@@ -385,7 +513,7 @@ export default function OperationsPage({
                 {report.forecastTruncated && (
                   <p>מוצגים 500 פריטים. צמצמו את החיפוש.</p>
                 )}
-              </>
+              </div>
             )}
           </>
         )}
@@ -615,6 +743,8 @@ function Metric({ title, value }: { title: string; value: number }) {
     </Card>
   );
 }
+/** Codes and numbers that identify a record: shown as recorded, never with thousands separators. */
+const identifierColumns = new Set(["invoice_no", "item_code", "supplier_code"]);
 function DataTable({ rows, columns }: { rows: Row[]; columns: string[][] }) {
   const [page, setPage] = useState(0);
   const pages = Math.max(1, Math.ceil(rows.length / 50));
@@ -639,6 +769,12 @@ function DataTable({ rows, columns }: { rows: Row[]; columns: string[][] }) {
                   <td key={k} className="p-3">
                     {row[k] == null || row[k] === "" ? (
                       "לא ידוע"
+                    ) : identifierColumns.has(k) ? (
+                      <bdi className="whitespace-nowrap">{String(row[k])}</bdi>
+                    ) : k === "invoice_at" ? (
+                      <bdi className="whitespace-nowrap">
+                        {israelInvoiceDate(row[k]) || "לא ידוע"}
+                      </bdi>
                     ) : typeof row[k] === "number" ? (
                       <bdi>
                         {row[k].toLocaleString("he-IL", {
@@ -648,9 +784,9 @@ function DataTable({ rows, columns }: { rows: Row[]; columns: string[][] }) {
                     ) : row[k] === "UNKNOWN" ? (
                       "לא ידוע"
                     ) : k === "quarter" ? (
-                      <bdi className="whitespace-nowrap">
-                        {new Date(String(row[k])).toLocaleDateString("he-IL")}
-                      </bdi>
+                      <span className="whitespace-nowrap">
+                        {hebrewQuarterLabel(row[k])}
+                      </span>
                     ) : (
                       String(row[k])
                     )}

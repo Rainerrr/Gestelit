@@ -5,12 +5,13 @@ import {
 } from "@/lib/auth/permissions";
 import { createServiceSupabase } from "@/lib/supabase/client";
 import {
-  fetchProcurementAnalysis,
   fetchProcurementDataCheck,
+  fetchProcurementScreen,
+  PROCUREMENT_LINES_EXPORT_LIMIT,
   validateOperationTask,
   validateSupplierCapability,
 } from "@/lib/data/operations";
-import ExcelJS from "exceljs";
+import { buildProcurementWorkbook, type ProcurementExportData } from "@/lib/procurement/export";
 export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   try {
@@ -30,36 +31,20 @@ export async function GET(request: Request) {
         }),
       );
     if (p.get("view") === "procurement") {
-      const data = await fetchProcurementAnalysis({
-        from: p.get("from") ?? undefined,
-        to: p.get("to") ?? undefined,
-        search: p.get("search") ?? undefined,
-      });
-      if (p.get("export") === "xlsx") {
-        const book = new ExcelJS.Workbook();
-        const labels: Record<string,string> = {quarter:"רבעון",item_code:"קוד פריט",item_name:"תיאור פריט",unit:"יחידה",currency:"מטבע",supplier_code:"קוד ספק",supplier_name:"ספק",line_count:"מספר שורות",quantity:"כמות נטו",line_amount:"סכום שורות",min_unit_price:"מחיר מינימלי",max_unit_price:"מחיר מקסימלי",weighted_unit_price:"מחיר משוקלל",oldest_sync:"חותמת העדכון המוקדמת ברשומות",invoice_count:"מספר חשבוניות",purchased_quantity:"כמות רכישות חיובית",quarterly_baseline:"בסיס תכנון רבעוני",return_lines:"שורות החזרה",supplier_count:"מספר ספקים"};
-        for (const [name, key] of [
-          ["רכש רבעוני", "quarters"],
-          ["ספקים", "suppliers"],
-          ["בסיס תכנון", "forecast"],
-        ]) {
-          const sheet = book.addWorksheet(name, {
-            views: [{ rightToLeft: true }],
-          });
-          sheet.addRow([
-            data.from,
-            data.to,
-            "מקור: שורות חשבוניות ספק; ללא איחוד מטבעות או יחידות. תחזית בסיס אינה המלצת הזמנה.",
-          ]);
-          const rows = data[key] as Record<string, unknown>[];
-          const keys = Object.keys(rows[0] ?? {});
-          sheet.addRow(["שורות רכש תואמות",data.sourceRows,"שורות הערה ללא ערך שהוחרגו",data.coverage.excludedNonFinancialLines??0,"קבוצות בקובץ",rows.length,data[`${key}Truncated`]?"תוצאה חלקית — יש לצמצם את טווח התאריכים או החיפוש":"כל הקבוצות התואמות לחיפוש"]);
-          sheet.addRow(keys.map(k=>labels[k]??k));
-          for (const row of rows) sheet.addRow(keys.map((k) => row[k]==="UNKNOWN"?"לא ידוע":row[k] ?? ""));
-          sheet.getRow(3).font={bold:true};
-          sheet.views=[{rightToLeft:true,state:"frozen",ySplit:3}];
-          sheet.columns.forEach((c) => (c.width = 24));
-        }
+      const isExport = p.get("export") === "xlsx";
+      const data = await fetchProcurementScreen(
+        {
+          from: p.get("from") ?? undefined,
+          to: p.get("to") ?? undefined,
+          search: p.get("search") ?? undefined,
+        },
+        isExport
+          ? { includeLines: "always", rowLimit: PROCUREMENT_LINES_EXPORT_LIMIT }
+          : { includeLines: "when_searching" },
+      );
+      if (isExport) {
+        // The RPC payload is untyped JSON; the workbook reads only the documented fields.
+        const book = await buildProcurementWorkbook(data as unknown as ProcurementExportData);
         return new Response(new Uint8Array(await book.xlsx.writeBuffer()), {
           headers: {
             "Content-Type":

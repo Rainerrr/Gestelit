@@ -47,6 +47,62 @@ export async function fetchProcurementAnalysis(
       queryRetrievedAt: new Date().toISOString(), cacheMaxAgeSeconds: 60 });
   });
 }
+export type ProcurementInvoiceLine = {
+  invoice_at: string | null;
+  invoice_no: number | null;
+  supplier_code: number | null;
+  supplier_name: string | null;
+  item_code: string | null;
+  item_name: string | null;
+  unit: string | null;
+  quantity: number | null;
+  unit_price: number | null;
+  line_amount: number | null;
+  currency: string;
+};
+export type ProcurementInvoiceLines = { lines: ProcurementInvoiceLine[]; total_count: number; truncated: boolean };
+/** The screen's detail table cap (B3); the Excel export asks for more. The RPC clamps to 1..5000. */
+export const PROCUREMENT_LINES_SCREEN_LIMIT = 2000;
+export const PROCUREMENT_LINES_EXPORT_LIMIT = 5000;
+/**
+ * B3: matched supplier-invoice lines, newest first (RPC get_procurement_invoice_lines). Terms are OR-ed;
+ * each term matches exactly like the analysis search (plain substring, Hebrew-tolerant key as fallback).
+ */
+export async function fetchProcurementInvoiceLines(
+  input: { from?: string; to?: string; searchTerms?: string[]; supplierCode?: number; rowLimit?: number } = {},
+): Promise<ProcurementInvoiceLines> {
+  const { from, to } = resolveProcurementRange(input);
+  if (!validProcurementRange(from, to)) throw Error("INVALID_DATE_RANGE");
+  const supplierCode = input.supplierCode;
+  if (supplierCode !== undefined && (!Number.isInteger(supplierCode) || supplierCode <= 0)) throw Error("INVALID_SUPPLIER_CODE");
+  const terms = [...new Set((input.searchTerms ?? []).map((term) => term.trim().slice(0, 150)).filter(Boolean))].slice(0, 20);
+  const rowLimit = Math.min(Math.max(Math.trunc(input.rowLimit ?? PROCUREMENT_LINES_SCREEN_LIMIT), 1), PROCUREMENT_LINES_EXPORT_LIMIT);
+  return cachedFor(`bina:procurement-lines:${JSON.stringify([from, to, terms, supplierCode ?? null, rowLimit])}`, 60_000, async () => {
+    const { data, error } = await createServiceSupabase().rpc("get_procurement_invoice_lines", {
+      date_from: from, date_to: to, search_terms: terms.length ? terms : null,
+      supplier_code: supplierCode === undefined ? null : String(supplierCode), row_limit: rowLimit,
+    }).abortSignal(AbortSignal.timeout(20000));
+    if (error || !data) throw Error("PROCUREMENT_LINES_UNAVAILABLE");
+    return data as ProcurementInvoiceLines;
+  });
+}
+/**
+ * The procurement screen and its Excel export: the analysis plus, when a search is set (or for the
+ * export), the matching invoice lines. Lines use the same effective search as the analysis, including
+ * its keyboard-layout retry ("ndhr" → "גיר").
+ */
+export async function fetchProcurementScreen(
+  input: { from?: string; to?: string; search?: string },
+  options: { includeLines: "when_searching" | "always"; rowLimit?: number },
+) {
+  const search = (input.search ?? "").trim();
+  const wantLines = options.includeLines === "always" || search.length > 0;
+  const linesFor = (term: string) => fetchProcurementInvoiceLines({ from: input.from, to: input.to, searchTerms: term ? [term] : [], rowLimit: options.rowLimit });
+  const [analysis, firstLines] = await Promise.all([fetchProcurementAnalysis(input), wantLines ? linesFor(search) : Promise.resolve(null)]);
+  const mapped = (analysis.appliedFilters as { keyboardLayoutSearch?: string }).keyboardLayoutSearch;
+  const invoiceLines = wantLines && mapped ? await linesFor(mapped) : firstLines;
+  return { ...analysis, invoiceLines };
+}
 export type ProcurementCheckMeasure =
   | { status: "measured"; missing: number; total: number; pct: number | null }
   | { status: "not_mapped" | "not_on_grain" };
