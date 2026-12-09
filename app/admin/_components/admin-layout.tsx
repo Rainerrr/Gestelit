@@ -18,6 +18,7 @@ import {
   Handshake,
   MessageSquare,
   Workflow,
+  Inbox,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -92,6 +93,12 @@ const navItems = [
     href: "/admin/maintenance",
     disabled: false,
     icon: CalendarClock,
+  },
+  {
+    label: "תלונות עובדים",
+    href: "/admin/hr/complaints",
+    disabled: false,
+    icon: Inbox,
   },
   {
     label: "משתמשים והרשאות",

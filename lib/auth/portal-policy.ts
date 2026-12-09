@@ -1,3 +1,4 @@
+import { canAccessHrRole } from "./hr-access";
 export const PORTAL_ROLES = ["admin", "purchasing", "sales"] as const;
 export type PortalRole = (typeof PORTAL_ROLES)[number];
 export const roleLabels: Record<PortalRole, string> = {
@@ -17,11 +18,16 @@ export function canOpenPage(role: PortalRole, path: string) {
   if (path === "/purchasing") return role === "admin" || role === "purchasing";
   if (path === "/sales" || path.startsWith("/sales/"))
     return role === "admin" || role === "sales";
+  if (path === "/admin/hr" || path.startsWith("/admin/hr/"))
+    return canAccessHrRole(role);
   if (path === "/admin" || path.startsWith("/admin/")) return role === "admin";
   return false;
 }
 // Explicit allowlist: a purchasing user cannot use any general admin API.
 export function canUseAdminApi(role: PortalRole, request: Request) {
+  const hrPath = new URL(request.url).pathname;
+  if (hrPath === "/api/admin/hr" || hrPath.startsWith("/api/admin/hr/"))
+    return canAccessHrRole(role);
   if (role === "admin") return true;
   if (role !== "purchasing") return false;
   const url = new URL(request.url);

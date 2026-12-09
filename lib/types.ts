@@ -19,7 +19,8 @@ export type NotificationType =
   | "job_due_soon"
   | "station_maintenance_due"
   | "crud_success"
-  | "crud_error";
+  | "crud_error"
+  | "employee_complaint_new";
 
 export type NotificationActionType =
   | "view_report"
