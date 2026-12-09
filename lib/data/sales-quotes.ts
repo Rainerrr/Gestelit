@@ -123,20 +123,32 @@ export function salesQuotePatch(action: SalesQuoteAction, now: Date, today: stri
   }
 }
 
-export async function updateSalesQuoteForUser(salesUserId: string, id: string, action: SalesQuoteAction, now = new Date()) {
+/**
+ * One-tap status on a quote. The rep who owns the quote may change it; a manager (sales_team_view) may change
+ * any rep's quote (team scope covers every quote). Anyone else gets SALES_QUOTE_NOT_FOUND.
+ */
+export async function updateSalesQuoteForUser(
+  salesUserId: string,
+  id: string,
+  action: SalesQuoteAction,
+  now = new Date(),
+  options: { canViewTeam?: boolean } = {},
+) {
   const today = israelDate(now);
   const supabase = createServiceSupabase();
-  const { data, error } = await supabase
+  let query = supabase
     .from("sales_quotes_manual")
     .update(salesQuotePatch(action, now, today))
-    .eq("id", id)
-    .eq("sales_user_id", salesUserId)
+    .eq("id", id);
+  if (!options.canViewTeam) query = query.eq("sales_user_id", salesUserId);
+  const { data, error } = await query
     .select(QUOTE_COLUMNS)
     .maybeSingle();
   if (error) throw new Error("SALES_QUOTE_UPDATE_FAILED");
   if (!data) throw new Error("SALES_QUOTE_NOT_FOUND");
   await resolveSalesNotificationsForRef("quote", id);
-  return withCadence(data as SalesQuote, today);
+  const quote = data as SalesQuote;
+  return { ...withCadence(quote, today), is_mine: quote.sales_user_id === salesUserId };
 }
 
 /** The rep's own open quotes (stale first) plus recent outcomes. Optional client filter. */

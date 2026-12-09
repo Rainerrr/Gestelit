@@ -13,13 +13,16 @@ export const dynamic = "force-dynamic";
 /**
  * Activity report list (A4). See docs/sales-api-contract.md for every parameter.
  * ?scope=mine|my_customers|team &period=today|yesterday|week|month|90|year|custom &dateFrom &dateTo
- * &clientRef &status &eventType &loggerId &ownerId &search &sort=newest|oldest|callback &limit &offset
+ * &clientRef &status &eventType &loggerId &ownerId &outcome &due=overdue|today|upcoming &search
+ * &sort=newest|oldest|callback &limit &offset &summary=0
+ * Aliases used by the UI spec: scope=my-customers, type=, logger=, owner=.
  */
 export async function GET(request: Request) {
   try {
     const user = await requireSalesScope("sales_personal_view");
     const params = new URL(request.url).searchParams;
-    const scopeParam = params.get("scope") || "mine";
+    const rawScope = params.get("scope") || "mine";
+    const scopeParam = rawScope === "my-customers" ? "my_customers" : rawScope;
     const sortParam = params.get("sort") || "newest";
     if (!isSalesActivityScope(scopeParam) || !isSalesActivitySort(sortParam)) {
       return NextResponse.json({ error: "SALES_ACTIVITY_FILTER_INVALID" }, { status: 400 });
@@ -42,9 +45,12 @@ export async function GET(request: Request) {
         client: params.get("client"),
         search: params.get("search"),
         status: params.get("status"),
-        eventType: params.get("eventType"),
-        loggerId: params.get("loggerId"),
-        ownerId: params.get("ownerId"),
+        eventType: params.get("eventType") ?? params.get("type"),
+        loggerId: params.get("loggerId") ?? params.get("logger"),
+        ownerId: params.get("ownerId") ?? params.get("owner"),
+        outcome: params.get("outcome"),
+        due: params.get("due"),
+        summary: params.get("summary") !== "0",
         limit: Number(params.get("limit") ?? 50),
         offset: Number(params.get("offset") ?? 0),
       },

@@ -1,6 +1,7 @@
 # Sales API contract (after the 9 Dec 2026 meeting changes)
 
-The new sales UI builds against this document. Branch `m9/sales-visibility`, on top of fb03e65.
+The new sales UI builds against this document. Branch `m9/sales-visibility`, on top of fb03e65; the spec §9 "extra asks"
+(marked **NEW (§9)**) come from branch `m9/sales-api2`.
 Every endpoint below lives under `/api/sales/`. Anything not listed here is not part of the contract.
 The sales AI chat (`/api/sales/ai/**`) belongs to another workstream and is not covered here.
 
@@ -106,10 +107,64 @@ Never returned: phone, mobile, email, tax id, bookkeeping number.
 UI note: when `is_own` is false, show the existing notice "מנהל/ת הלקוח הקבוע/ה הוא {account_manager}. הדיווח יישמר על שמך".
 Errors: 401, 403, 500 `SALES_CLIENTS_FAILED`.
 
-### 3.2 `GET client-index` — customer master list (unchanged)
-Query `search`, `limit` (30, max 200), `offset`, `mine` (`"false"` lets a manager list everyone; reps are always own-only).
-200 `{ rows: BinaClientIndexRow[], count }`. These are full master rows (phone, email and so on), so the endpoint is not
-for the "any customer" search. Use §3.1 for that.
+### 3.2 `GET client-index` — the customer list (spec §4.6) — **NEW (§9)**
+Scope `sales_personal_view`. One endpoint for "הלקוחות שלי", "לחידוש קשר" and "כל הלקוחות".
+
+| Param | Values | Default |
+|---|---|---|
+| `view` | `mine` (customers I own) · `dormant` (needs contact) · `all` (every customer) | see below |
+| `bucket` | `attention` (90–180 days) · `dormant` (180+) · `unknown` (never contacted in the app) · `month` (no contact this Israel calendar month). Works with any view. With `view=dormant` and no bucket: attention + dormant + unknown. | – |
+| `owner` (alias `ownerId`) | sales user uuid. **Managers only**; ignored for reps. With `view=all` or `view=dormant`. | – |
+| `search` | name, group, owner name or code (Hebrew-tolerant) | – |
+| `sort` | `name` · `last_contact` (oldest contact first, never-contacted last) · `invoiced` (12-month invoices, highest first) | `mine`/`dormant` → `last_contact`, `all` → `name` |
+| `limit`, `offset` | page size 1–200 | 30, 0 |
+| `counts` | `0` skips the chip counts | counts on |
+
+Without `view`, the legacy `mine` flag decides: reps always get `mine`; `mine=false` gives a manager `all`.
+`view=dormant`: a rep gets own customers; a manager gets `owner`'s customers, or every customer **that has an owner** in the app.
+`sort=invoiced` with `view=all` is **403 `SALES_FORBIDDEN` for reps** (the order alone would reveal other reps' money).
+
+```ts
+200 {
+  rows: SalesClientIndexListRow[];
+  count: number;                       // rows matching the filters (all pages)
+  view: "mine" | "dormant" | "all";
+  bucket: "attention" | "dormant" | "unknown" | "month" | null;
+  owner: string | null;                // the owner filter actually applied (always null for reps)
+  sort: "name" | "last_contact" | "invoiced";
+  counts: null | {                     // chip counts; they ignore `search`. null = unavailable (hide the numbers)
+    mine: number;                      // customers the viewer owns
+    all: number | null;                // every customer (managers with owner=: that owner's customers)
+    needs_contact: number;             // attention + dormant + unknown in the dormant scope (rep: own; manager: owner or all owners)
+    buckets: { attention: number; dormant: number; unknown: number; month: number };
+  };
+}
+type SalesClientIndexListRow = BinaClientIndexRow & {   // §3.3 client fields, salesperson = owner name
+  account_manager: string | null;            // מנהל לקוח
+  account_manager_sales_user_id: string | null;
+  is_own: boolean;                           // the viewer owns it ("שלי")
+  access: "full" | "limited";                // limited = a rep on someone else's customer
+  last_contact_at: string | null;            // last human contact logged in the app (קשר אחרון)
+  days_since_contact: number | null;
+  dormancy_bucket: "active" | "attention" | "dormant" | "unknown";
+  contacted_this_month: boolean;
+  last_contact_type: "call" | "meeting" | "email" | "sale" | "lead" | "follow_up" | null;
+  last_contact_touch_label: string | null;   // "שיחה 3"
+  last_activity_at: string | null;
+  activity_count: number;
+  next_action_date: string | null;           // earliest open callback (הבא)
+  next_action: string | null;                // its next step text
+  open_jobs: number | null;                  // open BINA production orders (עבודות פתוחות)
+  late_jobs: number | null;                  // of which late (red dot)
+  invoiced_12m: Array<{ currency: string; total_amount: number | null; invoice_count: number }> | null; // ILS first; [] = none
+}
+```
+**Money gate:** on `access: "limited"` rows, `phone`, `mobile`, `email`, `tax_id`, `bookkeeping_no`, `contact_person`,
+`open_jobs`, `late_jobs` and `invoiced_12m` are `null` (render "— 🔒"). Managers always get `full`. `null` on a full row
+means "not available" (e.g. the jobs lookup failed), render "—". Last contact, next callback and owner show on every row.
+Errors: 400 `SALES_CLIENT_INDEX_FILTER_INVALID` (unknown view/bucket/sort, malformed owner), 401, 403, 500 `CLIENT_INDEX_FAILED`.
+Before migration `20261211140000` is applied, `mine`/`all` still work (without the new columns: `invoiced_12m`, last
+contact and buckets are empty, `counts` is `null`); `dormant` and `bucket` fail.
 
 ### 3.3 `GET clients/{clientRef}` — customer profile
 Scope `sales_personal_view`. Query `limit` (activities, default 30, max 200), `offset`.
@@ -212,7 +267,8 @@ Scope `sales_activity_write`. `multipart/form-data`:
 |---|---|
 | `customer_code` or `local_client_id` | Required, exactly one. **Any existing customer**, owned or not. |
 | `customer_name` | Ignored for identity; the server stores the database name. |
-| `quick_outcome` | NEW, optional preset id (see below). |
+| `quick_outcome` (alias `outcome`) | NEW, optional preset id (see below). **NEW (§9):** `outcome` is accepted as the same key. |
+| `resolves_activity_id` | **NEW (§9)**, optional uuid: the follow-up this report answers ("דווח" on a follow-up task). See below. |
 | `event_type` | Required unless `quick_outcome` is given. |
 | `raw_note` | Required unless `quick_outcome` is given (the preset sentence is used when empty). Max 8000. |
 | `status` | Default `open`, or the preset's status. |
@@ -239,13 +295,20 @@ The preset fills only the fields you leave empty, so explicit `event_type`, `sta
 win. `suggested_callback_days` is a hint for a date chip; the server never sets a date by itself. The preset id is
 stored in `metadata.quickOutcome`.
 
+**`resolves_activity_id` (NEW, §9).** The report is saved and that follow-up is set to `done` **in one transaction**
+(database function `create_sales_activity_resolving`). Same right as editing it: only the user who logged the follow-up
+may resolve it. If the id is not theirs or does not exist, nothing is saved: 404 `SALES_RESOLVES_ACTIVITY_NOT_FOUND`
+(the UI can resend without the field). A follow-up already `won`/`lost`/`done` keeps its status. Its bell
+notification is cleared. The id is also stored in `metadata.resolvesActivityId`. The new report may be on any customer.
+
 Responses:
-- 201 `{ activity: SalesActivityLog & { attachments } }`.
+- 201 `{ activity: SalesActivityLog & { attachments }, resolved?: { id } }` (`resolved` only when `resolves_activity_id` was sent).
 - 400 `SALES_QUICK_OUTCOME_INVALID` | `SALES_CLIENT_SELECTION_REQUIRED` | `SALES_CLIENT_IDENTITY_INVALID` | `INVALID_EVENT_TYPE` |
   `NOTE_REQUIRED` | `CUSTOMER_REQUIRED` | `INVALID_EVENT_AT` | `INVALID_STATUS` | `INVALID_SOURCE` | `INVALID_CONTACT_REASON` |
   `CONTACT_REASON_TOO_LONG` | `INVALID_ESTIMATED_REVENUE` | `INVALID_ACTUAL_REVENUE` | `INVALID_FILE_TYPE` | `FILE_TOO_LARGE` |
   `TOO_MANY_ATTACHMENTS` | `ATTACHMENTS_TOTAL_TOO_LARGE` | `INVALID_PAYLOAD`.
-- 401, 403, **404 `SALES_CLIENT_NOT_FOUND`** (no such customer), 500 `SALES_ACTIVITY_CREATE_FAILED` (database errors are no longer echoed).
+- 400 `SALES_RESOLVES_ACTIVITY_INVALID` (not a uuid).
+- 401, 403, **404 `SALES_CLIENT_NOT_FOUND`** (no such customer) | **`SALES_RESOLVES_ACTIVITY_NOT_FOUND`**, 500 `SALES_ACTIVITY_CREATE_FAILED` (database errors are no longer echoed).
 - `SALES_CLIENT_FORBIDDEN` is no longer returned for activities.
 
 ### 4.3 `PATCH activity/{id}`
@@ -258,15 +321,18 @@ Scope `sales_personal_view`. Query:
 
 | Param | Values | Default |
 |---|---|---|
-| `scope` | `mine` (entries I logged, any customer) · `my_customers` (every entry on customers I own, any logger) · `team` (everything; managers only) | `mine` |
+| `scope` | `mine` (entries I logged, any customer) · `my_customers` (alias `my-customers`) (every entry on customers I own, any logger) · `team` (everything; managers only) | `mine` |
 | `period` | `today` · `yesterday` · `week` (last 7 days incl. today) · `month` (last 30) · `90` · `year` (last 365) · `custom` | none (no date filter) |
 | `dateFrom`, `dateTo` | with `period=custom`: `YYYY-MM-DD` (`dateTo` defaults to today). Without `period`: raw ISO bounds. | – |
 | `clientRef` | exact customer (`bina:…`, `local:…`, `name:…`) | – |
 | `client` | legacy free text (name contains, or code equals) | – |
 | `status` | §4.1 status | – |
-| `eventType` | §4.1 type | – |
-| `loggerId` | sales user uuid. Ignored for `mine`. | – |
-| `ownerId` | sales user uuid. Only for `team`. | – |
+| `eventType` (alias `type`) | §4.1 type | – |
+| `loggerId` (alias `logger`) | sales user uuid, or several comma-separated (**NEW (§9)**, max 50). Ignored for `mine`. | – |
+| `ownerId` (alias `owner`) | sales user uuid. Only for `team`. | – |
+| `outcome` | **NEW (§9)** `talked` · `no_answer` · `meeting_set` · `quote_sent` · `won` · `lost` (see "Outcome" below) | – |
+| `due` | **NEW (§9)** `overdue` · `today` · `upcoming`: open follow-ups (`new`/`open`/`follow_up`) whose `next_action_date` is before / on / after today (Israel). Team link "באיחור" = `status=follow_up&due=overdue`. | – |
+| `summary` | **NEW (§9)** `0` skips the summary | on |
 | `search` | text in customer, logger, note, AI summary, next step | – |
 | `sort` | `newest` · `oldest` · `callback` (next_action_date ascending, empty last) | `newest` |
 | `limit`, `offset` | page size 1–200 | 50, 0 |
@@ -279,7 +345,17 @@ Scope `sales_personal_view`. Query:
   scope: "mine" | "my_customers" | "team";
   sort: "newest" | "oldest" | "callback";
   period: null | { preset; fromDate: "YYYY-MM-DD"; toDate: "YYYY-MM-DD"; from: ISO; to: ISO };
+  summary: SalesActivitySummary | null;   // NEW (§9); null with summary=0
 }
+// NEW (§9): KPI numbers for the WHOLE filtered set (every page). Counts only, never money.
+type SalesActivitySummary = {
+  total: number;
+  byType: Record<"sale"|"meeting"|"call"|"lead"|"follow_up"|"email", number>;
+  byStatus: Record<"new"|"open"|"follow_up"|"won"|"lost"|"done", number>;
+  byOutcome: Record<"talked"|"no_answer"|"meeting_set"|"quote_sent"|"won"|"lost"|"none", number>;
+  byLogger: Array<{ id: string | null; name: string; count: number; byType: Record<EventType, number> }>; // most entries first
+  complete: boolean;  // false when the set has more than 20,000 rows (the summary then covers the newest 20,000)
+};
 type SalesActivityFeedRow = {
   id: string; event_at: string; event_type; status; client_ref: string;
   customer_code: number | null; local_client_id: string | null; customer_name: string; customer_group: string | null;
@@ -304,6 +380,12 @@ Errors: 400 `SALES_ACTIVITY_FILTER_INVALID` (bad scope, sort, uuid or clientRef)
 Recipes: yesterday's entries `?period=yesterday`; last week `?period=week`; one customer over the last year
 `?scope=my_customers&clientRef=bina:50200&period=year` (or `scope=team` for managers); the manager's team table with
 a rep filter `?scope=team&loggerId=<uuid>`.
+
+**Outcome (NEW, §9).** A row counts as `won` / `lost` when its status is `won` / `lost` (older rows without a preset count
+too); otherwise as the preset stored in `metadata.quickOutcome` (`talked`, `no_answer`, `meeting_set`, `quote_sent`);
+otherwise `none`. So the `outcome=won` filter is the same as `status=won`, and `outcome=quote_sent` matches rows logged with
+that preset whose status is not won/lost. KPI tiles: נסגרו = `outcome=won`, הצעות שנשלחו = `outcome=quote_sent`,
+פגישות שנקבעו = `outcome=meeting_set`; each tile's number is `summary.byOutcome[...]` (or `summary.byType` for types).
 
 Touch numbers count every Gestelit entry on the customer of that type, oldest first (key: BINA code, else local id).
 BINA's own CRM history is not synced yet, so a customer's first Gestelit call is "שיחה 1".
@@ -360,8 +442,16 @@ each row is a §5.3 row plus `last_commercial_activity_at, last_invoice_at, curr
 and the NEW **`contacted_this_month: boolean`**. Owner only.
 
 ### 5.3 `GET dormant`
-Query `bucket` (`attention`|`dormant`|`unknown`), `limit` (100), `offset`.
-200 `{ rows: Array<{ client_ref, local_client_id, customer_code, customer_name, customer_group, area, account_manager, account_manager_sales_user_id, last_human_contact_at, days_since_last_human_contact, dormancy_bucket, dormancy_label, next_action_date, contact_coverage_scope, data_freshness_at }>, count, coverage, wording }`. Owner only.
+Query `bucket` (`attention`|`dormant`|`unknown`), `limit` (100), `offset`, **NEW (§9)** `owner` (managers only: a sales
+user uuid, or `all` = every customer that has an owner; reps always get their own customers and the param is ignored).
+200 `{ rows: Array<{ client_ref, local_client_id, customer_code, customer_name, customer_group, area, account_manager, account_manager_sales_user_id, last_human_contact_at, days_since_last_human_contact, dormancy_bucket, dormancy_label, next_action_date, contact_coverage_scope, data_freshness_at }>, count, coverage, wording,
+owner, buckets, owners? }` where (NEW, §9):
+- `owner`: the owner scope applied (the viewer's id, another owner's id, or `"all"`).
+- `buckets`: `{ attention, dormant, unknown, not_contacted_this_month } | null` for that owner scope (ignores `bucket`); `null` = unavailable.
+- `owners` (managers only): `Array<{ sales_user_id, owner_name, customers, active, attention, dormant, unknown, not_contacted_this_month }> | null`,
+  one row per owner, sorted by name. The team row "לקוחות בלי קשר החודש: רוני 4 ›" uses `not_contacted_this_month` and
+  links to `client-index?view=dormant&bucket=month&owner=<id>` (same count) or `?view=dormant&owner=<id>` (90+ days).
+Errors: 400 `SALES_DORMANT_FILTER_INVALID` (manager with a malformed owner), 401, 403, 500 `SALES_DORMANT_FAILED`.
 
 ### 5.4 `GET monthly-contact` — NEW (B2)
 Query `scope` (`personal` | `team`; same rule as §5.1), `missing=1` (only customers without a contact this month), `limit` (100, max 200), `offset`.
@@ -389,20 +479,55 @@ Query `kind` (`orders`|`invoices`|`ranking`), `from`, `to` (`YYYY-MM-DD`, defaul
 - `GET team/activities`: DEPRECATED. Use `activities?scope=team`.
 - `GET team/export`: Excel, legacy filters.
 
-## 6. Quotes (owner only; unchanged)
+### 5.9 `GET team/summary` — per-rep aggregates for צוות — **NEW (§9)**
+Scope `sales_team_view` (reps: 403). Query `period` (§4.4 presets; default `week`), `dateFrom`, `dateTo` (with `custom`).
+```ts
+200 {
+  period: { preset; fromDate; toDate; from; to };
+  today: "YYYY-MM-DD";
+  reps: SalesTeamRepSummary[];        // most activities first; active reps/managers are listed even with zeros
+  totals: SalesTeamRepSummary;        // sales_user_id null, name "סה״כ"; quotes.win_rate recomputed from the sums
+  complete: boolean;                  // false if a source had more than 20,000 rows
+  quotesWindowDays: number | null;    // 180
+  coverage: { activities: "gestelit_only"; invoices: "bina_invoice_date" | "unavailable"; profitability: "unavailable" };
+}
+type SalesTeamRepSummary = {
+  sales_user_id: string | null; name: string; is_active: boolean;
+  activities: number;                                    // logged by this rep in the period
+  by_type: Record<EventType, number>;                    // in the period
+  by_outcome: Record<"talked"|"no_answer"|"meeting_set"|"quote_sent"|"won"|"lost", number>; // §4.4 outcome rule
+  overdue_follow_ups: number;                            // now: open follow-ups past their date, logged by the rep
+  quotes: { open; stale; won; lost; win_rate: number | null } | null;  // the rep's quotes, last 180 days (not the period)
+  contact: { customers; active; attention; dormant; unknown; not_contacted_this_month } | null;  // customers the rep owns, now
+  invoiced: Array<{ currency; total_amount: number | null; invoice_count }> | null;  // BINA invoices in the period, by owner
+}
+```
+`null` in `quotes` / `contact` / `invoiced` = that source is unavailable (hide the column). Cell links in spec §4.8 map
+to `activities?scope=team&logger=<id>&period=…` plus `type=` / `outcome=` / `status=follow_up&due=overdue`.
+Errors: 400 `SALES_PERIOD_INVALID`, 401, 403, 500 `SALES_TEAM_SUMMARY_FAILED`.
+
+## 6. Quotes
 - `GET quotes?clientRef=` → `{ today, stale: SalesQuoteView[], waiting, decided }`. A rep gets their own quotes; a manager with `clientRef` gets every rep's quotes on that customer (`is_mine` per row).
 - `POST quotes` JSON `{ customer_code | local_client_id, quote_no?, description?, amount?, currency? (ILS), sent_on? (YYYY-MM-DD, within the last 365 days), note? }` → 201 `{ quote }`.
   **The customer must be the rep's own** (403 `SALES_FORBIDDEN` otherwise). 400 `SALES_QUOTE_DATE_INVALID` | `SALES_QUOTE_AMOUNT_INVALID` | `SALES_QUOTE_CURRENCY_INVALID`.
-- `PATCH quotes/{id}` JSON `{ action: "won" | "lost" | "snooze" | "reopen", reason? }` → `{ quote }`. 400 `SALES_QUOTE_ACTION_INVALID`, 404 `SALES_QUOTE_NOT_FOUND`.
+- `PATCH quotes/{id}` JSON `{ action: "won" | "lost" | "snooze" | "reopen", reason? }` → `{ quote }` (`quote.is_mine` NEW). 400 `SALES_QUOTE_ACTION_INVALID`, 404 `SALES_QUOTE_NOT_FOUND`.
+  **NEW (§9):** the quote's own rep, **or any manager** (`sales_team_view`, any rep's quote). Other reps get 404.
 - `GET quotes/team` (managers) → `{ today, windowDays: 180, stale, reps: [{ sales_user_id, rep_name, open, stale, won, lost, win_rate }] }`; `?export=xlsx` needs `sales_export`.
 
-## 7. Notifications and calendar (unchanged)
+## 7. Notifications and calendar
 - `GET notifications` → `{ rows: [{ id, type, ref_type: "activity"|"quote", ref_id, title, body, link, due_at, read_at, created_at }], unread }`.
 - `PATCH notifications` JSON `{ ids?: string[] }` (empty means all) → `{ ok: true }`.
+- **NEW (§9)** `GET calendar` → `{ linked: boolean, created_at: string | null }` for the signed-in user. The link itself
+  cannot be shown again (only its hash is stored): "העתקת קישור" works only right after `POST`; otherwise offer a new link.
 - `POST calendar` → `{ path: "/api/sales/calendar/feed/<token>" }` (a new token each time; the old one stops working). `DELETE calendar` → `{ revoked: true }`.
 - `GET calendar/feed/{token}`: iCalendar of the user's follow-ups. No session needed (the token is the secret).
 
 ## 8. Deployment order
+**NEW (§9):** `20261211140000_sales_api_extras.sql` (function `create_sales_activity_resolving`, view
+`mart_sales_client_index`, function `get_sales_owner_contact_counts`) should run before the §9 code. Without it:
+`resolves_activity_id` falls back to check → insert → close (not one transaction); client-index `mine`/`all` work without
+the new columns and `dormant`/`bucket` fail; chip/owner counts and `team/summary.contact` are `null`.
+
 The migration `20261211100000_sales_touch_sequence_email.sql` must run **before** this code. Without it,
 activity inserts fail (unknown column `contact_reason`), and the profile, `activities`, `monthly-contact` and the
 Excel export fail (missing views).

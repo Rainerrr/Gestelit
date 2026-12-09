@@ -657,13 +657,58 @@ export async function fetchSalesUserActivities(
   return { rows: await attachSalesAttachments(rows), count };
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** PostgREST / Postgres "function does not exist" (migration not applied yet). */
+function isMissingFunction(error: { code?: string; message?: string } | null | undefined) {
+  return Boolean(error && (error.code === "PGRST202" || error.code === "42883" || /could not find the function/i.test(error.message ?? "")));
+}
+
+/**
+ * Inserts the activity and closes the follow-up it answers ("דווח" on a follow-up task) in one transaction
+ * (create_sales_activity_resolving). Only the follow-up's logger may close it, the same rule as PATCH; anyone
+ * else gets SALES_RESOLVES_ACTIVITY_NOT_FOUND and nothing is saved. A follow-up already won/lost/done keeps its status.
+ */
+async function createSalesActivityResolving(input: SalesActivityInput, salesUserId: string, resolvesActivityId: string) {
+  const supabase = createServiceSupabase();
+  const payload = cleanActivityInput(input);
+  const { data, error } = await supabase.rpc("create_sales_activity_resolving", {
+    p_sales_user_id: salesUserId,
+    p_activity: payload,
+    p_resolves_activity_id: resolvesActivityId,
+  });
+  if (!error) {
+    const row = (Array.isArray(data) ? data[0] : data) as SalesActivityLog;
+    const [activity] = await attachSalesAttachments([row]);
+    return activity;
+  }
+  if (error.message?.includes("SALES_RESOLVES_ACTIVITY_NOT_FOUND")) throw new Error("SALES_RESOLVES_ACTIVITY_NOT_FOUND");
+  if (!isMissingFunction(error)) throw new Error(error.message);
+  // Before the migration: check the right first, insert, then close (best effort, not one transaction).
+  const { data: target, error: targetError } = await supabase.from("sales_activity_logs")
+    .select("id,status").eq("id", resolvesActivityId).eq("sales_user_id", salesUserId).maybeSingle();
+  if (targetError) throw new Error(targetError.message);
+  if (!target) throw new Error("SALES_RESOLVES_ACTIVITY_NOT_FOUND");
+  const activity = await createSalesActivity(input);
+  if (["new", "open", "follow_up"].includes(String(target.status))) {
+    const { error: closeError } = await supabase.from("sales_activity_logs")
+      .update({ status: "done", last_edited_by_sales_user_id: salesUserId })
+      .eq("id", resolvesActivityId).eq("sales_user_id", salesUserId);
+    if (closeError) console.error("SALES_RESOLVES_ACTIVITY_FAILED", closeError);
+  }
+  return activity;
+}
+
 export async function createSalesActivityForUser(
   salesUser: { id: string; full_name: string },
   input: Omit<SalesActivityInput, "salesperson" | "sales_user_id" | "portal_submitted_at">,
+  options: { resolvesActivityId?: string | null } = {},
 ) {
+  const resolvesActivityId = options.resolvesActivityId?.trim() || null;
+  if (resolvesActivityId && !UUID_RE.test(resolvesActivityId)) throw new SalesValidationError("SALES_RESOLVES_ACTIVITY_INVALID");
   // Any rep may log on any existing customer; the account manager stays as it is.
   const client = await resolveSalesActivityCustomer(salesUser.id, input, "any");
-  return createSalesActivity({
+  const full: SalesActivityInput = {
     ...input, ...client,
     salesperson: salesUser.full_name,
     sales_user_id: salesUser.id,
@@ -671,8 +716,10 @@ export async function createSalesActivityForUser(
     metadata: {
       ...(input.metadata ?? {}),
       submittedBy: "sales_portal",
+      ...(resolvesActivityId ? { resolvesActivityId } : {}),
     },
-  });
+  };
+  return resolvesActivityId ? createSalesActivityResolving(full, salesUser.id, resolvesActivityId) : createSalesActivity(full);
 }
 
 export async function updateSalesActivityForUser(
@@ -1143,6 +1190,11 @@ export async function fetchSalesClientProfile(input: {
 export async function fetchSalesDormantClients(input: {
   salesUserId: string;
   salesperson: string;
+  /**
+   * Whose customers: the viewer by default; another owner's id, or "all" (every customer with an owner).
+   * The route passes this only for managers.
+   */
+  ownerId?: string | "all" | null;
   bucket?: "attention" | "dormant" | "unknown" | null;
   limit?: number | null;
   offset?: number | null;
@@ -1150,11 +1202,15 @@ export async function fetchSalesDormantClients(input: {
   const supabase = createServiceSupabase();
   const limit = clampLimit(input.limit ?? 100);
   const offset = Math.max(0, Number(input.offset ?? 0));
+  const owner = input.ownerId || input.salesUserId;
 
   let query = supabase
     .from("mart_sales_client_dormancy")
-    .select("client_ref,local_client_id,customer_code,customer_name,customer_group,area,account_manager,account_manager_sales_user_id,last_human_contact_at,days_since_last_human_contact,dormancy_bucket,dormancy_label,next_action_date,contact_coverage_scope,data_freshness_at", { count: "exact" })
-    .eq("account_manager_sales_user_id", input.salesUserId)
+    .select("client_ref,local_client_id,customer_code,customer_name,customer_group,area,account_manager,account_manager_sales_user_id,last_human_contact_at,days_since_last_human_contact,dormancy_bucket,dormancy_label,next_action_date,contact_coverage_scope,data_freshness_at", { count: "exact" });
+  query = owner === "all"
+    ? query.not("account_manager_sales_user_id", "is", null)
+    : query.eq("account_manager_sales_user_id", owner);
+  query = query
     .order("days_since_last_human_contact", { ascending: false, nullsFirst: false })
     .range(offset, offset + limit - 1);
   if (input.bucket) query = query.eq("dormancy_bucket", input.bucket);

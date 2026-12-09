@@ -1,9 +1,11 @@
 import { createServiceSupabase } from "@/lib/supabase/client";
-import { buildHeSearchTerms, heTieredSearch } from "@/lib/search/hebrew";
+import { buildHeSearchTerms, heKeyOr, heNotPlainOr, hePlainOr, heTieredSearch, type HeSearchSpec, type HeTier } from "@/lib/search/hebrew";
 import {
   isSalesEventType,
   isSalesStatus,
   normalizeSalesText,
+  SALES_EVENT_TYPES,
+  SALES_STATUSES,
   type SalesEventType,
   type SalesSource,
   type SalesStatus,
@@ -16,6 +18,9 @@ import {
   type SalesActivityPeople,
 } from "@/lib/data/sales-log";
 import type { SalesActivityPeriodRange } from "@/lib/sales/activity-period";
+import { isSalesQuickOutcomeId, SALES_QUICK_OUTCOME_IDS, salesActivityOutcome, type SalesQuickOutcomeId } from "@/lib/sales/quick-outcomes";
+import { OPEN_FOLLOW_UP_STATUSES } from "@/lib/sales/followup-reminders";
+import { israelDate } from "@/lib/sales/dates";
 
 /**
  * Activity report (A4), one paged list for every sales screen:
@@ -32,6 +37,27 @@ export type SalesActivitySort = (typeof SALES_ACTIVITY_SORTS)[number];
 export const SALES_ACTIVITY_FEED_MAX_LIMIT = 200;
 const DEFAULT_LIMIT = 50;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Callback-date filter: open follow-ups (new/open/follow_up) whose date is before / on / after today (Israel). */
+export const SALES_ACTIVITY_DUE = ["overdue", "today", "upcoming"] as const;
+export type SalesActivityDue = (typeof SALES_ACTIVITY_DUE)[number];
+
+/** Rows read to build the summary; above this the summary covers the newest rows only (complete: false). */
+export const SALES_ACTIVITY_SUMMARY_MAX_ROWS = 20000;
+const SUMMARY_PAGE = 1000;
+
+export type SalesActivityOutcomeKey = SalesQuickOutcomeId | "none";
+
+/** KPI numbers for the whole filtered set (every page, not just the one returned). Counts only, never money. */
+export type SalesActivitySummary = {
+  total: number;
+  byType: Record<SalesEventType, number>;
+  byStatus: Record<SalesStatus, number>;
+  byOutcome: Record<SalesActivityOutcomeKey, number>;
+  byLogger: Array<{ id: string | null; name: string; count: number; byType: Record<SalesEventType, number> }>;
+  /** false when the set had more than SALES_ACTIVITY_SUMMARY_MAX_ROWS rows. */
+  complete: boolean;
+};
 
 export function isSalesActivityScope(value: unknown): value is SalesActivityScope {
   return typeof value === "string" && (SALES_ACTIVITY_SCOPES as readonly string[]).includes(value);
@@ -85,9 +111,15 @@ export type SalesActivityFeedParams = {
   dateTo?: string | null;
   status?: string | null;
   eventType?: string | null;
+  /** One uuid or several, comma-separated (the filter sheet's multi-select). */
   loggerId?: string | null;
   ownerId?: string | null;
+  /** Quick-report outcome key (see salesActivityOutcome). */
+  outcome?: string | null;
+  due?: string | null;
   sort?: SalesActivitySort | null;
+  /** Build summary for the filtered set (default true). */
+  summary?: boolean;
   limit?: number | null;
   offset?: number | null;
 };
@@ -142,12 +174,77 @@ function cleanUuid(value: string | null | undefined) {
  * Paged activity list. Throws SALES_FORBIDDEN for "team" without sales_team_view and
  * SALES_ACTIVITY_FILTER_INVALID for a malformed id filter.
  */
+function cleanUuidList(value: string | null | undefined) {
+  if (!value) return [];
+  const ids = [...new Set(value.split(",").map((part) => part.trim()).filter(Boolean))];
+  if (ids.length > 50) throw new Error("SALES_ACTIVITY_FILTER_INVALID");
+  return ids.map((id) => cleanUuid(id)!);
+}
+
+const emptyCounts = <K extends string>(keys: readonly K[]) => Object.fromEntries(keys.map((key) => [key, 0])) as Record<K, number>;
+
+type SummaryRow = { sales_user_id: string | null; salesperson: string | null; event_type: string; status: string; quick_outcome: string | null };
+
+/** Pure aggregation of summary rows (exported for tests). */
+export function summarizeSalesActivityRows(rows: SummaryRow[], total: number): SalesActivitySummary {
+  const byType = emptyCounts(SALES_EVENT_TYPES);
+  const byStatus = emptyCounts(SALES_STATUSES);
+  const byOutcome = emptyCounts<SalesActivityOutcomeKey>([...SALES_QUICK_OUTCOME_IDS, "none"]);
+  const loggers = new Map<string, SalesActivitySummary["byLogger"][number]>();
+  for (const row of rows) {
+    if (isSalesEventType(row.event_type)) byType[row.event_type] += 1;
+    if (isSalesStatus(row.status)) byStatus[row.status] += 1;
+    byOutcome[salesActivityOutcome(row) ?? "none"] += 1;
+    const key = row.sales_user_id ?? `name:${row.salesperson ?? ""}`;
+    const logger = loggers.get(key) ?? { id: row.sales_user_id, name: row.salesperson || "לא ידוע", count: 0, byType: emptyCounts(SALES_EVENT_TYPES) };
+    logger.count += 1;
+    if (isSalesEventType(row.event_type)) logger.byType[row.event_type] += 1;
+    loggers.set(key, logger);
+  }
+  return {
+    total,
+    byType,
+    byStatus,
+    byOutcome,
+    byLogger: [...loggers.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "he")),
+    complete: rows.length >= total,
+  };
+}
+
+type RangeQuery = PromiseLike<{ data: unknown[] | null; error: { message: string } | null; count?: number | null }> & {
+  range(from: number, to: number): RangeQuery;
+};
+
+/** Reads every row of one filtered query in pages (the first page gives the count; the rest run in parallel). */
+async function readAllPages(make: () => RangeQuery, cap: number) {
+  const first = await make().range(0, SUMMARY_PAGE - 1);
+  if (first.error) throw new Error(first.error.message);
+  const rows = [...((first.data ?? []) as SummaryRow[])];
+  const total = typeof first.count === "number" ? first.count : rows.length;
+  const pages: Promise<SummaryRow[]>[] = [];
+  for (let from = SUMMARY_PAGE; from < Math.min(total, cap); from += SUMMARY_PAGE) {
+    pages.push(Promise.resolve(make().range(from, Math.min(from + SUMMARY_PAGE, cap) - 1)).then((page) => {
+      if (page.error) throw new Error(page.error.message);
+      return (page.data ?? []) as SummaryRow[];
+    }));
+  }
+  for (const page of await Promise.all(pages)) rows.push(...page);
+  return { rows, total };
+}
+
+const SUMMARY_COLUMNS = "sales_user_id,salesperson,event_type,status,quick_outcome:metadata->>quickOutcome";
+
 export async function fetchSalesActivityFeed(
   viewer: { id: string; canViewTeam: boolean },
   params: SalesActivityFeedParams,
 ) {
   if (params.scope === "team" && !viewer.canViewTeam) throw new Error("SALES_FORBIDDEN");
-  const loggerId = cleanUuid(params.loggerId);
+  const loggerIds = cleanUuidList(params.loggerId);
+  const outcome = params.outcome?.trim() || null;
+  if (outcome && !isSalesQuickOutcomeId(outcome)) throw new Error("SALES_ACTIVITY_FILTER_INVALID");
+  const due = params.due?.trim() || null;
+  if (due && !(SALES_ACTIVITY_DUE as readonly string[]).includes(due)) throw new Error("SALES_ACTIVITY_FILTER_INVALID");
+  const today = israelDate();
   const ownerId = params.scope === "team" ? cleanUuid(params.ownerId) : null;
   const clientRef = params.clientRef?.trim() || null;
   if (clientRef && (clientRef.length > 100 || !/^(bina|local|name):/.test(clientRef))) throw new Error("SALES_ACTIVITY_FILTER_INVALID");
@@ -162,11 +259,20 @@ export async function fetchSalesActivityFeed(
   const clientCode = params.client && /^\d+$/.test(params.client.trim()) ? Number(params.client.trim()) : null;
   const supabase = createServiceSupabase();
 
-  const build = () => {
-    let query = supabase.from("mart_sales_activity_scoped").select(FEED_COLUMNS, { count: "exact" });
+  const build = (columns: string = FEED_COLUMNS) => {
+    let query = supabase.from("mart_sales_activity_scoped").select(columns, { count: "exact" });
     if (params.scope === "mine") query = query.eq("sales_user_id", viewer.id);
     if (params.scope === "my_customers") query = query.eq("account_manager_sales_user_id", viewer.id);
-    if (loggerId && params.scope !== "mine") query = query.eq("sales_user_id", loggerId);
+    if (loggerIds.length === 1 && params.scope !== "mine") query = query.eq("sales_user_id", loggerIds[0]);
+    if (loggerIds.length > 1 && params.scope !== "mine") query = query.in("sales_user_id", loggerIds);
+    if (outcome === "won" || outcome === "lost") query = query.eq("status", outcome);
+    else if (outcome) query = query.eq("metadata->>quickOutcome", outcome).not("status", "in", "(won,lost)");
+    if (due) {
+      query = query.in("status", [...OPEN_FOLLOW_UP_STATUSES]);
+      if (due === "overdue") query = query.lt("next_action_date", today);
+      if (due === "today") query = query.eq("next_action_date", today);
+      if (due === "upcoming") query = query.gt("next_action_date", today);
+    }
     if (ownerId) query = query.eq("account_manager_sales_user_id", ownerId);
     if (clientRef) query = query.eq("client_ref", clientRef);
     if (clientPattern) {
@@ -187,13 +293,16 @@ export async function fetchSalesActivityFeed(
   };
   const columns = ["customer_name", "salesperson", "raw_note", "ai_summary", "ai_next_action"];
   const searchText = normalizeSalesText(params.search, 120).replace(/[(),]/g, " ");
-  const { rows, count } = await heTieredSearch<ScopedActivityRow, ReturnType<typeof build>>({
-    build,
-    spec: { pattern: likePattern(params.search), ilike: columns, keyed: columns },
-    terms: searchText ? buildHeSearchTerms(searchText) : null,
+  const spec: HeSearchSpec = { pattern: likePattern(params.search), ilike: columns, keyed: columns };
+  const terms = searchText ? buildHeSearchTerms(searchText) : null;
+  const { rows, count, tier } = await heTieredSearch<ScopedActivityRow, ReturnType<typeof build>>({
+    build: () => build(),
+    spec,
+    terms,
     offset,
     limit,
   });
+  const summary = params.summary === false ? null : await summarizeFilteredSet(() => build(SUMMARY_COLUMNS), spec, terms?.key ?? null, terms?.layoutKey ?? null, tier);
 
   const ids = rows.map((row) => row.id);
   const [withAttachments, touches, reasons] = await Promise.all([
@@ -243,5 +352,38 @@ export async function fetchSalesActivityFeed(
     scope: params.scope,
     sort,
     period: params.period ?? null,
+    summary,
   };
+}
+
+/**
+ * Summary over the same rows the list pages through: the search tier the list used decides the filter
+ * (plain matches, plus tolerant-key matches for "normalized", or the wrong-layout reading).
+ */
+async function summarizeFilteredSet<Q extends RangeQuery & { or(filters: string): Q }>(
+  build: () => Q,
+  spec: HeSearchSpec,
+  key: string | null,
+  layoutKey: string | null,
+  tier: HeTier,
+) {
+  const plainOr = hePlainOr(spec);
+  const queries: Array<() => RangeQuery> = [];
+  if (tier === "none" || !plainOr) queries.push(build);
+  else if (tier === "layout") {
+    const layoutOr = heKeyOr(spec, layoutKey);
+    if (layoutOr) queries.push(() => build().or(layoutOr));
+  } else {
+    queries.push(() => build().or(plainOr));
+    const keyOr = tier === "normalized" ? heKeyOr(spec, key) : null;
+    if (keyOr) queries.push(() => heNotPlainOr(spec).reduce((query, exclusion) => query.or(exclusion), build().or(keyOr)));
+  }
+  const rows: SummaryRow[] = [];
+  let total = 0;
+  for (const make of queries) {
+    const result = await readAllPages(make, Math.max(0, SALES_ACTIVITY_SUMMARY_MAX_ROWS - rows.length));
+    rows.push(...result.rows);
+    total += result.total;
+  }
+  return summarizeSalesActivityRows(rows, total);
 }

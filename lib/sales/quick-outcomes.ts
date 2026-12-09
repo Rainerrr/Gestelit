@@ -79,3 +79,16 @@ export function applySalesQuickOutcome<T extends QuickFields>(input: T, outcomeI
     quick_outcome: outcome.id,
   };
 }
+
+/**
+ * The outcome an activity row counts under in the activity report (filter and summary.byOutcome):
+ * the deal status wins (won / lost, so older rows without a preset still count), otherwise the preset id stored
+ * in metadata.quickOutcome; rows with neither have no outcome (null). SQL twin: the `outcome` filter in
+ * lib/data/sales-activity-feed.ts (status for won/lost, metadata->>quickOutcome for the rest).
+ */
+export function salesActivityOutcome(row: { status?: unknown; quick_outcome?: unknown }): SalesQuickOutcomeId | null {
+  if (row.status === "won") return "won";
+  if (row.status === "lost") return "lost";
+  if (isSalesQuickOutcomeId(row.quick_outcome) && row.quick_outcome !== "won" && row.quick_outcome !== "lost") return row.quick_outcome;
+  return null;
+}

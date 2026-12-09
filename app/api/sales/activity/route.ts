@@ -11,7 +11,7 @@ import { uploadSalesAttachmentToStorage, validateSalesAttachment } from "@/lib/u
 import { normalizeSalesInteger, normalizeSalesText, SalesValidationError } from "@/lib/data/sales-log-utils";
 import { applySalesQuickOutcome } from "@/lib/sales/quick-outcomes";
 import { salesListParams } from "@/app/api/admin/sales-daily-log/_route-utils";
-import { runSalesFollowUpReminders } from "@/lib/data/sales-notifications";
+import { resolveSalesNotificationsForRef, runSalesFollowUpReminders } from "@/lib/data/sales-notifications";
 import { israelDate } from "@/lib/sales/dates";
 
 export const dynamic = "force-dynamic";
@@ -53,7 +53,7 @@ function formPayload(formData: FormData): Omit<SalesActivityInput, "salesperson"
     status: formText(formData, "status"),
     contact_occurred: formBooleanOrNull(formData, "contact_occurred"),
     raw_note: formText(formData, "raw_note"),
-  }, formText(formData, "quick_outcome"));
+  }, formText(formData, "quick_outcome") || formText(formData, "outcome")); // "outcome" = the UI's name for the same key
   return {
     event_type: quick.event_type as SalesActivityInput["event_type"],
     event_at: formText(formData, "event_at") || null,
@@ -90,7 +90,9 @@ function createErrorResponse(error: unknown) {
   const message = error instanceof Error ? error.message : "SALES_ACTIVITY_CREATE_FAILED";
   if (message === "SALES_UNAUTHORIZED") return NextResponse.json({ error: message }, { status: 401 });
   if (message === "SALES_FORBIDDEN") return NextResponse.json({ error: message }, { status: 403 });
-  if (message === "SALES_CLIENT_NOT_FOUND") return NextResponse.json({ error: message }, { status: 404 });
+  if (message === "SALES_CLIENT_NOT_FOUND" || message === "SALES_RESOLVES_ACTIVITY_NOT_FOUND") {
+    return NextResponse.json({ error: message }, { status: 404 });
+  }
   if (error instanceof SalesValidationError || CREATE_BAD_REQUEST.has(message)) {
     return NextResponse.json({ error: message }, { status: 400 });
   }
@@ -139,7 +141,9 @@ export async function POST(request: Request) {
     }
     const files = allFiles;
 
-    const activity = await createSalesActivityForUser(user, formPayload(formData));
+    // "דווח" on a follow-up task: the follow-up is closed in the same transaction as the new report.
+    const resolvesActivityId = formText(formData, "resolves_activity_id").trim() || null;
+    const activity = await createSalesActivityForUser(user, formPayload(formData), { resolvesActivityId });
     const attachments = [];
 
     for (const file of files) {
@@ -163,7 +167,14 @@ export async function POST(request: Request) {
       await runSalesFollowUpReminders({ salesUserId: user.id }).catch((error) => console.error("SALES_FOLLOW_UP_REMINDER_FAILED", error));
     }
 
-    return NextResponse.json({ activity: { ...activity, attachments } }, { status: 201 });
+    if (resolvesActivityId) {
+      await resolveSalesNotificationsForRef("activity", resolvesActivityId).catch((error) => console.error("SALES_FOLLOW_UP_REMINDER_FAILED", error));
+    }
+
+    return NextResponse.json({
+      activity: { ...activity, attachments },
+      ...(resolvesActivityId ? { resolved: { id: resolvesActivityId } } : {}),
+    }, { status: 201 });
   } catch (error) {
     return createErrorResponse(error);
   }
