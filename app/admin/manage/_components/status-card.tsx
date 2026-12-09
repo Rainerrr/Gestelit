@@ -74,14 +74,14 @@ const ColorPicker = ({
       >
         <span
           aria-hidden
-          className="h-4 w-4 rounded-sm shadow-sm"
+          className="h-4 w-4 rounded-sm"
           style={{ backgroundColor: value }}
         />
       </button>
       {isOpen && (
         <div
           role="listbox"
-          className="absolute left-0 bottom-full z-50 mb-2 w-[180px] rounded-lg border border-input bg-popover p-2 shadow-lg"
+          className="absolute left-0 bottom-full z-50 mb-2 w-[180px] rounded-lg border border-input bg-popover p-2 shadow-float"
         >
           <div className="grid grid-cols-5 gap-1.5">
             {ALLOWED_STATUS_COLORS.map((hex) => (
@@ -126,14 +126,14 @@ const REPORT_TYPE_OPTIONS: {
     label: "דיווח תקלה",
     shortLabel: "תקלה",
     icon: AlertTriangle,
-    activeClass: "bg-red-600 text-white border-red-500",
+    activeClass: "bg-late-tint text-late border-late/40",
   },
   {
     value: "general",
     label: "דיווח כללי",
     shortLabel: "כללי",
     icon: FileText,
-    activeClass: "bg-blue-600 text-white border-blue-500",
+    activeClass: "bg-sunken text-foreground border-rule-strong",
   },
 ];
 
@@ -307,7 +307,7 @@ export const StatusCard = ({
           className={`h-8 w-8 shrink-0 ${
             isProtected
               ? "opacity-30 cursor-not-allowed text-muted-foreground"
-              : "text-red-400 hover:text-red-300 hover:bg-red-500/10"
+              : "text-late hover:bg-late-tint"
           }`}
         >
           <Trash2 className="h-4 w-4" />

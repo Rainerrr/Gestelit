@@ -67,7 +67,7 @@ const SortableRow = ({
     <div
       ref={setNodeRef}
       style={style}
-      className="flex items-start gap-2 rounded-md border border-input bg-secondary px-2 py-2 shadow-sm sm:gap-3 sm:rounded-lg sm:px-3 sm:py-2"
+      className="flex items-start gap-2 rounded-md border border-input bg-secondary px-2 py-2 sm:gap-3 sm:rounded-lg sm:px-3 sm:py-2"
     >
       <div className="flex w-12 flex-col items-center gap-1 pt-1 sm:w-14 sm:gap-2">
         <span className="text-base font-semibold text-foreground sm:text-lg">
@@ -124,7 +124,7 @@ const SortableRow = ({
         onClick={() => onRemove(kind, item.id)}
         disabled={loading || listLength <= 1}
         aria-label="מחיקת פריט"
-        className="self-start h-8 px-2 text-red-400 hover:text-red-300 hover:bg-red-500/10 disabled:opacity-60 sm:h-9"
+        className="self-start h-8 px-2 text-late hover:bg-late-tint disabled:opacity-60 sm:h-9"
       >
         <Trash2 className="h-4 w-4" />
       </Button>
@@ -365,7 +365,7 @@ export const StationChecklistDialog = ({
 
   const renderTab = (kind: ChecklistKind, items: StationChecklistItem[]) => (
     <div className="space-y-3">
-      <div className="rounded-xl border border-border bg-card/50 backdrop-blur-sm overflow-hidden">
+      <div className="rounded-lg border border-border bg-card overflow-hidden">
         <div className="flex flex-row items-center justify-between gap-3 px-4 py-3 border-b border-border">
           <div className="space-y-1 text-right">
             <h4 className="text-base font-semibold text-foreground">
@@ -448,7 +448,7 @@ export const StationChecklistDialog = ({
           {error ? (
             <Alert
               variant="destructive"
-              className="border-red-500/30 bg-red-500/10 text-right text-sm text-red-400"
+              className="border-late/30 bg-late-tint text-right text-sm text-late"
             >
               <AlertDescription>{error}</AlertDescription>
             </Alert>

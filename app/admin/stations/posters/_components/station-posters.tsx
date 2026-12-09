@@ -22,7 +22,7 @@ const steps = [
 type LoadState = "loading" | "ready" | "error";
 
 const StationPoster = ({ station, url }: { station: Station; url: string }) => (
-  <article className="mx-auto flex w-full max-w-[210mm] flex-col items-center gap-6 bg-white px-8 py-10 text-center text-black shadow-sm print:h-[270mm] print:w-[190mm] print:max-w-none print:justify-between print:break-after-page print:px-0 print:py-4 print:shadow-none print:last:break-after-auto">
+  <article className="mx-auto flex w-full max-w-[210mm] flex-col items-center gap-6 bg-white px-8 py-10 text-center text-black print:h-[270mm] print:w-[190mm] print:max-w-none print:justify-between print:break-after-page print:px-0 print:py-4 print:shadow-none print:last:break-after-auto">
     <header className="flex items-center gap-3">
       <span data-brand-logo>
         <GestelitLogo size="lg" />
@@ -36,7 +36,7 @@ const StationPoster = ({ station, url }: { station: Station; url: string }) => (
       </h1>
       <p className="text-lg text-neutral-700">
         קוד תחנה:{" "}
-        <bdi dir="ltr" className="font-mono">
+        <bdi dir="ltr" className="num">
           {station.code}
         </bdi>
       </p>
@@ -56,16 +56,14 @@ const StationPoster = ({ station, url }: { station: Station; url: string }) => (
         </li>
       ))}
     </ol>
-    <footer className="space-y-1 text-base text-neutral-700">
+    <footer className="text-base text-neutral-700">
       <p>בעיה בכניסה? פנו לאחראי המשמרת.</p>
-      <p dir="ltr" className="break-all font-mono text-sm">
-        {url}
-      </p>
     </footer>
   </article>
 );
 
-export const StationPosters = ({ origin }: { origin: string }) => {
+/** `only` = a station code: start with just that poster selected (from the ⋯ "הדפסת פוסטר" on תחנות). */
+export const StationPosters = ({ origin, only }: { origin: string; only?: string }) => {
   const { hasAccess } = useAdminGuard();
   const [stations, setStations] = useState<Station[]>([]);
   const [loadState, setLoadState] = useState<LoadState>("loading");
@@ -82,6 +80,9 @@ export const StationPosters = ({ origin }: { origin: string }) => {
           .filter((station) => station.is_active)
           .sort((a, b) => a.name.localeCompare(b.name, "he"));
         setStations(activeStations);
+        if (only && activeStations.some((station) => station.code === only)) {
+          setExcludedIds(new Set(activeStations.filter((station) => station.code !== only).map((station) => station.id)));
+        }
         setLoadState("ready");
       })
       .catch(() => {
@@ -90,7 +91,7 @@ export const StationPosters = ({ origin }: { origin: string }) => {
     return () => {
       active = false;
     };
-  }, [hasAccess]);
+  }, [hasAccess, only]);
 
   const selectedStations = useMemo(
     () => stations.filter((station) => !excludedIds.has(station.id)),
@@ -114,9 +115,9 @@ export const StationPosters = ({ origin }: { origin: string }) => {
       <div className="mx-auto mb-4 max-w-[210mm] space-y-4 print:hidden">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Button asChild variant="outline" size="sm">
-            <Link href="/admin/manage">
+            <Link href="/admin/stations">
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
-              חזרה לניהול תחנות
+              חזרה לתחנות
             </Link>
           </Button>
           <Button
@@ -130,14 +131,10 @@ export const StationPosters = ({ origin }: { origin: string }) => {
           </Button>
         </div>
 
-        <section className="rounded-xl border border-border bg-card p-4">
+        <section className="rounded-lg border border-border bg-card p-4">
           <h1 className="text-lg font-semibold text-foreground">פוסטרים עם QR לתחנות</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            פוסטר A4 לכל תחנה. הסריקה פותחת את מסך הכניסה של העובדים ואחרי הכניסה עוברת ישר לתחנה. הקודים מובילים אל{" "}
-            <span dir="ltr" className="font-mono">
-              {origin}
-            </span>
-            .
+            פוסטר A4 לכל תחנה. הסריקה פותחת את מסך הכניסה של העובדים ואחרי הכניסה עוברת ישר לתחנה.
           </p>
 
           {loadState === "loading" ? (
@@ -171,7 +168,7 @@ export const StationPosters = ({ origin }: { origin: string }) => {
                       />
                       <label htmlFor={checkboxId} className="flex min-w-0 flex-1 items-center justify-between gap-2 text-sm">
                         <span className="truncate font-medium text-foreground">{station.name}</span>
-                        <bdi dir="ltr" className="font-mono text-xs text-muted-foreground">
+                        <bdi dir="ltr" className="num text-xs text-muted-foreground">
                           {station.code}
                         </bdi>
                       </label>
