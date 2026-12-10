@@ -1,0 +1,28 @@
+                                   label                                   |   ms   | shared_hit | shared_read | temp_read | temp_written 
+---------------------------------------------------------------------------+--------+------------+-------------+-----------+--------------
+ 01b overview count link_status=at_risk                                    |   11.2 |        979 |           0 |         0 |            0
+ 01 wo_status link_status,synced_at order synced_at limit 5000 (old probe) |   21.9 |         35 |         947 |         0 |            0
+ 02b search_sales_client_activity_scoped                                   | 3881.3 |       6151 |           0 |    441124 |         3495
+ 02 search_sales_client_activity                                           |   80.3 |       1534 |           0 |       472 |          474
+ 04b get_procurement_data_check search                                     |  225.5 |      91769 |        5754 |         0 |          173
+ 04 get_procurement_data_check 1y                                          |   56.0 |      30844 |           0 |         0 |            0
+ 05b rpc_bina_dashboard_summary_v2                                         |  350.3 |    1062164 |           0 |         0 |            0
+ 05 rpc_bina_production_dashboard                                          |  327.2 |     273023 |        7910 |      4311 |         4319
+ 06b get_procurement_analysis 5y                                           |  406.5 |       1946 |           0 |     26943 |         7248
+ 06 get_procurement_analysis ytd                                           |   68.3 |        428 |         376 |      3106 |          431
+ 07b client_activity order combined_score limit 20                         |   53.5 |       1530 |           0 |       472 |          474
+ 07 client_activity_scoped order combined_score limit 20                   | 6730.6 |       6132 |           0 |    441124 |         3492
+ 11b wo_status exact count                                                 |    1.7 |         84 |           0 |         0 |            0
+ 11 wo_status page received_at desc limit 50                               |   53.9 |     120981 |           0 |         0 |            0
+ 12 sales_customer_directory page + count                                  |    3.9 |        183 |           0 |         0 |            0
+ 13 activity_scoped 30d page                                               |  917.9 |       4089 |           3 |       576 |         2036
+ 13b activity_scoped 30d exact count                                       |  903.3 |       3416 |           0 |       576 |         2036
+ D1 get_admin_dashboard                                                    |   85.8 |       3628 |           0 |      3245 |          470
+ F1 metric_trust (freshness chip)                                          |   98.8 |     265541 |           0 |         0 |            0
+ F2 sync_log latest 20                                                     |   13.6 |        172 |        6571 |         0 |            0
+ F3 data_quality                                                           |   26.2 |       3546 |           0 |         0 |            0
+ F4 sync_health                                                            |   16.7 |        858 |           0 |         0 |            0
+ I1 ingest gimur 100 unchanged                                             |    1.1 |        494 |           0 |         0 |            0
+ I3 ingest rashi 100 unchanged                                             |    2.2 |        497 |           0 |         0 |            0
+(24 rows)
+
