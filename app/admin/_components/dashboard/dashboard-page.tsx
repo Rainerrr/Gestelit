@@ -53,7 +53,6 @@ import {
  */
 
 const TITLE = "תמונת מצב";
-const TILE_SPAN = ["md:col-span-2", "md:col-span-2", "md:col-span-2", "md:col-span-3", "col-span-2 md:col-span-3"].map((span) => `${span} xl:col-span-1`);
 const POLL_MS = 5 * 60_000;
 
 const axisMoney = (value: number) => (value === 0 ? "0" : moneyShort(value).replace(/\s*₪$/, ""));
@@ -183,7 +182,7 @@ export function DashboardPage() {
   const attention = data ? attentionItems(data, money) : [];
 
   return (
-    <AppPage variant="fluid" className="space-y-5 lg:px-6 lg:py-5">
+    <AppPage variant="fluid" className="dash space-y-5 lg:px-6 lg:py-5">
       <PageHeader
         title={TITLE}
         context={
@@ -207,18 +206,17 @@ export function DashboardPage() {
       />
 
       {/* 1. Headline tiles */}
-      {/* 5 across from xl; 3 + 2 (full rows) on a narrower laptop or tablet; 2 + 2 + 1 on the phone. */}
-      <section aria-label="מדדים מרכזיים" className="grid grid-cols-2 gap-3 md:grid-cols-6 xl:grid-cols-5">
+      {/* Laid out by the width the page really has (container queries in globals.css), not the window: with the AI panel open a 1366 laptop gets 3 + 2, not 5 squeezed tiles. */}
+      <section aria-label="מדדים מרכזיים" className="dash-tiles">
         {tiles.map((tile, index) => (
-          <div key={index} className={cn("flex min-w-0 [&>*]:flex-1", TILE_SPAN[index])}>{tile}</div>
+          <div key={index} className="flex min-w-0 [&>*]:flex-1">{tile}</div>
         ))}
       </section>
 
       {/* 2. Revenue trend · needs attention */}
-      <div className="grid gap-3 xl:grid-cols-3">
+      <div className="dash-main">
         <ChartCard
           id="revenue"
-          className="xl:col-span-2"
           title="הכנסות לפי חודש"
           meaning={
             year ? (
@@ -268,7 +266,7 @@ export function DashboardPage() {
       </div>
 
       {/* 3. Production load · customer debt */}
-      <div className="grid gap-3 lg:grid-cols-2">
+      <div className="dash-pair">
         <ChartCard
           id="production"
           title="הזמנות פתוחות לפי שלב"
@@ -349,7 +347,7 @@ export function DashboardPage() {
       </div>
 
       {/* 4. Rankings · sales by rep */}
-      <div className="grid gap-3 lg:grid-cols-2">
+      <div className="dash-pair">
         <ChartCard
           id="ranking"
           title={ranking === "customers" ? "לקוחות מובילים" : "ספקים מובילים"}
