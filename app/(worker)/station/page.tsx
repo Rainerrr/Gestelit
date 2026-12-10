@@ -33,6 +33,7 @@ import {
   SessionRecoveryDialog,
   type SessionRecoveryInfo,
 } from "@/components/dialogs/session-recovery-dialog";
+import { filterHebrew } from "@/lib/search/hebrew";
 
 /**
  * Group stations by station_type for department display.
@@ -160,12 +161,7 @@ export default function StationPage() {
   const filteredStations = useMemo(() => {
     if (!searchQuery.trim()) return stations;
 
-    const query = searchQuery.toLowerCase();
-    return stations.filter(
-      (s) =>
-        s.name.toLowerCase().includes(query) ||
-        s.code.toLowerCase().includes(query)
-    );
+    return filterHebrew(stations, searchQuery, (s) => [s.name, s.code]);
   }, [stations, searchQuery]);
 
   const stationGroups = useMemo(

@@ -7,7 +7,10 @@ import type {
   SessionStatusEvent,
 } from "@/lib/data/admin-dashboard";
 import type { LiveJobProgress } from "@/lib/types";
-import { clearAdminLoggedIn } from "./auth-helpers";
+import {
+  clearAdminLoggedIn,
+  redirectToSignInAfterUnauthorized,
+} from "./auth-helpers";
 
 type WorkerPayload = {
   worker_code: string;
@@ -28,6 +31,7 @@ type StationPayload = {
   end_checklist?: Station["end_checklist"];
   maintenance_enabled?: boolean;
   maintenance_services?: unknown[];
+  rated_units_per_hour?: number | null;
 };
 
 type WorkerUpdatePayload = Partial<WorkerPayload>;
@@ -57,9 +61,7 @@ async function handleResponse<T>(response: Response): Promise<T> {
     if (response.status === 401 || payload.error === "UNAUTHORIZED") {
       if (typeof window !== "undefined") {
         clearAdminLoggedIn();
-        if (window.location.pathname.startsWith("/admin")) {
-          window.location.href = "/";
-        }
+        redirectToSignInAfterUnauthorized();
       }
     }
 
@@ -442,7 +444,12 @@ type JobPayload = {
   // planned_quantity removed - now set per job_item
 };
 
-type JobUpdatePayload = Partial<Omit<JobPayload, "job_number">>;
+type JobUpdatePayload = Partial<Omit<JobPayload, "job_number">> & {
+  /** "YYYY-MM-DD" release start (Israel); null = release now. */
+  release_date?: string | null;
+  /** "YYYY-MM-DD" BINA due date to keep the job date against. */
+  bina_due_acknowledged_date?: string | null;
+};
 
 export async function fetchJobsAdminApi(params?: {
   search?: string;

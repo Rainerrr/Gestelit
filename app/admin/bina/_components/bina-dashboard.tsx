@@ -62,6 +62,14 @@ import { cn } from "@/lib/utils";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  BINA_OPERATIONAL_START,
+  BINA_OPERATIONAL_START_LABEL,
+  BINA_OPERATIONAL_START_MONTH_LABEL,
+} from "@/lib/bina/operational-scope";
+import { binaClosedStateLabel, formatBinaStatusText, isBinaWorkOrderClosed, workOrderLinkLabel } from "@/lib/bina/work-order-state";
+import { formatBinaFreshness, isBinaFreshnessLate } from "@/lib/bina/freshness";
+import { instantToReleaseDate } from "@/lib/data/job-release";
 
 type TabId =
   | "overview"
@@ -150,25 +158,10 @@ function formatDate(value: unknown, withTime = false) {
   }).format(date);
 }
 
-function statusLabel(status: string | null | undefined) {
-  switch (status) {
-    case "linked":
-      return "מקושר";
-    case "not_imported":
-      return "טרם נפתחה עבודה";
-    case "quantity_mismatch":
-      return "פער כמות";
-    case "at_risk":
-      return "בסיכון";
-    default:
-      return status ?? "-";
-  }
-}
-
 function valueLabel(value: unknown) {
   switch (String(value ?? "")) {
     case "new_candidate":
-      return "לבחירה ולהכנת עבודה";
+      return "ממתינה לשחרור";
     case "not_imported":
       return "טרם נפתחה עבודה";
     case "purchase_request":
@@ -279,6 +272,17 @@ function statusVariant(status: string | null | undefined) {
   if (status === "not_imported" || status === "missing_import" || status === "stale" || status === "sent_open" || status === "open" || status === "open_inferred" || status === "missing" || status === "unknown" || status === "material_or_purchase_open" || status === "sent_open_delivery" || status === "missing_route_rows" || status === "partial_sample" || status === "fallback" || status === "inferred" || status === "missing_data" || status === "purchase_requested") return "bg-amber-500/10 text-amber-400 border-amber-500/20";
   if (status === "quantity_mismatch" || status === "late_or_unfinished" || status === "at_risk" || status === "empty" || status === "blocked" || status === "blocked_partial_sample" || status === "overdue" || status === "suspicious" || status === "short_or_unknown") return "bg-red-500/10 text-red-400 border-red-500/20";
   return "bg-muted text-muted-foreground border-border";
+}
+
+/** Gestelit link badge that never calls a shipped or cancelled PKA "not yet opened". */
+function LinkStatusBadge({ row }: { row: AnyRow | null | undefined }) {
+  const linkStatus = row?.link_status == null ? null : String(row.link_status);
+  const closed = linkStatus === "not_imported" && isBinaWorkOrderClosed(row?.status_text as string | null | undefined);
+  return (
+    <Badge className={closed ? statusVariant("closed") : statusVariant(linkStatus)}>
+      {workOrderLinkLabel(linkStatus, row?.status_text as string | null | undefined)}
+    </Badge>
+  );
 }
 
 function hasBadEncoding(value: unknown) {
@@ -616,6 +620,44 @@ function RelationshipSummary({
   );
 }
 
+/** P1c: materials of the PKA and its open purchase requests; files wait on Q9. */
+function ReleaseMaterialsPreview({ detail }: { detail: AnyRow | null }) {
+  const materials = Array.isArray(detail?.materials) ? detail.materials as AnyRow[] : [];
+  const files = (detail?.files ?? null) as AnyRow | null;
+  return (
+    <div className="grid gap-4 border-t pt-3 md:grid-cols-2">
+      <div>
+        <h5 className="mb-1 text-sm font-semibold">חומרים</h5>
+        {materials.length === 0 ? (
+          <p className="text-sm text-muted-foreground">לא נמצאו ב-BINA שורות חומר או בקשות רכש פתוחות לפק״ע הזו.</p>
+        ) : (
+          <ul className="space-y-1 text-sm">
+            {materials.map((material) => (
+              <li key={String(material.key)} className="flex flex-wrap items-baseline gap-x-2">
+                <span className="font-medium">{String(material.name || "פריט ללא שם")}</span>
+                {material.itemCode ? <span className="text-xs text-muted-foreground"><Bdi>{String(material.itemCode)}</Bdi></span> : null}
+                {material.requiredQuantity != null ? <span className="tabular-nums text-muted-foreground">כמות בפק״ע: {formatNumber(material.requiredQuantity)}</span> : null}
+                {numberValue(material.openPurchaseQuantity) > 0 ? (
+                  <span className="inline-flex items-center gap-1 text-muted-foreground">
+                    <span aria-hidden className="h-2 w-2 rounded-full bg-amber-500" />
+                    ברכש פתוח: {formatNumber(material.openPurchaseQuantity)}
+                    {Array.isArray(material.suppliers) && material.suppliers.length > 0 ? ` · ${(material.suppliers as string[]).join(", ")}` : ""}
+                  </span>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="mt-1 text-xs text-muted-foreground">הכמויות ביחידות של BINA (לעיתים גליונות), לא ביחידות המוצר המוגמר.</p>
+      </div>
+      <div>
+        <h5 className="mb-1 text-sm font-semibold">קבצים</h5>
+        <p className="text-sm text-muted-foreground">{String(files?.reason ?? "רשימת הקבצים אינה זמינה כרגע. יש לבדוק את הקבצים ב-BINA.")}</p>
+      </div>
+    </div>
+  );
+}
+
 function SimpleTable({
   rows,
   columns,
@@ -882,6 +924,10 @@ export const BinaDashboard = ({ initialBinaId, initialPresetId }: { initialBinaI
   const [loadError, setLoadError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [includeHistory, setIncludeHistory] = useState(false);
+  // P1a: the search tab lists PKAs BINA still has open unless asked for shipped/cancelled too.
+  const [includeClosed, setIncludeClosed] = useState(false);
+  const [releaseDate, setReleaseDate] = useState("");
+  const [now, setNow] = useState(() => new Date());
   const [isLoading, setIsLoading] = useState(false);
   const [selectedOrder, setSelectedOrder] = useState<AnyRow | null>(null);
   const orderRequest = useRef(0);
@@ -957,7 +1003,7 @@ export const BinaDashboard = ({ initialBinaId, initialPresetId }: { initialBinaI
         const data = await fetchBinaWorkOrdersApi({ limit: 12, incoming: true }) as { rows: AnyRow[] };
         setRows(data.rows);
       } else if (activeTab === "production") {
-        const data = await fetchBinaWorkOrdersApi({ search, limit: 80, history: includeHistory ? "all" : undefined }) as { rows: AnyRow[] };
+        const data = await fetchBinaWorkOrdersApi({ search, limit: 80, history: includeHistory ? "all" : undefined, status: includeClosed ? "all" : undefined }) as { rows: AnyRow[] };
         setRows(data.rows);
       } else if (activeTab === "purchasing") {
         const data = await fetchBinaPurchasingApi({ search, limit: 80 }) as { rows: AnyRow[] };
@@ -993,16 +1039,23 @@ export const BinaDashboard = ({ initialBinaId, initialPresetId }: { initialBinaI
     } finally {
       setIsLoading(false);
     }
-  }, [activeTab, financeFilter, hasAccess, includeHistory, loadOverview, loadSavedQuestions, savedQuestions.length, search]);
+  }, [activeTab, financeFilter, hasAccess, includeClosed, includeHistory, loadOverview, loadSavedQuestions, savedQuestions.length, search]);
 
   useEffect(() => {
     void loadCurrent();
   }, [loadCurrent]);
 
+  // Keeps "עודכן מ-BINA לפני X דק׳" current without reloading data.
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   const openOrder = async (row: AnyRow) => {
     const request = ++orderRequest.current;
     setSelectedOrder(row);
     setOrderDetail(null);
+    setReleaseDate("");
     setImportPreview(null);
     setReadinessConfirmed(false);
     setShowImportPanel(false);
@@ -1066,7 +1119,7 @@ export const BinaDashboard = ({ initialBinaId, initialPresetId }: { initialBinaI
   const confirmImport = async (commit = false) => {
     if (!selectedOrder) return;
     if (selectedPresetId === "none" && selectedStationIds.length === 0) {
-      setImportError("בחר תבנית או לפחות תחנה אחת לפני יצירת עבודה בגסטליט.");
+      setImportError("בחרו תבנית או לפחות תחנה אחת לפני שחרור לרצפה.");
       return;
     }
 
@@ -1079,6 +1132,7 @@ export const BinaDashboard = ({ initialBinaId, initialPresetId }: { initialBinaI
         dryRun: !commit,
         previewHash: typeof importPreview?.previewHash === "string" ? importPreview.previewHash : undefined,
         readinessConfirmed,
+        release_date: releaseDate || null,
       }) as AnyRow;
       if (commit) {
         setImportResult(result); setImportPreview(null);
@@ -1148,13 +1202,24 @@ export const BinaDashboard = ({ initialBinaId, initialPresetId }: { initialBinaI
     deliveries?: AnyRow;
   } | null;
 
+  const lastBinaSyncAt = overviewData?.sync?.lastSyncedAt as string | null | undefined;
+  // Below xl the freshness line sits above the buttons, so it does not squeeze the tab strip
+  // into extra rows on a laptop-sized screen.
   const headerActions = (
+    <div className="flex flex-col items-end gap-1.5 xl:flex-row xl:items-center xl:gap-2">
+    {overviewData && (
+      <span className="hidden items-center gap-1.5 text-xs text-muted-foreground sm:inline-flex" title={formatDate(lastBinaSyncAt, true)}>
+        <span aria-hidden className={cn("h-2 w-2 rounded-full", isBinaFreshnessLate(lastBinaSyncAt, now) ? "bg-amber-500" : "bg-emerald-500")} />
+        {formatBinaFreshness(lastBinaSyncAt, now)}
+      </span>
+    )}
     <div className="flex items-center gap-2">
-    <Link href="/admin/bina/weekly" className="rounded-lg border px-3 py-2 text-sm font-medium">סקירה שבועית</Link>
-    <Button variant="outline" onClick={() => setActiveTab("ai")} className="gap-2">
-      <Sparkles className="h-4 w-4" />
-      שאל את BINA
-    </Button>
+      <Link href="/admin/bina/weekly" className="rounded-lg border px-3 py-2 text-sm font-medium">סקירה שבועית</Link>
+      <Button variant="outline" onClick={() => setActiveTab("ai")} className="gap-2">
+        <Sparkles className="h-4 w-4" />
+        שאל את BINA
+      </Button>
+    </div>
     </div>
   );
   const drawerOrder = ((orderDetail?.order as AnyRow | undefined) ?? selectedOrder) as AnyRow | null;
@@ -1194,7 +1259,7 @@ export const BinaDashboard = ({ initialBinaId, initialPresetId }: { initialBinaI
     visibleSummary: [
       `tab=${activeTab}`,
       overviewData?.sync?.lastSyncedAt ? `lastSync=${String(overviewData.sync.lastSyncedAt)}` : null,
-      `manufacturingSince=2024-11-01; historicalSearch=${includeHistory}; not-imported is not a backlog or risk; suggest latest open BINA arrivals by received_at`,
+      `manufacturingSince=${BINA_OPERATIONAL_START}; historicalSearch=${includeHistory}; closedIncluded=${includeClosed}; not-imported is not a backlog or risk; suggest latest open BINA arrivals by received_at`,
       rows.length ? `visibleRows=${rows.length}` : null,
     ].filter(Boolean).join("; "),
   };
@@ -1282,18 +1347,18 @@ export const BinaDashboard = ({ initialBinaId, initialPresetId }: { initialBinaI
               <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
                 <div className="max-w-2xl">
                   <p className="text-xs font-medium text-muted-foreground">מ-BINA לרצפת הייצור</p>
-                  <h2 className="mt-2 text-2xl font-semibold">מה פותחים לעבודה הבאה?</h2>
-                  <p className="mt-2 text-sm leading-6 text-muted-foreground">בחרו פק״ע שהתקבלה לאחרונה, בדקו את הפרטים ובנו את רצף התחנות לפני פתיחת העבודה.</p>
-                  <p className="mt-2 text-xs text-muted-foreground">תצוגת העבודה מתחילה ב-1 בנובמבר 2024. מידע מוקדם יותר זמין בחיפוש ההיסטורי ובשאלות ל-AI.</p>
+                  <h2 className="mt-2 text-2xl font-semibold">מה משחררים לרצפה?</h2>
+                  <p className="mt-2 text-sm leading-6 text-muted-foreground">בחרו פק״ע שהתקבלה לאחרונה, בדקו את הפרטים ובחרו מסלול תחנות. הפק״ע עצמה נשארת ב-BINA ללא שינוי.</p>
+                  <p className="mt-2 text-xs text-muted-foreground">תצוגת העבודה מתחילה ב-{BINA_OPERATIONAL_START_LABEL}. מידע מוקדם יותר זמין בחיפוש ההיסטורי ובשאלות ל-AI.</p>
                 </div>
                 <div className="flex shrink-0 flex-wrap gap-2">
                   <Button variant="outline" onClick={() => setActiveTab("production")}>חיפוש פק״ע</Button>
-                  <Button variant="outline" onClick={() => void sendAi("הצע שלוש פקעות מהחדשות ביותר שהתקבלו ב-BINA להכנה לעבודה. רק מאז נובמבר 2024, שלא נסגרו ושטרם נפתחו בגסטליט. סדר לפי תאריך קבלה מהחדש לישן. ציין מה דורש בדיקה; אי ייבוא אינו תקלה או חוב לטיפול.")}>עזרו לי לבחור עם AI</Button>
+                  <Button variant="outline" onClick={() => void sendAi(`הצע שלוש פקעות מהחדשות ביותר שהתקבלו ב-BINA לשחרור לרצפה. רק מאז ${BINA_OPERATIONAL_START_MONTH_LABEL}, שלא נסגרו ושטרם שוחררו בגסטליט. סדר לפי תאריך קבלה מהחדש לישן. ציין מה דורש בדיקה; פק״ע שלא שוחררה אינה תקלה או חוב לטיפול.`)}>עזרו לי לבחור עם AI</Button>
                 </div>
               </div>
               <div className="mt-5 flex flex-wrap gap-x-8 gap-y-3 border-t border-border pt-4 text-sm">
                 <span><strong className="tabular-nums">{formatNumber(overviewData?.workOrders?.receivedLast30Days)}</strong> פק״עות התקבלו ב-30 הימים האחרונים</span>
-                <span><strong className="tabular-nums">{formatNumber(overviewData?.workOrders?.managed)}</strong> פק״עות מקושרות לעבודות בגסטליט מאז נובמבר 2024</span>
+                <span><strong className="tabular-nums">{formatNumber(overviewData?.workOrders?.managed)}</strong> פק״עות שוחררו לרצפה מאז {BINA_OPERATIONAL_START_MONTH_LABEL}</span>
                 <span className="text-xs text-muted-foreground">סנכרון פק״עות: <span className="inline-block">{formatDate(overviewData?.sync?.lastSyncedAt, true)}</span></span>
               </div>
             </section>
@@ -1301,9 +1366,9 @@ export const BinaDashboard = ({ initialBinaId, initialPresetId }: { initialBinaI
               <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <h2 className="text-base font-semibold">התקבלו לאחרונה ב-BINA</h2>
-                  <p className="text-sm text-muted-foreground">עד 12 הפק״עות הפתוחות האחרונות שעדיין לא נפתחו כעבודה בגסטליט, לפי תאריך קבלה. בחרו פק״ע לבדיקת הפרטים ולהכנה.</p>
+                  <p className="text-sm text-muted-foreground">עד 12 הפק״עות הפתוחות האחרונות שעדיין לא שוחררו לרצפה, לפי תאריך קבלה. בחרו פק״ע לבדיקה ולשחרור.</p>
                 </div>
-                <Button onClick={() => void sendAi("סכם את הפקעות החדשות ביותר שהתקבלו ב-BINA מאז נובמבר 2024 ואת הבדיקות הנדרשות להכנת עבודה. אל תציג את כלל הפקעות שלא יובאו כחריגה.")} className="gap-2">
+                <Button onClick={() => void sendAi(`סכם את הפקעות החדשות ביותר שהתקבלו ב-BINA מאז ${BINA_OPERATIONAL_START_MONTH_LABEL} ואת הבדיקות הנדרשות לפני שחרור לרצפה. אל תציג את כלל הפקעות שלא שוחררו כחריגה.`)} className="gap-2">
                   <Bot className="h-4 w-4" />
                   נתח עם AI
                 </Button>
@@ -1316,7 +1381,7 @@ export const BinaDashboard = ({ initialBinaId, initialPresetId }: { initialBinaI
                 { key: "bina_quantity", label: "כמות", render: (row) => formatNumber(row.bina_quantity) },
                 { key: "received_at", label: "התקבלה", render: (row) => <span className="whitespace-nowrap">{formatDate(row.received_at)}</span> },
                 { key: "due_at", label: "אספקה", render: (row) => <span className="whitespace-nowrap">{formatDate(row.due_at)}</span> },
-                { key: "prepare", label: "", render: (row) => <Button variant="outline" size="sm" onClick={(event) => { event.stopPropagation(); void openOrder(row); }} aria-label={`הכנת פק״ע ${String(row.work_order_id)}`}>הכנת עבודה</Button> },
+                { key: "prepare", label: "", render: (row) => <Button variant="outline" size="sm" onClick={(event) => { event.stopPropagation(); void openOrder(row); }} aria-label={`שחרור פק״ע ${String(row.work_order_id)}`}>בדיקה ושחרור</Button> },
               ]} />
               </div>
               <div className="grid gap-3 md:hidden">
@@ -1325,7 +1390,7 @@ export const BinaDashboard = ({ initialBinaId, initialPresetId }: { initialBinaI
                   <p className="mt-2 text-sm font-medium">{String(row.customer_name ?? "—")}</p>
                   <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{String(row.title ?? "—")}</p>
                   <dl className="mt-3 grid grid-cols-2 gap-3 text-xs"><div><dt className="text-muted-foreground">התקבלה</dt><dd className="mt-1">{formatDate(row.received_at)}</dd></div><div><dt className="text-muted-foreground">אספקה</dt><dd className="mt-1">{formatDate(row.due_at)}</dd></div></dl>
-                  <Button variant="outline" className="mt-4 w-full" onClick={() => void openOrder(row)}>הכנת פק״ע {String(row.work_order_id)}</Button>
+                  <Button variant="outline" className="mt-4 w-full" onClick={() => void openOrder(row)}>בדיקה ושחרור פק״ע {String(row.work_order_id)}</Button>
                 </article>)}
                 {rows.length === 0 && <p className="p-4 text-sm text-muted-foreground">אין פק״עות פתוחות חדשות להצגה כרגע.</p>}
               </div>
@@ -1342,12 +1407,18 @@ export const BinaDashboard = ({ initialBinaId, initialPresetId }: { initialBinaI
                   <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <h2 className="font-semibold">חיפוש פק״עות ב-BINA</h2>
-                      <p className="mt-1 text-sm text-muted-foreground">{includeHistory ? "חיפוש היסטורי מפורש · כל השנים" : "מ-1 בנובמבר 2024 · לפי תאריך קבלה, מהחדש לישן"}. לפתיחת עבודה חדשה, בחרו מהפק״עות האחרונות בסקירה.</p>
+                      <p className="mt-1 text-sm text-muted-foreground">{includeHistory ? "חיפוש היסטורי מפורש · כל השנים" : `מ-${BINA_OPERATIONAL_START_LABEL} · לפי תאריך קבלה, מהחדש לישן`} · {includeClosed ? "כולל פק״עות שנשלחו או בוטלו" : "פק״עות פתוחות ב-BINA"}. לשחרור לרצפה, בחרו מהפק״עות האחרונות בסקירה.</p>
                     </div>
-                    <label className="flex items-center gap-2 text-sm">
-                      <Checkbox checked={includeHistory} onCheckedChange={(checked) => setIncludeHistory(checked === true)} />
-                      לכלול היסטוריה מלפני נובמבר 2024
-                    </label>
+                    <div className="flex flex-wrap items-center gap-4">
+                      <label className="flex items-center gap-2 text-sm">
+                        <Checkbox checked={includeClosed} onCheckedChange={(checked) => setIncludeClosed(checked === true)} />
+                        להציג גם פק״עות שנשלחו או בוטלו
+                      </label>
+                      <label className="flex items-center gap-2 text-sm">
+                        <Checkbox checked={includeHistory} onCheckedChange={(checked) => setIncludeHistory(checked === true)} />
+                        לכלול היסטוריה מלפני {BINA_OPERATIONAL_START_MONTH_LABEL}
+                      </label>
+                    </div>
                   </div>
                 <SimpleTable
                   rows={rows}
@@ -1360,7 +1431,8 @@ export const BinaDashboard = ({ initialBinaId, initialPresetId }: { initialBinaI
                     { key: "received_at", label: "התקבלה", render: (row) => formatDate(row.received_at) },
                     { key: "bina_quantity", label: "כמות", render: (row) => formatNumber(row.bina_quantity) },
                     { key: "due_at", label: "אספקה", render: (row) => formatDate(row.due_at) },
-                    { key: "link_status", label: "קישור", render: (row) => <Badge className={statusVariant(String(row.link_status))}>{statusLabel(String(row.link_status))}</Badge> },
+                    { key: "status_text", label: "סטטוס BINA", render: (row) => <span className="whitespace-nowrap"><Bdi>{formatBinaStatusText(row.status_text as string | null)}</Bdi></span> },
+                    { key: "link_status", label: "בגסטליט", render: (row) => <LinkStatusBadge row={row} /> },
                   ]}
                 />
                 </Card>
@@ -1724,10 +1796,12 @@ export const BinaDashboard = ({ initialBinaId, initialPresetId }: { initialBinaI
               <div className="mb-4 flex items-start justify-between gap-3">
                 <div>
                   <div className="mb-2 flex flex-wrap items-center gap-2">
-                    <Badge className={statusVariant(String(drawerDecision?.blocker_type ?? drawerOrder?.link_status))}>{valueLabel(drawerDecision?.blocker_type ?? drawerOrder?.link_status)}</Badge>
+                    {binaClosedStateLabel(drawerOrder?.status_text as string | null | undefined) && !drawerOrder?.gestelit_job_id
+                      ? <Badge className={statusVariant("closed")}>{binaClosedStateLabel(drawerOrder?.status_text as string | null | undefined)}</Badge>
+                      : <Badge className={statusVariant(String(drawerDecision?.blocker_type ?? drawerOrder?.link_status))}>{valueLabel(drawerDecision?.blocker_type ?? drawerOrder?.link_status)}</Badge>}
                     <Badge className={statusVariant(String(drawerDecision?.relationship_confidence))}>אמינות קשר: {valueLabel(drawerDecision?.relationship_confidence)}</Badge>
                   </div>
-                  <h2 className="text-lg font-semibold">הכנת פק״ע <bdi dir="ltr">{String(drawerOrder?.work_order_id ?? selectedOrder.work_order_id ?? "")}</bdi></h2>
+                  <h2 className="text-lg font-semibold">פק״ע <bdi dir="ltr">{String(drawerOrder?.work_order_id ?? selectedOrder.work_order_id ?? "")}</bdi></h2>
                   <p className="text-sm text-muted-foreground">{String(drawerOrder?.customer_name ?? selectedOrder.customer_name ?? "")}</p>
                 </div>
                 <div className="flex flex-wrap justify-end gap-2">
@@ -1735,7 +1809,7 @@ export const BinaDashboard = ({ initialBinaId, initialPresetId }: { initialBinaI
                     שאל על הפק״ע הזו
                   </Button>
                   {drawerOrder?.gestelit_job_id ? <Link className="rounded-lg border px-3 py-2 text-sm font-medium" href={`/admin/jobs?job=${encodeURIComponent(String(drawerOrder.gestelit_job_id))}`}>לניהול העבודה</Link> : <Button variant="outline" onClick={importSelectedOrder} disabled={!binaImportEnabled || !orderDetail || !!detailError}>
-                    {binaImportEnabled ? "בחירת תהליך ופתיחת עבודה" : "ייבוא נעול"}
+                    {binaImportEnabled ? "בחירת מסלול ושחרור לרצפה" : "שחרור נעול"}
                   </Button>}
                   <Button variant="ghost" onClick={() => {
                     orderRequest.current++;
@@ -1773,19 +1847,20 @@ export const BinaDashboard = ({ initialBinaId, initialPresetId }: { initialBinaI
                 <Card className="mb-4 rounded-xl border border-primary/30 bg-primary/5 p-4">
                   <div className="mb-3 flex items-start justify-between gap-3">
                     <div>
-                      <h3 className="font-semibold">מפק״ע לתוכנית ייצור</h3>
-                      <p className="my-2 text-xs text-primary">1 · פרטי פק״ע ← 2 · בחירת תהליך ← 3 · בדיקה ופתיחת עבודה</p>
-                      <p className="text-sm text-muted-foreground">
-                        תחילה בודקים תצוגה מקדימה. נוצר מוצר מוגמר אחד בכמות כותרת הפק״ע, עם המסלול שתבחרו. יש לאמת קבצים וחומרים לפני יצירה. נתוני BINA נשמרים ללא שינוי.
+                      <h3 className="font-semibold">שחרור פק״ע לרצפה</h3>
+                      <p className="my-2 text-xs text-muted-foreground">1 · פרטי פק״ע ← 2 · בחירת מסלול תחנות ← 3 · בדיקה ושחרור לרצפה</p>
+                      <p className="text-sm">הפק״ע קיימת ב-BINA ואינה משתנה; כאן רק בוחרים מסלול תחנות ומשחררים לעובדים.</p>
+                      <p className="mt-1 text-sm text-muted-foreground">
+                        תחילה בודקים תצוגה מקדימה: מוצר מוגמר אחד בכמות כותרת הפק״ע, עם המסלול שתבחרו. יש לאמת קבצים וחומרים לפני השחרור.
                       </p>
                     </div>
                   </div>
                   <div className="grid gap-4 lg:grid-cols-2">
                     <div className="space-y-2">
-                      <Label>תבנית תהליך</Label>
+                      <Label>תבנית מסלול</Label>
                       <Select value={selectedPresetId} onValueChange={(value) => { setSelectedPresetId(value); setImportPreview(null); setReadinessConfirmed(false); }}>
                         <SelectTrigger className="bg-background">
-                          <SelectValue placeholder="בחר תבנית תהליך" />
+                          <SelectValue placeholder="בחרו תבנית מסלול" />
                         </SelectTrigger>
                         <SelectContent>
                           <SelectItem value="none">ללא תבנית — בחירת תחנות לפי סדר העבודה</SelectItem>
@@ -1796,7 +1871,7 @@ export const BinaDashboard = ({ initialBinaId, initialPresetId }: { initialBinaI
                           ))}
                         </SelectContent>
                       </Select>
-                      <Link href={`/admin/workflows?binaId=${encodeURIComponent(String(selectedOrder.bina_id))}`} className="inline-flex rounded-lg border border-primary/30 px-3 py-2 text-sm font-medium text-primary">בניית תבנית חדשה בבונה התהליכים</Link>
+                      <Link href={`/admin/workflows?binaId=${encodeURIComponent(String(selectedOrder.bina_id))}`} className="inline-flex rounded-lg border px-3 py-2 text-sm font-medium">בניית מסלול חדש</Link>
                       {selectedPresetId !== "none" && <p className="text-xs leading-relaxed text-muted-foreground">{pipelinePresets.find((p) => p.id === selectedPresetId)?.steps.slice().sort((a, b) => a.position - b.position).map((s) => s.station?.name ?? "תחנה").join(" ← ")}</p>}
                     </div>
                     <div className={cn("space-y-2", selectedPresetId !== "none" && "opacity-50")}>
@@ -1813,21 +1888,33 @@ export const BinaDashboard = ({ initialBinaId, initialPresetId }: { initialBinaI
                                 onCheckedChange={() => toggleStation(station.id)}
                               />
                               <span>{selectedStationIds.includes(station.id) ? `${selectedStationIds.indexOf(station.id) + 1}. ` : ""}{station.name}</span>
-                              <span className="text-xs text-muted-foreground">{station.code}</span>
                             </label>
                           ))
                         )}
                       </div>
                     </div>
                   </div>
+                  <div className="mt-4 flex flex-wrap items-end gap-3">
+                    <div className="space-y-2">
+                      <Label htmlFor="bina-release-date">תאריך כניסה לייצור</Label>
+                      <Input id="bina-release-date" type="date" className="w-44 bg-background" value={releaseDate}
+                        onChange={(event) => { setReleaseDate(event.target.value); setImportPreview(null); setReadinessConfirmed(false); }} />
+                    </div>
+                    <p className="pb-2 text-xs text-muted-foreground">ריק או היום: העובדים רואים מיד. תאריך עתידי: העבודה מוסתרת מהתחנות עד תחילת אותו יום.</p>
+                  </div>
                   {importPreview && <div className="my-4 space-y-3 rounded-xl border p-4">
                     <h4 className="font-semibold">תצוגה מקדימה — עדיין לא נשמר</h4>
+                    <p className="font-medium">{String((importPreview.workOrder as AnyRow | undefined)?.title ?? drawerOrder?.title ?? "")}</p>
                     <p>מוצר מוגמר אחד · {formatNumber(importPreview.plannedQuantity)} יחידות בכמות BINA · {Array.isArray(importPreview.route) ? importPreview.route.length : 0} תחנות</p>
+                    <p className="text-sm text-muted-foreground">{typeof importPreview.releaseAt === "string" && importPreview.releasedNow === false
+                      ? `כניסה לייצור: ${formatDate(`${instantToReleaseDate(importPreview.releaseAt)}T00:00:00Z`)}. עד אז העבודה לא תופיע בתחנות.`
+                      : "כניסה לייצור: מיד עם השחרור."}</p>
                     {Array.isArray(importPreview.route) && <ol className="list-inside list-decimal text-sm">{importPreview.route.map((step: AnyRow) => <li key={String(step.station_id)}>{availableStations.find(station => station.id === step.station_id)?.name ?? "תחנה מהתבנית"}{step.requires_first_product_approval ? " · אישור מוצר ראשון" : ""}</li>)}</ol>}
                     {Array.isArray(importPreview.blockers) && importPreview.blockers.map((text) => <p key={String(text)} className="text-destructive">{String(text)}</p>)}
+                    <ReleaseMaterialsPreview detail={orderDetail} />
                     {Array.isArray(importPreview.warnings) && importPreview.warnings.map((text) => <p key={String(text)} className="text-sm text-muted-foreground">{String(text)}</p>)}
                     <label className="flex items-start gap-2 text-sm"><Checkbox checked={readinessConfirmed} onCheckedChange={(checked) => setReadinessConfirmed(checked === true)} />אימתתי את הכמות, המוצר, סדר התחנות, הקבצים והחומרים הדרושים להתחלת העבודה.</label>
-                    <Button disabled={isImporting || importPreview.canImport !== true || !readinessConfirmed} onClick={() => void confirmImport(true)}>יצירת עבודה מוכנה לעובד</Button>
+                    <Button disabled={isImporting || importPreview.canImport !== true || !readinessConfirmed} onClick={() => void confirmImport(true)}>שחרור לרצפה – העובדים יראו בתחנות</Button>
                   </div>}
                   {importError && (
                     <div className="mt-3 rounded-lg border border-red-500/20 bg-red-500/10 p-2 text-sm text-red-400">
@@ -1844,18 +1931,19 @@ export const BinaDashboard = ({ initialBinaId, initialPresetId }: { initialBinaI
                 </Card>
               )}
               {drawerOrder?.gestelit_job_id && <Card className="mb-4 space-y-3 border-emerald-500/30 bg-emerald-500/5 p-4">
-                <h3 className="font-semibold">הפק״ע מקושרת לעבודה {String(drawerOrder.gestelit_job_number ?? drawerOrder.work_order_id)}</h3>
-                <p className="text-sm text-muted-foreground">{importResult ? "העבודה נוצרה עם המוצר, הכמות ורצף התחנות שבחרתם. " : ""}העובד יבחר אותה בתחנה הראשונה ויתחיל לאחר בדיקות התחנה. דיווחי הייצור יופיעו במעקב.</p>
-                <div className="flex flex-wrap gap-3"><Link className="rounded-lg bg-primary px-3 py-2 text-sm font-medium text-primary-foreground" href={`/admin/jobs?job=${encodeURIComponent(String(drawerOrder.gestelit_job_id))}`}>למוצרים ולרצף התחנות</Link><Link className="rounded-lg border px-3 py-2 text-sm" href="/admin">למעקב הייצור</Link></div>
+                <h3 className="font-semibold">הפק״ע שוחררה לרצפה כעבודה {String(drawerOrder.gestelit_job_number ?? drawerOrder.work_order_id)}</h3>
+                <p className="text-sm text-muted-foreground">{importResult ? "השחרור נשמר עם המוצר, הכמות ורצף התחנות שבחרתם. " : ""}כל התחנות במסלול יראו את העבודה{typeof (importResult?.job as AnyRow | undefined)?.release_at === "string" ? ` מתאריך הכניסה לייצור (${formatDate(`${instantToReleaseDate(String((importResult?.job as AnyRow).release_at))}T00:00:00Z`)})` : ""}. העבודה מתחילה לאחר בדיקות התחנה, ודיווחי הייצור יופיעו במעקב.</p>
+                <div className="flex flex-wrap gap-3"><Link className="rounded-lg border px-3 py-2 text-sm font-medium" href={`/admin/jobs?job=${encodeURIComponent(String(drawerOrder.gestelit_job_id))}`}>למוצרים ולרצף התחנות</Link><Link className="rounded-lg border px-3 py-2 text-sm" href="/admin">למעקב הייצור</Link></div>
               </Card>}
               <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {detailValue("סטטוס קישור", <Badge className={statusVariant(String(drawerOrder?.link_status))}>{statusLabel(String(drawerOrder?.link_status))}</Badge>)}
+                {detailValue("סטטוס BINA", <Bdi>{formatBinaStatusText(drawerOrder?.status_text as string | null | undefined)}</Bdi>)}
+                {detailValue("בגסטליט", <LinkStatusBadge row={drawerOrder} />)}
                 {drawerOrder?.gestelit_job_id ? detailValue("חסם MES", <Badge className={statusVariant(String(drawerDecision?.blocker_type))}>{valueLabel(drawerDecision?.blocker_type)}</Badge>) : null}
                 {detailValue("תאריך קבלה", formatDate(drawerOrder?.received_at))}
                 {detailValue("תאריך אספקה", formatDate(drawerOrder?.due_at))}
                 {detailValue("סנכרון אחרון", formatDate(drawerOrder?.synced_at, true))}
                 {detailValue("כמות BINA", formatNumber(drawerOrder?.bina_quantity))}
-                {detailValue("כמות מתוכננת בגסטליט", formatNumber(drawerOrder?.gestelit_planned_quantity))}
+                {detailValue("כמות לייצור בגסטליט", formatNumber(drawerOrder?.gestelit_planned_quantity))}
                 {detailValue("כמות טובה שדווחה", formatNumber(drawerOrder?.gestelit_completed_good))}
                 {detailValue("עבודה בגסטליט", drawerOrder?.gestelit_job_number ? String(drawerOrder.gestelit_job_number) : "עדיין לא מקושר")}
                 {detailValue("שורות ייצור מ-BINA", formatNumber(drawerProductionRows.length || drawerOrder?.bina_production_row_count))}
@@ -1866,7 +1954,7 @@ export const BinaDashboard = ({ initialBinaId, initialPresetId }: { initialBinaI
                 {detailValue("כותרת", String(drawerOrder?.title ?? "-"))}
               </div>
               <Card className="mb-4 rounded-xl border border-border bg-background/60 p-4">
-                <h3 className="mb-2 font-semibold">בדיקת תפעול לפני ייבוא</h3>
+                <h3 className="mb-2 font-semibold">בדיקה לפני שחרור לרצפה</h3>
                 <div className="grid gap-2 text-sm text-muted-foreground sm:grid-cols-2">
                   <div>קישור קיים: {drawerOrder?.gestelit_job_id ? "כן" : "לא"}</div>
                   <div>שורות מקור: {formatNumber(drawerProductionRows.length)}</div>

@@ -22,6 +22,7 @@ export function GestelitLogo({ size = "md", className, imageClassName }: Gesteli
         className,
       )}
       aria-hidden="true"
+      data-brand-logo
     >
       <Image
         src="/brand/gestelit-logo.png"

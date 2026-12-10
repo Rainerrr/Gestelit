@@ -52,6 +52,7 @@ import {
   type SalesDashboardAdvancedFilterState,
   type SalesDashboardFilterState,
 } from "./sales-dashboard-filters";
+import { filterHebrew } from "@/lib/search/hebrew";
 
 type SalesAiSummary = {
   summary: string;
@@ -298,8 +299,7 @@ export function SalesDailyLogDashboard() {
 
   const visibleClients = useMemo(() => {
     if (!form.customer_name.trim()) return clients;
-    const needle = form.customer_name.trim().toLowerCase();
-    return clients.filter((client) => client.customer_name?.toLowerCase().includes(needle)).slice(0, 6);
+    return filterHebrew(clients, form.customer_name, (client) => client.customer_name ?? "").slice(0, 6);
   }, [clients, form.customer_name]);
 
   const applyClient = (client: SalesClientActivity) => {

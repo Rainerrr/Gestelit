@@ -1,5 +1,7 @@
 import { resolveSalesActivityCustomer } from "@/lib/data/sales-customer-ownership";
+import { clientOwnershipSource, type ClientOwnershipSource } from "@/lib/sales/ownership-label";
 import { createServiceSupabase } from "@/lib/supabase/client";
+import { buildHeSearchTerms, heFallbackFilter, heTieredSearch, type HeSearchSpec } from "@/lib/search/hebrew";
 import {
   isSalesEventType,
   isSalesSource,
@@ -117,7 +119,7 @@ export type SalesClientProfile = {
   client: BinaClientIndexRow;
   ownership: {
     accountManager: string | null;
-    source: "bina_master" | "approved_local" | "missing";
+    source: ClientOwnershipSource;
     confidence: "exact" | "inferred" | "missing_data";
   };
   touch: {
@@ -133,6 +135,9 @@ export type SalesClientProfile = {
     binaCrmHistory: "not_connected";
     binaCommercialHistory: "partial_sync";
     visibleScope: "personal" | "team";
+    /** Earliest synced customer invoice / delivery note, so the screen can say "חשבוניות מ-<date>". */
+    invoicesFrom?: string | null;
+    deliveriesFrom?: string | null;
   };
   activities: {
     rows: SalesActivityLog[];
@@ -384,6 +389,33 @@ function likePattern(value?: string | null) {
   return text ? `%${text}%` : null;
 }
 
+/** Search terms for a box whose plain pattern is likePattern(value) (null when the box is empty). */
+function searchTerms(value?: string | null) {
+  return likePattern(value) ? buildHeSearchTerms(normalizeSalesText(value, 120).replace(/[(),]/g, " ")) : null;
+}
+
+/**
+ * The "client" filter of the sales dashboards (customer name or code). These screens also show totals, so the
+ * Hebrew-tolerant key is a fallback: it is used only when no row of the source matches the plain filter, the same
+ * rule get_sales_dashboard_summary / get_filtered_bina_sales_total apply in SQL. Returns the or-filter, or null.
+ */
+async function clientFilter(source: "mart_sales_activity_scoped" | "mart_bina_sales_status", client: string | null | undefined, withCode = true) {
+  const pattern = likePattern(client);
+  if (!pattern) return null;
+  const customerCode = withCode ? normalizeSalesInteger(client) : null;
+  const spec: HeSearchSpec = {
+    pattern, ilike: ["customer_name"], keyed: ["customer_name"],
+    eq: customerCode == null ? [] : [["customer_code", customerCode]],
+  };
+  const supabase = createServiceSupabase();
+  const { filter } = await heFallbackFilter(spec, searchTerms(client), async (or) => {
+    const { data, error } = await supabase.from(source).select("customer_name").or(or).limit(1);
+    if (error) throw new Error(error.message);
+    return (data?.length ?? 0) > 0;
+  });
+  return filter;
+}
+
 function cleanActivityInput(input: SalesActivityInput) {
   const errors = validateSalesActivityPayload(input);
   if (errors.length > 0) {
@@ -450,48 +482,34 @@ export async function fetchSalesActivities(params: SalesListParams = {}) {
   const limit = clampLimit(params.limit);
   const offset = Math.max(0, Number(params.offset ?? 0));
   const pattern = likePattern(params.search);
+  const client = params.client ? await clientFilter("mart_sales_activity_scoped", params.client) : null;
 
-  let query = supabase
-    .from("mart_sales_activity_scoped")
-    .select("*", { count: "exact" })
-    .order("event_at", { ascending: false })
-    .range(offset, offset + limit - 1);
+  const build = () => {
+    let query = supabase
+      .from("mart_sales_activity_scoped")
+      .select("*", { count: "exact" })
+      .order("event_at", { ascending: false });
 
-  if (params.dateFrom) query = query.gte("event_at", params.dateFrom);
-  if (params.dateTo) query = query.lte("event_at", params.dateTo);
-  if (params.nextActionFrom) query = query.gte("next_action_date", params.nextActionFrom);
-  if (params.nextActionTo) query = query.lte("next_action_date", params.nextActionTo);
-  if (params.salesperson) query = query.ilike("salesperson", likePattern(params.salesperson) ?? "%");
-  if (params.client) {
-    const clientPattern = likePattern(params.client);
-    const customerCode = normalizeSalesInteger(params.client);
-    if (clientPattern) {
-      query = query.or([
-        `customer_name.ilike.${clientPattern}`,
-        ...(customerCode == null ? [] : [`customer_code.eq.${customerCode}`]),
-      ].join(","));
-    }
-  }
-  if (params.eventType && isSalesEventType(params.eventType)) query = query.eq("event_type", params.eventType);
-  if (params.status && isSalesStatus(params.status)) query = query.eq("status", params.status);
-  if (params.accountManager) query = query.ilike("account_manager", likePattern(params.accountManager) ?? "%");
-  if (params.customerGroup) query = query.eq("customer_group", params.customerGroup);
-  if (params.area) query = query.eq("area", params.area);
-  if (params.dormancyBucket) query = query.eq("dormancy_bucket", params.dormancyBucket);
-  if (params.coverage) query = query.eq("coverage_scope", params.coverage);
-  if (pattern) {
-    query = query.or([
-      `customer_name.ilike.${pattern}`,
-      `salesperson.ilike.${pattern}`,
-      `raw_note.ilike.${pattern}`,
-      `ai_summary.ilike.${pattern}`,
-      `ai_next_action.ilike.${pattern}`,
-    ].join(","));
-  }
-
-  const { data, count, error } = await query;
-  if (error) throw new Error(error.message);
-  return { rows: await attachSalesAttachments((data ?? []) as SalesActivityLog[]), count: count ?? 0 };
+    if (params.dateFrom) query = query.gte("event_at", params.dateFrom);
+    if (params.dateTo) query = query.lte("event_at", params.dateTo);
+    if (params.nextActionFrom) query = query.gte("next_action_date", params.nextActionFrom);
+    if (params.nextActionTo) query = query.lte("next_action_date", params.nextActionTo);
+    if (params.salesperson) query = query.ilike("salesperson", likePattern(params.salesperson) ?? "%");
+    if (client) query = query.or(client);
+    if (params.eventType && isSalesEventType(params.eventType)) query = query.eq("event_type", params.eventType);
+    if (params.status && isSalesStatus(params.status)) query = query.eq("status", params.status);
+    if (params.accountManager) query = query.ilike("account_manager", likePattern(params.accountManager) ?? "%");
+    if (params.customerGroup) query = query.eq("customer_group", params.customerGroup);
+    if (params.area) query = query.eq("area", params.area);
+    if (params.dormancyBucket) query = query.eq("dormancy_bucket", params.dormancyBucket);
+    if (params.coverage) query = query.eq("coverage_scope", params.coverage);
+    return query;
+  };
+  const columns = ["customer_name", "salesperson", "raw_note", "ai_summary", "ai_next_action"];
+  const { rows, count } = await heTieredSearch<SalesActivityLog, ReturnType<typeof build>>({
+    build, spec: { pattern, ilike: columns, keyed: columns }, terms: searchTerms(params.search), offset, limit,
+  });
+  return { rows: await attachSalesAttachments(rows), count };
 }
 
 export async function createSalesActivity(input: SalesActivityInput) {
@@ -572,32 +590,26 @@ export async function fetchSalesUserActivities(
   const offset = Math.max(0, Number(params.offset ?? 0));
   const pattern = likePattern(params.search);
 
-  let query = supabase
-    .from("sales_activity_logs")
-    .select("*", { count: "exact" })
-    .eq("sales_user_id", salesUserId)
-    .order("event_at", { ascending: false })
-    .range(offset, offset + limit - 1);
+  const build = () => {
+    let query = supabase
+      .from("sales_activity_logs")
+      .select("*", { count: "exact" })
+      .eq("sales_user_id", salesUserId)
+      .order("event_at", { ascending: false });
 
-  if (params.dateFrom) query = query.gte("event_at", params.dateFrom);
-  if (params.dateTo) query = query.lte("event_at", params.dateTo);
-  if (params.nextActionFrom) query = query.gte("next_action_date", params.nextActionFrom);
-  if (params.nextActionTo) query = query.lte("next_action_date", params.nextActionTo);
-  if (params.eventType && isSalesEventType(params.eventType)) query = query.eq("event_type", params.eventType);
-  if (params.status && isSalesStatus(params.status)) query = query.eq("status", params.status);
-  if (pattern) {
-    query = query.or([
-      `customer_name.ilike.${pattern}`,
-      `contact_person.ilike.${pattern}`,
-      `raw_note.ilike.${pattern}`,
-      `ai_summary.ilike.${pattern}`,
-      `ai_next_action.ilike.${pattern}`,
-    ].join(","));
-  }
-
-  const { data, count, error } = await query;
-  if (error) throw new Error(error.message);
-  return { rows: await attachSalesAttachments((data ?? []) as SalesActivityLog[]), count: count ?? 0 };
+    if (params.dateFrom) query = query.gte("event_at", params.dateFrom);
+    if (params.dateTo) query = query.lte("event_at", params.dateTo);
+    if (params.nextActionFrom) query = query.gte("next_action_date", params.nextActionFrom);
+    if (params.nextActionTo) query = query.lte("next_action_date", params.nextActionTo);
+    if (params.eventType && isSalesEventType(params.eventType)) query = query.eq("event_type", params.eventType);
+    if (params.status && isSalesStatus(params.status)) query = query.eq("status", params.status);
+    return query;
+  };
+  const columns = ["customer_name", "contact_person", "raw_note", "ai_summary", "ai_next_action"];
+  const { rows, count } = await heTieredSearch<SalesActivityLog, ReturnType<typeof build>>({
+    build, spec: { pattern, ilike: columns, keyed: columns }, terms: searchTerms(params.search), offset, limit,
+  });
+  return { rows: await attachSalesAttachments(rows), count };
 }
 
 export async function createSalesActivityForUser(
@@ -729,19 +741,17 @@ export async function fetchSalesClients(params: { search?: string | null; limit?
   const limit = clampLimit(params.limit ?? 20);
   const pattern = likePattern(params.search);
 
-  let query = supabase
+  const build = () => supabase
     .from("mart_sales_client_activity_scoped")
     .select("*")
-    .order("combined_score", { ascending: false })
-    .limit(limit);
-
-  if (pattern) {
-    query = query.or(`customer_name.ilike.${pattern},salesperson.ilike.${pattern}`);
-  }
-
-  const { data, error } = await query;
-  if (error) throw new Error(error.message);
-  return { rows: (data ?? []) as SalesClientActivity[] };
+    .order("combined_score", { ascending: false });
+  const { rows } = await heTieredSearch<SalesClientActivity, ReturnType<typeof build>>({
+    build,
+    spec: { pattern, ilike: ["customer_name", "salesperson"], keyed: ["customer_name", "salesperson"] },
+    terms: searchTerms(params.search),
+    limit,
+  });
+  return { rows };
 }
 
 export async function fetchBinaClientIndex(params: {
@@ -752,18 +762,25 @@ export async function fetchBinaClientIndex(params: {
   const limit = clampLimit(params.limit ?? 30);
   const offset = Number.isFinite(params.offset) ? Math.max(0, Number(params.offset)) : 0;
   const pattern = likePattern(params.search);
-  let query = supabase.from("sales_customer_directory").select("*", { count: "exact" })
-    .order("customer_name", { ascending: true }).order("client_ref", { ascending: true })
-    .range(offset, offset + limit - 1);
-  if (pattern) query = query.or([
-    `customer_code.eq.${normalizeSalesInteger(params.search) ?? -1}`,
-    `customer_name.ilike.${pattern}`, `customer_group.ilike.${pattern}`,
-    `bookkeeping_no.ilike.${pattern}`, `account_manager.ilike.${pattern}`,
-  ].join(","));
-  if (params.salesUserId) query = query.eq("account_manager_sales_user_id", params.salesUserId);
-  const { data, count, error } = await query;
-  if (error) throw new Error(error.message);
-  return { rows: (data ?? []).map((row) => ({ ...row, salesperson: row.account_manager })) as BinaClientIndexRow[], count: count ?? 0 };
+  const build = () => {
+    let query = supabase.from("sales_customer_directory").select("*", { count: "exact" })
+      .order("customer_name", { ascending: true }).order("client_ref", { ascending: true });
+    if (params.salesUserId) query = query.eq("account_manager_sales_user_id", params.salesUserId);
+    return query;
+  };
+  const { rows, count } = await heTieredSearch<Record<string, unknown>, ReturnType<typeof build>>({
+    build,
+    spec: {
+      pattern,
+      eq: [["customer_code", normalizeSalesInteger(params.search) ?? -1]],
+      ilike: ["customer_name", "customer_group", "bookkeeping_no", "account_manager"],
+      keyed: ["customer_name", "customer_group", "account_manager"],
+    },
+    terms: searchTerms(params.search),
+    offset,
+    limit,
+  });
+  return { rows: rows.map((row) => ({ ...row, salesperson: row.account_manager })) as BinaClientIndexRow[], count };
 }
 
 function applyClientIdentityFilter<T extends {
@@ -872,28 +889,25 @@ export async function fetchSalesClientProfile(input: {
     ? deliveryQuery.eq("customer_code", client.customer_code)
     : deliveryQuery.eq("customer_name", client.customer_name);
 
-  const [activitiesResult, touchResult, invoiceResult, deliveryResult] = await Promise.all([
+  const [activitiesResult, touchResult, invoiceResult, deliveryResult, invoiceCoverage, deliveryCoverage] = await Promise.all([
     activityQuery,
     latestTouchQuery,
     invoiceQuery,
     deliveryQuery,
+    supabase.from("bina_projection_customer_invoice_headers").select("invoice_at").not("invoice_at", "is", null).order("invoice_at", { ascending: true }).limit(1),
+    supabase.from("bina_projection_deliveries").select("delivery_at").not("delivery_at", "is", null).order("delivery_at", { ascending: true }).limit(1),
   ]);
   if (activitiesResult.error) throw new Error(activitiesResult.error.message);
   if (touchResult.error) throw new Error(touchResult.error.message);
   if (invoiceResult.error) throw new Error(invoiceResult.error.message);
   if (deliveryResult.error) throw new Error(deliveryResult.error.message);
 
-  const fallbackSource = client.source === "bina_index" ? "bina_master" as const : "approved_local" as const;
   const accountManager = canonicalProfile?.account_manager ?? client.salesperson;
-  const ownershipSource = canonicalProfile?.ownership_source === "approved_local"
-    ? "approved_local" as const
-    : canonicalProfile?.ownership_source === "missing"
-      ? "missing" as const
-      : canonicalProfile?.ownership_source
-        ? "bina_master" as const
-        : accountManager
-          ? fallbackSource
-          : "missing" as const;
+  const ownershipSource = clientOwnershipSource({
+    canonical: canonicalProfile?.ownership_source,
+    clientSource: client.source,
+    accountManager,
+  });
   const ownershipConfidence = canonicalProfile?.ownership_confidence === "exact"
     ? "exact" as const
     : canonicalProfile?.ownership_confidence === "inferred"
@@ -915,6 +929,9 @@ export async function fetchSalesClientProfile(input: {
       binaCrmHistory: "not_connected",
       binaCommercialHistory: "partial_sync",
       visibleScope: input.canViewTeam ? "team" : "personal",
+      // Coverage dates are best effort: a failed lookup leaves the wording generic.
+      invoicesFrom: invoiceCoverage.error ? null : (invoiceCoverage.data?.[0]?.invoice_at ?? null),
+      deliveriesFrom: deliveryCoverage.error ? null : (deliveryCoverage.data?.[0]?.delivery_at ?? null),
     },
     activities: {
       rows: await attachSalesAttachments((activitiesResult.data ?? []) as SalesActivityLog[]),
@@ -969,25 +986,23 @@ export async function fetchSalesPortfolioClients(input: {
   const columns = "client_ref,local_client_id,customer_code,customer_name,customer_group,area,account_manager,account_manager_sales_user_id,last_human_contact_at,days_since_last_human_contact,dormancy_bucket,dormancy_label,next_action_date,contact_coverage_scope,data_freshness_at,last_commercial_activity_at,last_invoice_at,current_invoice_row_count,activity_count,contact_confidence,coverage_note";
   const pattern = likePattern(input.search);
 
-  const buildQuery = () => {
-    let query = supabase
-      .from("mart_sales_personal_portfolio")
-      .select(columns, { count: "exact" })
-      .order("next_action_date", { ascending: true, nullsFirst: false })
-      .order("days_since_last_human_contact", { ascending: false, nullsFirst: false })
-      .range(offset, offset + limit - 1);
-    query = query.eq("account_manager_sales_user_id", input.salesUserId);
-    if (pattern) {
-      query = query.or(`customer_name.ilike.${pattern},customer_code.eq.${normalizeSalesInteger(input.search) ?? -1}`);
-    }
-    return query;
-  };
+  const build = () => supabase
+    .from("mart_sales_personal_portfolio")
+    .select(columns, { count: "exact" })
+    .order("next_action_date", { ascending: true, nullsFirst: false })
+    .order("days_since_last_human_contact", { ascending: false, nullsFirst: false })
+    .eq("account_manager_sales_user_id", input.salesUserId);
 
-  const result = await buildQuery();
-  if (result.error) throw new Error(result.error.message);
+  const result = await heTieredSearch<SalesPortfolioClient, ReturnType<typeof build>>({
+    build,
+    spec: { pattern, ilike: ["customer_name"], keyed: ["customer_name"], eq: [["customer_code", normalizeSalesInteger(input.search) ?? -1]] },
+    terms: searchTerms(input.search),
+    offset,
+    limit,
+  });
   return {
-    rows: (result.data ?? []) as SalesPortfolioClient[],
-    count: result.count ?? 0,
+    rows: result.rows,
+    count: result.count,
     coverage: "gestelit_only" as const,
   };
 }
@@ -1018,6 +1033,7 @@ async function fetchFilteredAnalyticsRows(
   const supabase = createServiceSupabase();
   const rows: SalesReportActivityRow[] = [];
   let totalCount = 0;
+  const client = params.client ? await clientFilter("mart_sales_activity_scoped", params.client) : null;
 
   while (rows.length < maxRows) {
     const offset = rows.length;
@@ -1039,16 +1055,7 @@ async function fetchFilteredAnalyticsRows(
     if (params.area) query = query.eq("area", params.area);
     if (params.dormancyBucket) query = query.eq("dormancy_bucket", params.dormancyBucket);
     if (params.coverage) query = query.eq("coverage_scope", params.coverage);
-    if (params.client) {
-      const clientPattern = likePattern(params.client);
-      const customerCode = normalizeSalesInteger(params.client);
-      if (clientPattern) {
-        query = query.or([
-          `customer_name.ilike.${clientPattern}`,
-          ...(customerCode == null ? [] : [`customer_code.eq.${customerCode}`]),
-        ].join(","));
-      }
-    }
+    if (client) query = query.or(client);
 
     const { data, count, error } = await query;
     if (error) throw new Error(error.message);
@@ -1208,7 +1215,8 @@ export async function fetchSalesSummary(params: SalesListParams = {}): Promise<S
     .order("invoice_at", { ascending: false })
     .limit(200);
   if (params.salesperson) binaQuery = binaQuery.ilike("salesperson", likePattern(params.salesperson) ?? "%");
-  if (params.client) binaQuery = binaQuery.ilike("customer_name", likePattern(params.client) ?? "%");
+  const binaClient = params.client ? await clientFilter("mart_bina_sales_status", params.client, false) : null;
+  if (binaClient) binaQuery = binaQuery.or(binaClient);
   const binaResult = await binaQuery;
   if (binaResult.error) throw new Error(binaResult.error.message);
 

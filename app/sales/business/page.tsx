@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { useAssistantScreenContext } from "@/components/ai/use-assistant-screen-context";
+import { BINA_OPERATIONAL_START } from "@/lib/bina/operational-scope";
 type Result = {
   rows: Record<string, unknown>[];
   columns: string[][];
@@ -12,15 +13,23 @@ type Result = {
   scannedRows: number;
   freshness: string | null;
   canViewTeam: boolean;
+  scope?: "personal" | "team";
+};
+// Default: the last 90 days (plan 1.2), never earlier than the operational start (P1b).
+const ninetyDaysAgo = () => {
+  const d = new Date(Date.now() - 90 * 86_400_000).toISOString().slice(0, 10);
+  return d < BINA_OPERATIONAL_START ? BINA_OPERATIONAL_START : d;
 };
 export default function SalesBusinessPage() {
   const [kind, setKind] = useState("orders"),
-    [from, setFrom] = useState("2024-11-01"),
+    [from, setFrom] = useState(ninetyDaysAgo),
     [to, setTo] = useState(new Date().toISOString().slice(0, 10)),
     [search, setSearch] = useState(""),
     [area, setArea] = useState(""),
     [group, setGroup] = useState(""),
-    [scope, setScope] = useState("personal");
+    // Empty = let the server decide: managers see all customers, reps their own.
+    [scope, setScope] = useState(""),
+    [openOnly, setOpenOnly] = useState(false);
   const [result, setResult] = useState<Result | null>(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
@@ -32,6 +41,7 @@ export default function SalesBusinessPage() {
     area,
     group,
     scope,
+    open: kind === "orders" && openOnly ? "1" : "",
   }).toString();
   useAssistantScreenContext({
     filters: {
@@ -40,6 +50,7 @@ export default function SalesBusinessPage() {
       client: search,
       area,
       customerGroup: group,
+      ...(scope ? { scope } : {}),
     },
     selectedEntity: { report: kind },
   });
@@ -72,7 +83,7 @@ export default function SalesBusinessPage() {
     <main className="mx-auto max-w-7xl space-y-6 p-4 pb-28 md:p-8" dir="rtl">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <p className="text-sm text-muted-foreground">הלקוחות המשויכים אליי</p>
+          <p className="text-sm text-muted-foreground">{result?.scope === "team" ? "כל הלקוחות" : "הלקוחות המשויכים אליי"}</p>
           <h1 className="mt-2 text-3xl font-bold">מסמכי BINA ודירוג לקוחות</h1>
         </div>
         <div className="flex gap-2">
@@ -94,7 +105,7 @@ export default function SalesBusinessPage() {
         ].map(([id, label]) => (
           <Button
             key={id}
-            variant={kind === id ? "default" : "outline"}
+            variant={kind === id ? "secondary" : "outline"}
             onClick={() => setKind(id)}
           >
             {label}
@@ -125,7 +136,7 @@ export default function SalesBusinessPage() {
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="חיפוש בשם הלקוח"
+            placeholder={kind === "orders" ? "שם לקוח או מספר פק״ע" : "חיפוש בשם הלקוח"}
           />
         </label>
         <label className="text-sm">
@@ -137,16 +148,33 @@ export default function SalesBusinessPage() {
           <Input value={group} onChange={(e) => setGroup(e.target.value)} />
         </label>
         {result?.canViewTeam && (
-          <label className="text-sm">
-            היקף הדוח
-            <select
-              className="mt-1 h-10 w-full rounded border bg-background px-3"
-              value={scope}
-              onChange={(e) => setScope(e.target.value)}
-            >
-              <option value="personal">הלקוחות שלי</option>
-              <option value="team">כל הצוות</option>
-            </select>
+          <div className="text-sm">
+            <span>לקוחות</span>
+            <div className="mt-1 flex gap-1" role="group" aria-label="היקף הדוח">
+              {([["team", "הכל"], ["personal", "שלי"]] as const).map(([value, label]) => (
+                <Button
+                  key={value}
+                  type="button"
+                  size="sm"
+                  variant={(result.scope ?? "personal") === value ? "secondary" : "ghost"}
+                  aria-pressed={(result.scope ?? "personal") === value}
+                  onClick={() => setScope(value)}
+                >
+                  {label}
+                </Button>
+              ))}
+            </div>
+          </div>
+        )}
+        {kind === "orders" && (
+          <label className="flex items-center gap-2 self-end text-sm">
+            <input
+              type="checkbox"
+              className="h-4 w-4"
+              checked={openOnly}
+              onChange={(e) => setOpenOnly(e.target.checked)}
+            />
+            עבודות פתוחות בלבד
           </label>
         )}
       </Card>

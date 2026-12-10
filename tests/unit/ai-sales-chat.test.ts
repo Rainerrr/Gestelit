@@ -50,5 +50,19 @@ it("repairs a validation error once without changing the authenticated scope",as
  const call=(id:string)=>({id,output:[{type:"function_call",name:"query_sales_activity",call_id:id,arguments:JSON.stringify({dataset:"sales_activity",columns:["raw_note","event_at"],orderBy:{column:"event_at",direction:"desc"}})}]});
  mocks.query.mockRejectedValueOnce(new Error("AI_QUERY_PLAN_INVALID")).mockResolvedValueOnce({rows:[{raw_note:"1250 catalogs"}],scannedRows:1,sourceTruncated:false,outputTruncated:false,freshness:null});
  mocks.create.mockResolvedValueOnce(call("bad-plan")).mockResolvedValueOnce(call("repaired-plan")).mockResolvedValueOnce({output_text:JSON.stringify(answer)});
- const result=await runSalesChat(input);expect(mocks.create).toHaveBeenCalledTimes(3);expect(mocks.create.mock.calls[1][0].tools).toHaveLength(2);expect(mocks.create.mock.calls[2][0].tools).toBeUndefined();expect(result.queryCount).toBe(1);expect(result.couldNotVerify.join()).not.toContain("לא ניתן היה לאמת חלק");expect(mocks.query.mock.calls.every(c=>c[1].id==="authenticated-user"&&c[1].scope==="personal")).toBe(true);
+ const result=await runSalesChat(input);expect(mocks.create).toHaveBeenCalledTimes(3);expect(mocks.create.mock.calls[1][0].tools.map((t:{name:string})=>t.name)).toEqual(["query_sales_activity","query_sales_business","memory_search","memory_read","memory_write","memory_forget"]);expect(mocks.create.mock.calls[2][0].tools).toBeUndefined();expect(result.queryCount).toBe(1);expect(result.couldNotVerify.join()).not.toContain("לא ניתן היה לאמת חלק");expect(mocks.query.mock.calls.every(c=>c[1].id==="authenticated-user"&&c[1].scope==="personal")).toBe(true);
+});
+
+it("keeps the query tools after a memory call, so a turn can read memory first and then query",async()=>{
+ const plan={dataset:"sales_activity",groupBy:["customer_name"],measures:[{op:"count"}]};
+ mocks.create
+  .mockResolvedValueOnce({id:"mem",output:[{type:"function_call",name:"memory_read",call_id:"m1",arguments:JSON.stringify({title:"הבימה"})}]})
+  .mockResolvedValueOnce({id:"q",output:[{type:"function_call",name:"query_sales_activity",call_id:"q1",arguments:JSON.stringify(plan)}]})
+  .mockResolvedValueOnce({output_text:JSON.stringify(answer)});
+ const result=await runSalesChat(input);
+ expect(mocks.create).toHaveBeenCalledTimes(3);
+ expect(mocks.create.mock.calls[1][0].tools.map((t:{name:string})=>t.name)).toEqual(expect.arrayContaining(["query_sales_activity","query_sales_business","memory_read"]));
+ expect(mocks.create.mock.calls[2][0].tools).toBeUndefined();
+ expect(mocks.query).toHaveBeenCalledWith(plan,{id:"authenticated-user",scope:"personal"},expect.any(AbortSignal));
+ expect(result.queryCount).toBe(1);
 });

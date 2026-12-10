@@ -14,6 +14,8 @@ import {
   createErrorResponse,
 } from "@/lib/auth/permissions";
 import { getProtectedStatusDefinition } from "@/lib/data/status-definitions";
+import { assertJobReleased, JobNotReleasedError } from "@/lib/data/job-release";
+import { recordAppClockIn } from "@/lib/data/attendance";
 
 export async function POST(request: Request) {
   const body = await request.json().catch(() => null);
@@ -51,6 +53,9 @@ export async function POST(request: Request) {
     let jobItemStepId: string | null = null;
 
     if (jobId) {
+      // A job released with a future date is invisible to workers and cannot be bound.
+      await assertJobReleased(createServiceSupabase(), jobId);
+
       // Check if job has job_items configured
       const hasItems = await jobHasJobItems(jobId);
       if (!hasItems) {
@@ -104,6 +109,9 @@ export async function POST(request: Request) {
 
     if (error) {
       // Handle unique constraint violation (concurrent creation attempt)
+      if (error.message?.includes("JOB_NOT_RELEASED")) {
+        return NextResponse.json({ error: "JOB_NOT_RELEASED" }, { status: 409 });
+      }
       if (error.code === "23505") {
         return NextResponse.json(
           { error: "SESSION_ALREADY_EXISTS", message: "Worker already has an active session" },
@@ -114,8 +122,14 @@ export async function POST(request: Request) {
     }
 
     const session = data as Session;
+    // In-app clock-in (Q11): the worker's first station session of the day. Kept out of the
+    // code-only login; HR can correct it on the attendance screen.
+    await recordAppClockIn(workerId);
     return NextResponse.json({ session });
   } catch (error) {
+    if (error instanceof JobNotReleasedError) {
+      return NextResponse.json({ error: "JOB_NOT_RELEASED" }, { status: 409 });
+    }
     return createErrorResponse(error, "SESSION_CREATE_FAILED");
   }
 }

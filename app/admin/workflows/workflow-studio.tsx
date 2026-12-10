@@ -213,17 +213,17 @@ export const WorkflowStudio = ({ binaId }: { binaId?: string }) => {
     <AdminLayout
       header={<AdminPageHeader title="תהליכי ייצור" icon={Workflow} />}
       aiContext={{
-        screen: "תכנון תהליכי ייצור",
+        screen: "מסלולי תחנות",
         visibleSummary: `${name || "תהליך חדש"}: ${steps.map((s) => s.station.name).join(" ← ")}`,
         activeTab: "workflows",
       }}
     >
       <div className="space-y-6 pb-12">
         {binaId && <div className="rounded-xl border border-primary/30 bg-primary/5 p-4 space-y-3">
-          <p className="text-xs text-muted-foreground">1 · בחירת פק״ע ← 2 · תכנון רצף התחנות ← 3 · בדיקה ופתיחת עבודה</p>
-          <h2 className="font-semibold">תכנון ייצור לפק״ע <bdi>{String(sourceOrder?.work_order_id ?? binaId)}</bdi></h2>
+          <p className="text-xs text-muted-foreground">1 · בחירת פק״ע ← 2 · בחירת מסלול תחנות ← 3 · בדיקה ושחרור לרצפה</p>
+          <h2 className="font-semibold">מסלול תחנות לפק״ע <bdi>{String(sourceOrder?.work_order_id ?? binaId)}</bdi></h2>
           <p className="text-sm text-muted-foreground">{sourceOrder ? `${sourceOrder.customer_name ?? ""} · ${sourceOrder.title ?? ""} · ${sourceOrder.bina_quantity ?? ""} יחידות` : sourceError ? "לא ניתן לטעון את פרטי הפק״ע. חזרו לפק״ע ונסו שוב." : "טוען את פרטי הפק״ע…"}</p>
-          <p className="text-sm">בחרו תבנית קיימת או בנו תהליך חדש. בחזרה לפק״ע תוכלו לבדוק את המסלול והכמות לפני פתיחת העבודה לעובד.</p>
+          <p className="text-sm">בחרו תבנית קיימת או בנו תהליך חדש. בחזרה לפק״ע תוכלו לבדוק את המסלול והכמות לפני השחרור לרצפה. הפק״ע עצמה אינה משתנה ב-BINA.</p>
           <div className="flex flex-wrap gap-2">
             <Button disabled={loading || saving || !sourceOrder || !name.trim() || !steps.length} onClick={() => dirty ? void handleSave(true) : selectedId && returnToOrder(selectedId)}>{dirty ? "שמירה וחזרה להכנת הפק״ע" : "שימוש בתבנית וחזרה לפק״ע"}</Button>
             <Button variant="outline" disabled={dirty || saving} onClick={() => returnToOrder()}>חזרה לפק״ע</Button>
@@ -232,7 +232,7 @@ export const WorkflowStudio = ({ binaId }: { binaId?: string }) => {
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <p className="mb-2 text-xs font-medium text-primary">
-              תכנון לפני הייצור
+              מסלולי תחנות
             </p>
             <h2 className="text-2xl font-semibold tracking-tight">
               בונים את הדרך של כל מוצר
@@ -249,12 +249,12 @@ export const WorkflowStudio = ({ binaId }: { binaId?: string }) => {
             disabled={dirty || saving || loading}
           >
             <Briefcase className="ml-2 h-4 w-4" />
-            יצירת עבודה
+            הוספת עבודה ידנית
           </Button>}
         </div>
         {dirty && (
           <p className="text-xs text-muted-foreground">
-            שמרו את התהליך לפני מעבר ליצירת עבודה.
+            שמרו את המסלול לפני הוספת עבודה ידנית.
           </p>
         )}
         <div className="grid min-w-0 gap-5 xl:grid-cols-[240px_minmax(0,1fr)]">

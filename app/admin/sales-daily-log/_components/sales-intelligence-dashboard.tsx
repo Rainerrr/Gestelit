@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { StatusDot } from "@/components/sales/status-dot";
+import { israelDate } from "@/lib/sales/dates";
 import {
   AlertTriangle,
   ArrowUpLeft,
@@ -395,7 +397,7 @@ export function SalesIntelligenceDashboard({ summary, followUps, onMarkStatus, o
                     <div className="truncate font-medium">{activity.customer_name}</div>
                     <div className="mt-1 text-xs text-muted-foreground">{activity.salesperson} · {activity.next_action_date ?? "ללא תאריך"}</div>
                   </div>
-                  <Badge className="bg-amber-500/10 text-amber-400">צריך לחזור</Badge>
+                  <FollowUpDueBadge date={activity.next_action_date} />
                 </div>
                 <p className="mt-2 line-clamp-2 text-sm text-muted-foreground">{activity.ai_next_action || activity.ai_summary || activity.raw_note}</p>
                 {canEditFollowUps ? (
@@ -414,12 +416,24 @@ export function SalesIntelligenceDashboard({ summary, followUps, onMarkStatus, o
   );
 }
 
+/** Red dot for an overdue follow-up, amber for today (Israel calendar day). */
+function FollowUpDueBadge({ date }: { date: string | null }) {
+  const today = israelDate();
+  const tone = date && date < today ? "late" : date === today ? "today" : null;
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+      {tone ? <StatusDot tone={tone} label={tone === "late" ? "באיחור" : "היום"} /> : null}
+      {tone === "late" ? "באיחור" : tone === "today" ? "היום" : "צריך לחזור"}
+    </span>
+  );
+}
+
 function MetricCard({ icon: Icon, label, value, detail, tone }: { icon: typeof TrendingUp; label: string; value: string | number; detail: string; tone: "blue" | "green" | "red" | "violet" }) {
   const tones = {
     blue: "bg-blue-500/10 text-blue-400",
     green: "bg-emerald-500/10 text-emerald-400",
     red: "bg-rose-500/10 text-rose-400",
-    violet: "bg-violet-500/10 text-violet-400",
+    violet: "bg-slate-500/10 text-slate-600",
   };
   return (
     <Card className="min-w-0 border-border bg-card/70 p-3 sm:p-4">

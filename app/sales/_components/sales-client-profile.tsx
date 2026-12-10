@@ -24,6 +24,11 @@ import { fetchSalesClientProfileApi } from "@/lib/api/sales-portal";
 import type { SalesClientProfile } from "@/lib/data/sales-log";
 import { cn } from "@/lib/utils";
 import { SalesMobileNav } from "@/components/sales/sales-mobile-nav";
+import { FollowUpDialog } from "@/components/sales/follow-up-dialog";
+import { QuotesPanel } from "@/components/sales/quotes-panel";
+import { CLIENT_OWNERSHIP_LABELS } from "@/lib/sales/ownership-label";
+import { SalesJobsTable } from "@/components/sales/sales-jobs-table";
+import { fetchSalesJobsApi, type SalesJobsResponse } from "@/lib/api/sales-work";
 
 const PAGE_SIZE = 30;
 
@@ -64,7 +69,20 @@ export function SalesClientProfileView({ clientRef }: { clientRef: string }) {
   const [offset, setOffset] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<"activity" | "commercial" | "pipeline" | "details">("activity");
+  const [activeTab, setActiveTab] = useState<"activity" | "jobs" | "commercial" | "quotes" | "details">("activity");
+  const [jobs, setJobs] = useState<SalesJobsResponse | null>(null);
+  const [jobsError, setJobsError] = useState(false);
+  const customerCode = data?.client.customer_code ?? null;
+
+  useEffect(() => {
+    if (activeTab !== "jobs" || customerCode == null) return;
+    const controller = new AbortController();
+    setJobsError(false);
+    fetchSalesJobsApi({ customerCode, open: false, limit: 50 }, controller.signal)
+      .then(setJobs)
+      .catch(() => { if (!controller.signal.aborted) setJobsError(true); });
+    return () => controller.abort();
+  }, [activeTab, customerCode]);
 
   useAssistantScreenContext({ activeTab, selectedEntity: { clientRef, customerName: data?.client.customer_name ?? null }, filters: data?.client.customer_name ? { client: data.client.customer_name } : {} });
 
@@ -133,9 +151,12 @@ export function SalesClientProfileView({ clientRef }: { clientRef: string }) {
                     </div>
                     <p className="mt-2 text-sm text-muted-foreground">{data.touch.wording}</p>
                   </div>
-                  <Badge variant="outline" className={cn("w-fit", dormancyTone(data.touch.dormancyBucket))}>
-                    {data.touch.dormancyBucket === "active" ? "בקשר" : data.touch.dormancyBucket === "attention" ? "דורש תשומת לב" : data.touch.dormancyBucket === "dormant" ? "ללא פנייה מתועדת 6 חודשים" : "כיסוי חלקי"}
-                  </Badge>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant="outline" className={cn("w-fit", dormancyTone(data.touch.dormancyBucket))}>
+                      {data.touch.dormancyBucket === "active" ? "בקשר" : data.touch.dormancyBucket === "attention" ? "דורש תשומת לב" : data.touch.dormancyBucket === "dormant" ? "ללא פנייה מתועדת 6 חודשים" : "כיסוי חלקי"}
+                    </Badge>
+                    <FollowUpDialog customer={{ customer_code: data.client.customer_code, local_client_id: data.client.local_client_id, customer_name: data.client.customer_name }} onSaved={() => void load()} />
+                  </div>
                 </div>
                 <div className="mt-5 grid gap-3 border-t border-border/70 pt-4 sm:grid-cols-2 lg:grid-cols-4">
                   <ProfileMeta icon={UserRound} label="מנהל לקוח" value={data.ownership.accountManager} />
@@ -145,26 +166,26 @@ export function SalesClientProfileView({ clientRef }: { clientRef: string }) {
                 </div>
               </Card>
 
-              <Card className="rounded-xl border-amber-200 bg-amber-50/70 p-4 shadow-sm dark:border-amber-900/60 dark:bg-amber-950/20">
-                <div className="flex items-start gap-3">
-                  <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
-                  <div>
-                    <h3 className="font-semibold text-amber-950 dark:text-amber-100">מה אנחנו יודעים כרגע</h3>
-                    <p className="mt-1 text-sm leading-6 text-amber-900/80 dark:text-amber-100/75">
-                      הפעילויות בגסטליט מלאות לטווח שמותר לך לראות. היסטוריית פניות ישנה מ-BINA עדיין לא מחוברת, וחשבוניות ומשלוחים מוצגים לפי הסנכרון החלקי הקיים.
-                    </p>
-                  </div>
-                </div>
+              <Card className="rounded-xl border-border/80 p-4 shadow-sm">
+                <h3 className="font-semibold">מה מסונכרן ללקוח הזה</h3>
+                <dl className="mt-2 space-y-1.5 text-sm">
+                  <div className="flex justify-between gap-3"><dt className="text-muted-foreground">פעילות בגסטליט</dt><dd>מלאה לטווח ההרשאה שלך</dd></div>
+                  <div className="flex justify-between gap-3"><dt className="text-muted-foreground">חשבוניות</dt><dd>{data.coverage.invoicesFrom ? <>מ-<bdi>{formatDate(data.coverage.invoicesFrom)}</bdi></> : "אין נתון"}</dd></div>
+                  <div className="flex justify-between gap-3"><dt className="text-muted-foreground">משלוחים</dt><dd>{data.coverage.deliveriesFrom ? <>מ-<bdi>{formatDate(data.coverage.deliveriesFrom)}</bdi></> : "אין נתון"}</dd></div>
+                  <div className="flex justify-between gap-3"><dt className="text-muted-foreground">מנהל לקוח</dt><dd>{CLIENT_OWNERSHIP_LABELS[data.ownership.source]}</dd></div>
+                  <div className="flex justify-between gap-3"><dt className="text-muted-foreground">היסטוריית פניות מ-BINA</dt><dd>לא מחוברת</dd></div>
+                </dl>
               </Card>
             </section>
 
             <div className="flex max-w-full gap-1 overflow-x-auto rounded-xl border border-border bg-card p-1">
               {([
                 ["activity", "פעילות"],
+                ["jobs", "עבודות"],
+                ["quotes", "הצעות מחיר"],
                 ["commercial", "חשבוניות ומשלוחים"],
-                ["pipeline", "הצעות והזמנות"],
                 ["details", "פרטי לקוח"],
-              ] as const).map(([id, label]) => <Button key={id} variant={activeTab === id ? "default" : "ghost"} size="sm" onClick={() => setActiveTab(id)} className="shrink-0">{label}</Button>)}
+              ] as const).map(([id, label]) => <Button key={id} variant={activeTab === id ? "secondary" : "ghost"} aria-pressed={activeTab === id} size="sm" onClick={() => setActiveTab(id)} className="shrink-0">{label}</Button>)}
             </div>
 
             {activeTab === "activity" ? <section>
@@ -209,7 +230,8 @@ export function SalesClientProfileView({ clientRef }: { clientRef: string }) {
                 <CommercialCard
                   icon={CircleDollarSign}
                   title="חשבוניות אחרונות"
-                  empty="אין חשבוניות בסנכרון החלקי הקיים"
+                  coverage={data.coverage.invoicesFrom ? `מ-${formatDate(data.coverage.invoicesFrom)}` : null}
+                  empty="אין חשבוניות ללקוח הזה בנתונים המסונכרנים"
                   rows={data.invoices.map((invoice) => ({
                     key: invoice.bina_id,
                     title: invoice.invoice_no ? `חשבונית ${invoice.invoice_no}` : "חשבונית",
@@ -220,7 +242,8 @@ export function SalesClientProfileView({ clientRef }: { clientRef: string }) {
                 <CommercialCard
                   icon={PackageCheck}
                   title="משלוחים אחרונים"
-                  empty="אין משלוחים בסנכרון החלקי הקיים"
+                  coverage={data.coverage.deliveriesFrom ? `מ-${formatDate(data.coverage.deliveriesFrom)}` : null}
+                  empty="אין משלוחים ללקוח הזה בנתונים המסונכרנים"
                   rows={data.deliveries.map((delivery) => ({
                     key: delivery.bina_id,
                     title: delivery.delivery_no ? `משלוח ${delivery.delivery_no}` : "משלוח",
@@ -230,10 +253,22 @@ export function SalesClientProfileView({ clientRef }: { clientRef: string }) {
                 />
             </section> : null}
 
-            {activeTab === "pipeline" ? <section className="grid gap-4 md:grid-cols-2">
-              <Card className="rounded-xl border-dashed p-6"><h3 className="font-semibold">הצעות מחיר</h3><p className="mt-2 text-sm leading-6 text-muted-foreground">הנתון עדיין לא מחובר. נדרש סנכרון DFHats ומיפוי סטטוסים לפני שנציג מספרים.</p></Card>
-              <Card className="rounded-xl border-dashed p-6"><h3 className="font-semibold">הזמנות מסחריות</h3><p className="mt-2 text-sm leading-6 text-muted-foreground">מקור ההזמנות ב-BINA עדיין לא אומת עסקית, ולכן המערכת לא מציגה פקודות ייצור כהזמנות מכירה.</p></Card>
+            {activeTab === "jobs" ? <section className="rounded-xl border border-border/80 bg-card p-3 shadow-sm lg:p-4" aria-labelledby="client-jobs-title">
+              <h3 id="client-jobs-title" className="font-semibold">עבודות</h3>
+              <p className="text-xs text-muted-foreground">פקודות ייצור מ-BINA ומצבן ברצפה. עבודות פתוחות קודם; נקודה אדומה = באיחור, כתומה = אספקה היום.</p>
+              <div className="mt-2">
+                {customerCode == null ? <p className="py-6 text-center text-sm text-muted-foreground">ללקוח מקומי שעוד לא נפתח ב-BINA אין פקודות ייצור.</p>
+                  : jobsError ? <p role="alert" className="py-6 text-center text-sm text-red-700 dark:text-red-300">לא הצלחנו לטעון את העבודות.</p>
+                  : !jobs ? <p role="status" className="py-6 text-center text-sm text-muted-foreground">טוען עבודות…</p>
+                  : <SalesJobsTable rows={jobs.rows} empty="אין פקודות ייצור ללקוח הזה." />}
+                {jobs?.truncated ? <p className="pt-2 text-xs text-muted-foreground">מוצגות 50 העבודות האחרונות.</p> : null}
+              </div>
             </section> : null}
+
+            {activeTab === "quotes" ? <QuotesPanel
+              clientRef={data.client.client_ref}
+              customer={{ customer_code: data.client.customer_code, local_client_id: data.client.local_client_id, customer_name: data.client.customer_name }}
+            /> : null}
 
             {activeTab === "details" ? <Card className="grid gap-4 rounded-xl p-4 sm:grid-cols-2 lg:grid-cols-3">
               <ProfileMeta icon={UserRound} label="איש קשר" value={data.client.contact_person} />
@@ -260,15 +295,16 @@ function ProfileMeta({ icon: Icon, label, value }: { icon: typeof UserRound; lab
   );
 }
 
-function CommercialCard({ icon: Icon, title, empty, rows }: {
+function CommercialCard({ icon: Icon, title, empty, rows, coverage }: {
   icon: typeof CircleDollarSign;
   title: string;
   empty: string;
+  coverage: string | null;
   rows: Array<{ key: string; title: string; meta: string; value: string }>;
 }) {
   return (
     <Card className="rounded-xl border-border/80 p-4 shadow-sm">
-      <div className="flex items-center gap-2"><Icon className="h-5 w-5 text-primary" /><h3 className="font-semibold">{title}</h3><Badge variant="outline" className="mr-auto">מדגם חלקי</Badge></div>
+      <div className="flex items-center gap-2"><Icon className="h-5 w-5 text-muted-foreground" /><h3 className="font-semibold">{title}</h3>{coverage ? <span className="mr-auto text-xs text-muted-foreground"><bdi>{coverage}</bdi></span> : null}</div>
       <div className="mt-3 space-y-2">
         {rows.length === 0 ? <p className="rounded-xl border border-dashed p-5 text-center text-sm text-muted-foreground">{empty}</p> : rows.slice(0, 6).map((row) => (
           <div key={row.key} className="flex items-start justify-between gap-3 rounded-xl bg-secondary/40 p-3">

@@ -1,5 +1,8 @@
 import { BINA_OPERATIONAL_START } from "@/lib/bina/operational-scope";
+import { BINA_CLOSED_STATUS_ALTERNATION } from "@/lib/bina/work-order-state";
+import { buildReleaseMaterials, RELEASE_FILES_STATE, type ReleaseFilesState, type ReleaseMaterial } from "@/lib/bina/release-materials";
 import { createServiceSupabase } from "@/lib/supabase/client";
+import { buildHeSearchTerms, heTieredSearch, type HeQuery, type HeSearchSpec } from "@/lib/search/hebrew";
 import type { Job, JobItemWithDetails } from "@/lib/types";
 
 const DEFAULT_LIMIT = 50;
@@ -152,6 +155,10 @@ export type BinaWorkOrderDetail = {
   relatedDeliveries: BinaDeliveryRow[];
   relatedFinance: BinaFinanceRow[];
   relatedSales: BinaSalesRow[];
+  /** Release preview (P1c): PKA material rows joined with its open purchase requests. */
+  materials: ReleaseMaterial[];
+  /** Release preview (P1c): files are not linked yet (Q9). */
+  files: ReleaseFilesState;
   routeSummary: {
     sourceTables: string[];
     machineNames: string[];
@@ -447,6 +454,8 @@ export type BinaImportPayload = {
   previewHash?: string;
   readinessConfirmed?: boolean;
   created_by?: string;
+  /** jobs.release_at for the new job (already normalised); null = released now. */
+  releaseAt?: string | null;
 };
 
 export type BinaImportResult = {
@@ -828,6 +837,28 @@ function likePattern(search?: string | null) {
   return trimmed ? `%${trimmed}%` : null;
 }
 
+/**
+ * Hebrew-tolerant list search (lib/search/hebrew.ts): the plain ILIKE matches the screen always had come first,
+ * then rows that match only by the tolerant key (full/defective spelling, final letters, punctuation), and only
+ * when nothing matched a Latin-only query, the wrong-keyboard-layout reading. The query's own order and paging stay.
+ */
+async function searchBinaList<Row, Q extends HeQuery<Q>>(
+  build: () => Q,
+  params: PageParams,
+  page: { limit: number; offset?: number },
+  columns: Omit<HeSearchSpec, "pattern">,
+) {
+  const pattern = likePattern(params.search);
+  const { rows, count } = await heTieredSearch<Row, Q>({
+    build,
+    spec: { pattern, ...columns },
+    terms: pattern ? buildHeSearchTerms(params.search) : null,
+    offset: page.offset,
+    limit: page.limit,
+  });
+  return { rows, count };
+}
+
 /** Operational home is intentionally independent of full-history finance/quality marts. */
 export async function fetchBinaManufacturingOverview() {
   const db = createServiceSupabase();
@@ -990,22 +1021,16 @@ export async function fetchBinaDashboardSummary(): Promise<BinaDashboardSummary>
 export async function fetchBinaCrossDomainRisks(params: PageParams = {}): Promise<BinaRiskRow[]> {
   const supabase = createServiceSupabase();
   const limit = clampLimit(params.limit);
-  const pattern = likePattern(params.search);
-
-  let query = supabase
+  const build = () => supabase
     .from("mart_bina_cross_domain_risk")
     .select("*")
     .order("risk_score", { ascending: false })
-    .order("synced_at", { ascending: false, nullsFirst: false })
-    .limit(limit);
-
-  if (pattern) {
-    query = query.or(`entity_label.ilike.${pattern},entity_key.ilike.${pattern},risk_reason.ilike.${pattern},domain.ilike.${pattern}`);
-  }
-
-  const { data, error } = await query;
-  if (error) throw new Error(error.message);
-  return (data ?? []) as unknown as BinaRiskRow[];
+    .order("synced_at", { ascending: false, nullsFirst: false });
+  const { rows } = await searchBinaList<BinaRiskRow, ReturnType<typeof build>>(build, params, { limit }, {
+    ilike: ["entity_label", "entity_key", "risk_reason", "domain"],
+    keyed: ["entity_label", "risk_reason"],
+  });
+  return rows;
 }
 
 export async function fetchBinaProductionDashboard(): Promise<BinaProductionDashboard> {
@@ -1035,62 +1060,41 @@ export async function fetchBinaWorkOrderDecisions(params: PageParams = {}) {
   const supabase = createServiceSupabase();
   const limit = clampLimit(params.limit);
   const offset = Math.max(0, params.offset ?? 0);
-  const pattern = likePattern(params.search);
-
-  let query = supabase
+  const build = () => supabase
     .from("mart_bina_work_order_decision_facts")
     .select(WORK_ORDER_DECISION_COLUMNS, { count: "exact" })
     .order("priority_score", { ascending: false })
-    .order("due_at", { ascending: true, nullsFirst: false })
-    .range(offset, offset + limit - 1);
-
-  if (pattern) {
-    const numericSearch = normalizeNumber(params.search);
-    const filters = [
-      `customer_name.ilike.${pattern}`,
-      `title.ilike.${pattern}`,
-      `next_action_reason.ilike.${pattern}`,
-      `blocker_type.ilike.${pattern}`,
-    ];
-    if (numericSearch !== null) filters.push(`work_order_id.eq.${numericSearch}`);
-    query = query.or(filters.join(","));
-  }
-
-  const { data, count, error } = await query;
-  if (error) throw new Error(error.message);
-  return { rows: (data ?? []) as unknown as BinaWorkOrderDecisionFact[], count: count ?? 0 };
+    .order("due_at", { ascending: true, nullsFirst: false });
+  const numericSearch = normalizeNumber(params.search);
+  return searchBinaList<BinaWorkOrderDecisionFact, ReturnType<typeof build>>(build, params, { limit, offset }, {
+    ilike: ["customer_name", "title", "next_action_reason", "blocker_type"],
+    keyed: ["customer_name", "title", "next_action_reason"],
+    eq: numericSearch !== null ? [["work_order_id", numericSearch]] : [],
+  });
 }
 
-export async function fetchBinaWorkOrders(params: PageParams & { dateFrom?: string; incomingOnly?: boolean } = {}) {
+export async function fetchBinaWorkOrders(params: PageParams & { dateFrom?: string; incomingOnly?: boolean; openOnly?: boolean } = {}) {
   const supabase = createServiceSupabase();
   const limit = clampLimit(params.limit);
   const offset = Math.max(0, params.offset ?? 0);
-  const pattern = likePattern(params.search);
-
-  let query = supabase
-    .from(params.incomingOnly ? "mart_bina_incoming_work_orders" : "mart_bina_work_order_status")
-    .select(WORK_ORDER_COLUMNS, { count: "exact" })
-    .order("received_at", { ascending: false, nullsFirst: false })
-    .order("work_order_id", { ascending: false, nullsFirst: false })
-    .order("bina_id")
-    .range(offset, offset + limit - 1);
-
-  if (params.dateFrom) query = query.gte("received_at", `${params.dateFrom}T00:00:00+02:00`);
-
-  if (pattern) {
-    const numericSearch = normalizeNumber(params.search);
-    const filters = [
-      `customer_name.ilike.${pattern}`,
-      `title.ilike.${pattern}`,
-      `customer_order_ref.ilike.${pattern}`,
-    ];
-    if (numericSearch !== null) filters.push(`work_order_id.eq.${numericSearch}`);
-    query = query.or(filters.join(","));
-  }
-
-  const { data, count, error } = await query;
-  if (error) throw new Error(error.message);
-  return { rows: (data ?? []) as unknown as BinaWorkOrderSummary[], count: count ?? 0 };
+  const build = () => {
+    let query = supabase
+      .from(params.incomingOnly ? "mart_bina_incoming_work_orders" : "mart_bina_work_order_status")
+      .select(WORK_ORDER_COLUMNS, { count: "exact" })
+      .order("received_at", { ascending: false, nullsFirst: false })
+      .order("work_order_id", { ascending: false, nullsFirst: false })
+      .order("bina_id");
+    if (params.dateFrom) query = query.gte("received_at", `${params.dateFrom}T00:00:00+02:00`);
+    // Same shipped/cancelled/closed rule as the operational SQL lists (lib/bina/work-order-state.ts).
+    if (params.openOnly) query = query.or(`status_text.is.null,status_text.not.imatch.${BINA_CLOSED_STATUS_ALTERNATION}`);
+    return query;
+  };
+  const numericSearch = normalizeNumber(params.search);
+  return searchBinaList<BinaWorkOrderSummary, ReturnType<typeof build>>(build, params, { limit, offset }, {
+    ilike: ["customer_name", "title", "customer_order_ref"],
+    keyed: ["customer_name", "title", "customer_order_ref"],
+    eq: numericSearch !== null ? [["work_order_id", numericSearch]] : [],
+  });
 }
 
 export async function fetchBinaWorkOrderDetail(binaId: string): Promise<BinaWorkOrderDetail> {
@@ -1106,7 +1110,7 @@ export async function fetchBinaWorkOrderDetail(binaId: string): Promise<BinaWork
 
   const sourceDecision = decision as unknown as BinaWorkOrderDecisionFact | null;
   let order = sourceDecision?.blocker_type === "missing_import" && !sourceDecision.gestelit_job_id
-    ? { ...sourceDecision, blocker_type: "new_candidate", priority_score: 0, next_action_reason: "לבחירתכם: בדקו פרטים, קבצים וחומרים ובחרו רצף תחנות לפני פתיחת עבודה. פק״ע שטרם נפתחה אינה חריגה." }
+    ? { ...sourceDecision, blocker_type: "new_candidate", priority_score: 0, next_action_reason: "לבחירתכם: בדקו פרטים, קבצים וחומרים ובחרו מסלול תחנות לפני שחרור לרצפה. פק״ע שטרם שוחררה אינה חריגה." }
     : sourceDecision;
   // BINA operation rows and the reviewed MES route are different sources.
   // A manually configured job must not be declared route-less because BINA has no operations.
@@ -1154,6 +1158,8 @@ export async function fetchBinaWorkOrderDetail(binaId: string): Promise<BinaWork
     relatedDeliveries: deliveriesResult.rows,
     relatedFinance: financeResult.rows,
     relatedSales: salesResult.rows,
+    materials: buildReleaseMaterials((productionRows ?? []) as unknown as BinaProductionRow[], purchasingResult.rows),
+    files: RELEASE_FILES_STATE,
     routeSummary: {
       sourceTables: Array.isArray(order?.route_source_tables) ? order.route_source_tables : [],
       machineNames: Array.isArray(order?.route_machine_names) ? order.route_machine_names : [],
@@ -1307,73 +1313,55 @@ export async function fetchBinaPurchasing(params: PageParams & { openRequestsOnl
   const supabase = createServiceSupabase();
   const limit = clampLimit(params.limit);
   const offset = Math.max(0, params.offset ?? 0);
-  const pattern = likePattern(params.search);
-
-  let query = supabase
-    .from("mart_bina_purchase_flow")
-    .select(PURCHASING_COLUMNS, { count: "exact" })
-    .order("synced_at", { ascending: false })
-    .range(offset, offset + limit - 1);
-
-  if (params.openRequestsOnly) {
-    query = query.eq("flow_type", "purchase_request").or("remaining_quantity.gt.0,remaining_quantity.is.null");
-  }
-  if (params.supplierCode !== undefined) query = query.eq("supplier_code", params.supplierCode);
-
-  if (pattern) {
-    query = query.or(
-      [
-        `supplier_name.ilike.${pattern}`,
-        `item_name.ilike.${pattern}`,
-        `item_code.ilike.${pattern}`,
-        `document_no.ilike.${pattern}`,
-        `work_order_id.eq.${normalizeNumber(params.search) ?? -1}`,
-      ].join(","),
-    );
-  }
-
-  const { data, count, error } = await query;
-  if (error) throw new Error(error.message);
-  return { rows: (data ?? []) as unknown as BinaPurchasingRow[], count: count ?? 0 };
+  const build = () => {
+    let query = supabase
+      .from("mart_bina_purchase_flow")
+      .select(PURCHASING_COLUMNS, { count: "exact" })
+      .order("synced_at", { ascending: false });
+    if (params.openRequestsOnly) {
+      query = query.eq("flow_type", "purchase_request").or("remaining_quantity.gt.0,remaining_quantity.is.null");
+    }
+    if (params.supplierCode !== undefined) query = query.eq("supplier_code", params.supplierCode);
+    return query;
+  };
+  return searchBinaList<BinaPurchasingRow, ReturnType<typeof build>>(build, params, { limit, offset }, {
+    ilike: ["supplier_name", "item_name", "item_code", "document_no"],
+    keyed: ["supplier_name", "item_name"],
+    eq: [["work_order_id", normalizeNumber(params.search) ?? -1]],
+  });
 }
 
 export async function fetchBinaSuppliers(params: PageParams & { sortBy?: "open_balance" | "overdue_balance"; supplierCode?: number } = {}) {
   const supabase = createServiceSupabase();
   const limit = clampLimit(params.limit);
   const offset = Math.max(0, params.offset ?? 0);
-  const pattern = likePattern(params.search);
-
-  let query = supabase
-    .from("mart_bina_supplier_aging")
-    .select(SUPPLIER_COLUMNS, { count: "exact" })
-    .order(params.sortBy ?? "overdue_balance", { ascending: false, nullsFirst: false })
-    .range(offset, offset + limit - 1);
-
-  if (params.supplierCode !== undefined) query = query.eq("supplier_code", params.supplierCode);
-
-  if (pattern) {
-    query = query.ilike("supplier_name", pattern);
-  }
-
-  const { data, count, error } = await query;
-  if (error) throw new Error(error.message);
-  return { rows: (data ?? []) as unknown as BinaSupplierSummary[], count: count ?? 0 };
+  const build = () => {
+    let query = supabase
+      .from("mart_bina_supplier_aging")
+      .select(SUPPLIER_COLUMNS, { count: "exact" })
+      .order(params.sortBy ?? "overdue_balance", { ascending: false, nullsFirst: false });
+    if (params.supplierCode !== undefined) query = query.eq("supplier_code", params.supplierCode);
+    return query;
+  };
+  return searchBinaList<BinaSupplierSummary, ReturnType<typeof build>>(build, params, { limit, offset }, {
+    ilike: ["supplier_name"],
+    keyed: ["supplier_name"],
+  });
 }
 
 export async function fetchBinaFinance(params: BinaFinanceParams = {}) {
   const supabase = createServiceSupabase();
   const limit = clampLimit(params.limit);
   const offset = Math.max(0, params.offset ?? 0);
-  const pattern = likePattern(params.search);
   const financeParams = params as BinaFinanceParams;
 
+  const build = () => {
   let query = supabase
     .from("mart_bina_finance_transactions")
     .select(FINANCE_COLUMNS, { count: "exact" })
     .order("risk_score", { ascending: false })
     .order("due_at", { ascending: true, nullsFirst: false })
-    .order("document_at", { ascending: false, nullsFirst: false })
-    .range(offset, offset + limit - 1);
+    .order("document_at", { ascending: false, nullsFirst: false });
 
   if (financeParams.kind && financeParams.kind !== "all") {
     query = query.eq("kind", financeParams.kind);
@@ -1415,33 +1403,18 @@ export async function fetchBinaFinance(params: BinaFinanceParams = {}) {
       .lt("due_at", new Date().toISOString());
   }
 
-  if (pattern) {
-    const numericSearch = normalizeNumber(params.search);
-    const filters = [
-      `document_no.ilike.${pattern}`,
-      `party_name.ilike.${pattern}`,
-      `currency_group.ilike.${pattern}`,
-      `kind.ilike.${pattern}`,
-      `document_type_label.ilike.${pattern}`,
-      `salesperson.ilike.${pattern}`,
-      `risk_reason.ilike.${pattern}`,
-    ];
-    if (numericSearch !== null) {
-      filters.push(
-        `party_code.eq.${numericSearch}`,
-        `related_work_order_id.eq.${numericSearch}`,
-        `related_delivery_no.eq.${numericSearch}`,
-        `related_goods_receipt_no.eq.${numericSearch}`,
-      );
-    }
-    query = query.or(
-      filters.join(","),
-    );
-  }
+  return query;
+  };
 
-  const { data, count, error } = await query;
-  if (error) throw new Error(error.message);
-  return { rows: (data ?? []) as unknown as BinaFinanceRow[], count: count ?? 0 };
+  const numericSearch = normalizeNumber(params.search);
+  return searchBinaList<BinaFinanceRow, ReturnType<typeof build>>(build, params, { limit, offset }, {
+    ilike: ["document_no", "party_name", "currency_group", "kind", "document_type_label", "salesperson", "risk_reason"],
+    keyed: ["party_name", "salesperson"],
+    eq: numericSearch !== null
+      ? [["party_code", numericSearch], ["related_work_order_id", numericSearch], ["related_delivery_no", numericSearch], ["related_goods_receipt_no", numericSearch]]
+      : [],
+  });
+
 }
 
 export async function fetchBinaFinanceSummary(): Promise<BinaFinanceSummary> {
@@ -1591,51 +1564,36 @@ export async function fetchBinaSales(params: PageParams = {}) {
   const supabase = createServiceSupabase();
   const limit = clampLimit(params.limit);
   const offset = Math.max(0, params.offset ?? 0);
-  const pattern = likePattern(params.search);
-
-  let query = supabase
+  const build = () => supabase
     .from("mart_bina_sales_status")
     .select(SALES_COLUMNS, { count: "exact" })
-    .order("invoice_at", { ascending: false, nullsFirst: false })
-    .range(offset, offset + limit - 1);
-
-  if (pattern) {
-    const numericSearch = normalizeNumber(params.search);
-    const filters = [`customer_name.ilike.${pattern}`, `salesperson.ilike.${pattern}`];
-    if (numericSearch !== null) {
-      filters.push(`invoice_no.eq.${numericSearch}`, `work_order_id.eq.${numericSearch}`);
-    }
-    query = query.or(filters.join(","));
-  }
-
-  const { data, count, error } = await query;
-  if (error) throw new Error(error.message);
-  return { rows: (data ?? []) as unknown as BinaSalesRow[], count: count ?? 0 };
+    .order("invoice_at", { ascending: false, nullsFirst: false });
+  const numericSearch = normalizeNumber(params.search);
+  return searchBinaList<BinaSalesRow, ReturnType<typeof build>>(build, params, { limit, offset }, {
+    ilike: ["customer_name", "salesperson"],
+    keyed: ["customer_name", "salesperson"],
+    eq: numericSearch !== null ? [["invoice_no", numericSearch], ["work_order_id", numericSearch]] : [],
+  });
 }
 
 export async function fetchBinaDeliveries(params: PageParams & { deliveryState?: string } = {}) {
   const supabase = createServiceSupabase();
   const limit = clampLimit(params.limit);
   const offset = Math.max(0, params.offset ?? 0);
-  const pattern = likePattern(params.search);
-
-  let query = supabase
-    .from("mart_bina_delivery_status")
-    .select(DELIVERY_COLUMNS, { count: "exact" })
-    .order("delivery_at", { ascending: false, nullsFirst: false })
-    .range(offset, offset + limit - 1);
-
-  if (pattern) {
-    const filters = [`customer_name.ilike.${pattern}`, `carrier.ilike.${pattern}`, `tracking_no.ilike.${pattern}`, `bina_id.ilike.${pattern}`];
-    const numericSearch = normalizeNumber(params.search);
-    if (numericSearch !== null) filters.push(`work_order_id.eq.${numericSearch}`, `delivery_no.eq.${numericSearch}`, `invoice_no.eq.${numericSearch}`);
-    query = query.or(filters.join(","));
-  }
-  if (params.deliveryState) query = query.eq("delivery_state", params.deliveryState);
-
-  const { data, count, error } = await query;
-  if (error) throw new Error(error.message);
-  return { rows: (data ?? []) as unknown as BinaDeliveryRow[], count: count ?? 0 };
+  const build = () => {
+    let query = supabase
+      .from("mart_bina_delivery_status")
+      .select(DELIVERY_COLUMNS, { count: "exact" })
+      .order("delivery_at", { ascending: false, nullsFirst: false });
+    if (params.deliveryState) query = query.eq("delivery_state", params.deliveryState);
+    return query;
+  };
+  const numericSearch = normalizeNumber(params.search);
+  return searchBinaList<BinaDeliveryRow, ReturnType<typeof build>>(build, params, { limit, offset }, {
+    ilike: ["customer_name", "carrier", "tracking_no", "bina_id"],
+    keyed: ["customer_name", "carrier"],
+    eq: numericSearch !== null ? [["work_order_id", numericSearch], ["delivery_no", numericSearch], ["invoice_no", numericSearch]] : [],
+  });
 }
 
 export async function fetchBinaSyncStatus(): Promise<BinaSyncStatus> {
@@ -1717,6 +1675,7 @@ export async function importBinaWorkOrderToGestelit(
     p_preview_hash: payload.previewHash ?? null,
     p_commit: payload.dryRun === false,
     p_readiness_confirmed: payload.readinessConfirmed === true,
+    p_release_at: payload.releaseAt ?? null,
   });
   if (error) throw new Error(error.message);
   return data as BinaImportResult;

@@ -39,8 +39,10 @@ import {
   fetchJobItemsAdminApi,
   type JobDeletionInfo,
 } from "@/lib/api/admin-management";
+import { JobReleaseControls, JobStatusMarkers } from "@/components/admin/job-release-status";
 import { differenceInDays, format } from "date-fns";
 import { he } from "date-fns/locale";
+import { filterHebrew } from "@/lib/search/hebrew";
 
 type JobsManagementProps = {
   jobs: JobWithStats[];
@@ -229,12 +231,7 @@ export const JobsManagement = ({
 
     // Apply search filter
     if (filters.search) {
-      const searchLower = filters.search.toLowerCase();
-      filtered = filtered.filter(
-        (j) =>
-          j.job.job_number.toLowerCase().includes(searchLower) ||
-          (j.job.customer_name?.toLowerCase().includes(searchLower) ?? false)
-      );
+      filtered = filterHebrew(filtered, filters.search, (j) => [j.job.job_number, j.job.customer_name]);
     }
 
     // Apply job item name filter
@@ -414,6 +411,7 @@ export const JobsManagement = ({
                   {jobWithStats.job.customer_name}
                 </p>
               )}
+              <JobStatusMarkers job={jobWithStats} />
             </div>
           </div>
 
@@ -615,6 +613,7 @@ export const JobsManagement = ({
               {jobWithStats.job.customer_name}
             </p>
           )}
+          <JobStatusMarkers job={jobWithStats} />
 
           {/* Progress Bar */}
           {progressPercent !== null && (
@@ -649,6 +648,9 @@ export const JobsManagement = ({
                 <p className="text-sm text-foreground/70 font-mono">{jobWithStats.job.description}</p>
               </div>
             )}
+
+            {/* Release start date and BINA date-change decision (plan 2.2 / 2.3) */}
+            {!readOnly && <JobReleaseControls job={jobWithStats} onSaved={onRefresh} />}
 
             {/* Action buttons row */}
             <div className="flex items-center mb-4">
@@ -920,10 +922,12 @@ export const JobsManagement = ({
         {!readOnly && (
           <Button
             onClick={() => setShowWizard(true)}
-            className="bg-primary text-primary-foreground hover:bg-primary/90 font-medium shadow-lg shadow-primary/20"
+            variant="outline"
+            className="font-medium"
+            title="לעבודה שלא הגיעה מ-BINA"
           >
             <Plus className="h-4 w-4 ml-2" />
-            עבודה חדשה
+            עבודה ידנית
           </Button>
         )}
       </div>
@@ -948,7 +952,7 @@ export const JobsManagement = ({
                 {readOnly ? "אין עבודות שהושלמו" : "אין עבודות להצגה"}
               </p>
               <p className="text-sm mt-1">
-                {readOnly ? "עבודות שיושלמו יופיעו כאן" : "התחל ביצירת עבודה חדשה"}
+                {readOnly ? "עבודות שיושלמו יופיעו כאן" : "שחררו פק״ע מ-BINA כדי שתופיע כאן"}
               </p>
             </div>
           </div>

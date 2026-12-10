@@ -12,6 +12,7 @@ import {
   UserCheck,
   UserX,
   Wrench,
+  Inbox,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
@@ -31,8 +32,10 @@ const iconMap: Record<NotificationType, LucideIcon> = {
   first_product_qa_pending: ClipboardCheck,
   job_due_soon: Clock,
   station_maintenance_due: Wrench,
+  attendance_deviation: Clock,
   crud_success: CheckCircle2,
   crud_error: X,
+  employee_complaint_new: Inbox,
 };
 
 const colorMap: Record<NotificationType, string> = {
@@ -45,8 +48,10 @@ const colorMap: Record<NotificationType, string> = {
   first_product_qa_pending: "text-amber-500 bg-amber-500/10",
   job_due_soon: "text-orange-400 bg-orange-500/10",
   station_maintenance_due: "text-orange-400 bg-orange-500/10",
+  attendance_deviation: "text-amber-500 bg-amber-500/10",
   crud_success: "text-emerald-400 bg-emerald-500/10",
   crud_error: "text-red-400 bg-red-500/10",
+  employee_complaint_new: "text-slate-500 bg-slate-500/10",
 };
 
 const formatTime = (dateStr: string) => {

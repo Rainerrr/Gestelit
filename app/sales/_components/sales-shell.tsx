@@ -15,6 +15,7 @@ import {
 import { GestelitLogo } from "@/components/brand/gestelit-logo";
 import { ThemeToggle } from "@/components/theme/theme-toggle";
 import { SalesAiAssistant } from "./sales-assistant-workspace";
+import { SalesNotificationsBell } from "@/components/sales/sales-notifications-bell";
 
 const items = [
   { href: "/sales/dashboard", label: "היום שלי", icon: BarChart3 },
@@ -66,13 +67,17 @@ export function SalesShell({ children }: { children: ReactNode }) {
           </nav>
           <div className="flex items-center justify-between border-t border-border p-4 text-xs text-muted-foreground">
             <Link href="/account">החשבון שלי</Link>
-            <ThemeToggle />
+            <div className="flex items-center gap-1">
+              <SalesNotificationsBell />
+              <ThemeToggle />
+            </div>
           </div>
         </aside>
         <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2 border-b pl-2 lg:hidden">
           <nav
             aria-label="כלי מכירות נוספים"
-            className="flex gap-4 overflow-x-auto border-b px-4 py-3 text-sm lg:hidden"
+            className="flex min-w-0 flex-1 gap-4 overflow-x-auto px-4 py-3 text-sm"
           >
             <Link className="whitespace-nowrap" href="/sales/business">
               מסמכי BINA ודירוג
@@ -87,6 +92,9 @@ export function SalesShell({ children }: { children: ReactNode }) {
               היום שלי
             </Link>
           </nav>
+            {/* Outside the scrolling strip so the bell stays on screen on a phone. */}
+            <SalesNotificationsBell className="shrink-0" />
+          </div>
           {children}
         </div>
         <SalesAiAssistant />

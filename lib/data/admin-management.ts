@@ -4,6 +4,7 @@ import {
   validateUniqueLabels,
 } from "@/lib/data/station-reasons";
 import { createServiceSupabase } from "@/lib/supabase/client";
+import { buildHeSearchTerms, heTieredSearch } from "@/lib/search/hebrew";
 import type {
   Station,
   StationChecklistItem,
@@ -38,6 +39,7 @@ export type AdminErrorCode =
   | "WORKER_NOT_FOUND"
   | "WORKER_CODE_EXISTS"
   | "WORKER_HAS_ACTIVE_SESSIONS"
+  | "WORKER_HAS_HR_RECORDS"
   | "WORKER_CREATE_FAILED"
   | "WORKER_UPDATE_FAILED"
   | "WORKER_DELETE_FAILED"
@@ -86,9 +88,21 @@ type StationInput = {
   // Maintenance tracking fields
   maintenance_enabled?: boolean;
   maintenance_services?: unknown[];
+  rated_units_per_hour?: number | null;
 };
 
 type StationUpdateInput = Partial<StationInput>;
+
+/** Rated speed (units/hour): positive number or null. Throws INVALID_PAYLOAD otherwise. */
+const normalizeRatedSpeed = (value: number | null | undefined): number | null | undefined => {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0 || n >= 100_000_000) {
+    throwAdminError("INVALID_PAYLOAD", 400, "INVALID_RATED_SPEED");
+  }
+  return Math.round(n * 100) / 100;
+};
 
 const normalizeDepartment = (value: string | null | undefined) => {
   if (!value) return null;
@@ -192,35 +206,37 @@ export async function fetchAllWorkers(options?: {
   startsWith?: string;
 }): Promise<WorkerWithStats[]> {
   const supabase = createServiceSupabase();
-  let query = supabase
-    .from("workers")
-    .select(
-      "id, worker_code, full_name, role, department, is_active, created_at, updated_at, worker_stations(count), sessions(count)",
-    )
-    .order("full_name", { ascending: true });
+  const build = () => {
+    let query = supabase
+      .from("workers")
+      .select(
+        "id, worker_code, full_name, role, department, is_active, created_at, updated_at, worker_stations(count), sessions(count)",
+      )
+      .order("full_name", { ascending: true });
 
-  if (options?.department) {
-    query = query.eq("department", options.department);
-  }
-
-  if (options?.search) {
-    const term = options.search.trim();
-    if (term.length > 0) {
-      query = query.or(`full_name.ilike.%${term}%,worker_code.ilike.%${term}%`);
+    if (options?.department) {
+      query = query.eq("department", options.department);
     }
+
+    if (options?.startsWith) {
+      query = query.ilike("full_name", `${options.startsWith}%`);
+    }
+    return query;
+  };
+
+  // Hebrew-tolerant name search (lib/search/hebrew.ts): plain matches first, then spelling-variant matches.
+  const term = options?.search?.trim() ?? "";
+  let rows: WorkerRow[] = [];
+  try {
+    ({ rows } = await heTieredSearch<WorkerRow, ReturnType<typeof build>>({
+      build,
+      spec: { pattern: term ? `%${term}%` : null, ilike: ["full_name", "worker_code"], keyed: ["full_name"] },
+      terms: buildHeSearchTerms(term),
+      limit: 1000, // the API row cap the list always had
+    }));
+  } catch (error) {
+    throwAdminError("UNKNOWN_ERROR", 500, error instanceof Error ? error.message : String(error));
   }
-
-  if (options?.startsWith) {
-    query = query.ilike("full_name", `${options.startsWith}%`);
-  }
-
-  const { data, error } = await query;
-
-  if (error) {
-    throwAdminError("UNKNOWN_ERROR", 500, error.message);
-  }
-
-  const rows = (data as WorkerRow[]) ?? [];
 
   return rows.map((row) => ({
     worker: {
@@ -244,35 +260,37 @@ export async function fetchAllStations(options?: {
   startsWith?: string;
 }): Promise<StationWithStats[]> {
   const supabase = createServiceSupabase();
-  let query = supabase
-    .from("stations")
-    .select(
-      "id, name, code, station_type, is_active, start_checklist, end_checklist, station_reasons, maintenance_enabled, maintenance_services, created_at, updated_at, worker_stations(count), sessions(count)",
-    )
-    .order("name", { ascending: true });
+  const build = () => {
+    let query = supabase
+      .from("stations")
+      .select(
+        "id, name, code, station_type, is_active, start_checklist, end_checklist, station_reasons, maintenance_enabled, maintenance_services, rated_units_per_hour, created_at, updated_at, worker_stations(count), sessions(count)",
+      )
+      .order("name", { ascending: true });
 
-  if (options?.stationType) {
-    query = query.eq("station_type", options.stationType);
-  }
-
-  if (options?.search) {
-    const term = options.search.trim();
-    if (term.length > 0) {
-      query = query.or(`name.ilike.%${term}%,code.ilike.%${term}%`);
+    if (options?.stationType) {
+      query = query.eq("station_type", options.stationType);
     }
+
+    if (options?.startsWith) {
+      query = query.ilike("name", `${options.startsWith}%`);
+    }
+    return query;
+  };
+
+  // Hebrew-tolerant name search (lib/search/hebrew.ts): plain matches first, then spelling-variant matches.
+  const term = options?.search?.trim() ?? "";
+  let rows: StationRow[] = [];
+  try {
+    ({ rows } = await heTieredSearch<StationRow, ReturnType<typeof build>>({
+      build,
+      spec: { pattern: term ? `%${term}%` : null, ilike: ["name", "code"], keyed: ["name"] },
+      terms: buildHeSearchTerms(term),
+      limit: 1000, // the API row cap the list always had
+    }));
+  } catch (error) {
+    throwAdminError("UNKNOWN_ERROR", 500, error instanceof Error ? error.message : String(error));
   }
-
-  if (options?.startsWith) {
-    query = query.ilike("name", `${options.startsWith}%`);
-  }
-
-  const { data, error } = await query;
-
-  if (error) {
-    throwAdminError("UNKNOWN_ERROR", 500, error.message);
-  }
-
-  const rows = (data as StationRow[]) ?? [];
 
   return rows.map((row) => ({
     station: {
@@ -286,6 +304,7 @@ export async function fetchAllStations(options?: {
       station_reasons: mergeStationReasonsWithDefault(row.station_reasons),
       maintenance_enabled: row.maintenance_enabled ?? false,
       maintenance_services: row.maintenance_services ?? [],
+      rated_units_per_hour: row.rated_units_per_hour == null ? null : Number(row.rated_units_per_hour),
       created_at: row.created_at,
       updated_at: row.updated_at,
     },
@@ -390,6 +409,21 @@ export async function deleteWorker(id: string): Promise<void> {
     throwAdminError("WORKER_HAS_ACTIVE_SESSIONS", 409);
   }
 
+  // Attendance, rates and reconciliation results are payroll records: the foreign keys
+  // are RESTRICT (20261210200000), so refuse up front and suggest deactivating instead.
+  for (const table of ["worker_attendance", "worker_hourly_rates", "attendance_reconciliations"]) {
+    const { count: hrCount, error: hrError } = await supabase
+      .from(table)
+      .select("worker_id", { head: true, count: "exact" })
+      .eq("worker_id", id);
+    if (hrError) {
+      throwAdminError("UNKNOWN_ERROR", 500, hrError.message);
+    }
+    if ((hrCount ?? 0) > 0) {
+      throwAdminError("WORKER_HAS_HR_RECORDS", 409);
+    }
+  }
+
   const { error: snapshotError } = await supabase
     .from("sessions")
     .update({
@@ -467,6 +501,7 @@ export async function createStation(payload: StationInput): Promise<Station> {
       // Maintenance tracking fields
       maintenance_enabled: payload.maintenance_enabled ?? false,
       maintenance_services: payload.maintenance_services ?? [],
+      rated_units_per_hour: normalizeRatedSpeed(payload.rated_units_per_hour) ?? null,
     })
     .select("*")
     .maybeSingle();
@@ -553,6 +588,9 @@ export async function updateStation(id: string, payload: StationUpdateInput): Pr
       // Maintenance tracking fields
       maintenance_enabled: maintenanceEnabled,
       maintenance_services: maintenanceEnabled ? maintenanceServices : [],
+      ...(payload.rated_units_per_hour !== undefined
+        ? { rated_units_per_hour: normalizeRatedSpeed(payload.rated_units_per_hour) }
+        : {}),
     })
     .eq("id", id)
     .select("*")

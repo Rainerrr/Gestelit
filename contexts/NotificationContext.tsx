@@ -78,6 +78,7 @@ const notificationTypeToVariant: Record<string, ToastVariant> = {
   first_product_qa_pending: "warning",
   job_due_soon: "warning",
   station_maintenance_due: "warning",
+  attendance_deviation: "warning",
 };
 
 type StreamEvent =

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireSalesAdmin, salesRouteError } from "@/app/api/admin/sales-daily-log/_route-utils";
 import { createServiceSupabase } from "@/lib/supabase/client";
 import { normalizeSalesInteger, normalizeSalesText } from "@/lib/data/sales-log-utils";
+import { buildHeSearchTerms, heTieredSearch } from "@/lib/search/hebrew";
 
 export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
@@ -15,14 +16,29 @@ export async function GET(request: Request) {
     const rawOffset = Number(url.searchParams.get("offset") ?? 0);
     const offset = Number.isFinite(rawOffset) ? Math.max(0, rawOffset) : 0;
     const db = createServiceSupabase();
-    let query = db.from("sales_customer_directory").select("client_ref,customer_code,customer_name,salesperson,account_manager,account_manager_sales_user_id,source_updated_at", { count: "exact" })
-      .order("customer_name").order("client_ref").range(offset, offset + 29);
-    if (pattern) query = query.or(`customer_name.ilike.${pattern},customer_code.eq.${normalizeSalesInteger(search) ?? -1},account_manager.ilike.${pattern}`);
-    if (owner === "unassigned") query = query.is("account_manager_sales_user_id", null);
-    else if (owner) query = query.eq("account_manager_sales_user_id", owner);
-    const [customers, users] = await Promise.all([query, db.from("sales_users").select("id,full_name").eq("is_active", true).order("full_name")]);
+    const build = () => {
+      let query = db.from("sales_customer_directory").select("client_ref,customer_code,customer_name,salesperson,account_manager,account_manager_sales_user_id,source_updated_at", { count: "exact" })
+        .order("customer_name").order("client_ref");
+      if (owner === "unassigned") query = query.is("account_manager_sales_user_id", null);
+      else if (owner) query = query.eq("account_manager_sales_user_id", owner);
+      return query;
+    };
+    // Hebrew-tolerant: plain matches first, then full/defective spelling and wrong-keyboard matches (lib/search/hebrew.ts).
+    const customersSearch = heTieredSearch<Record<string, unknown>, ReturnType<typeof build>>({
+      build,
+      spec: { pattern, ilike: ["customer_name", "account_manager"], keyed: ["customer_name", "account_manager"], eq: [["customer_code", normalizeSalesInteger(search) ?? -1]] },
+      terms: pattern ? buildHeSearchTerms(text) : null,
+      offset,
+      limit: 30,
+    }).then((result) => ({ data: result.rows, count: result.count, error: null }), () => ({ data: null, count: null, error: new Error("SALES_CUSTOMERS_FAILED") }));
+    const [customers, users, unassigned] = await Promise.all([
+      customersSearch,
+      db.from("sales_users").select("id,full_name").eq("is_active", true).order("full_name"),
+      // Customers no rep can see until an owner is assigned (S2 coverage banner).
+      db.from("sales_customer_directory").select("client_ref", { count: "exact", head: true }).is("account_manager_sales_user_id", null),
+    ]);
     if (customers.error || users.error) throw new Error("SALES_CUSTOMERS_FAILED");
-    return NextResponse.json({ rows: customers.data, count: customers.count, users: users.data });
+    return NextResponse.json({ rows: customers.data, count: customers.count, users: users.data, unassignedCount: unassigned.error ? null : unassigned.count ?? 0 });
   } catch (error) { return salesRouteError(error); }
 }
 export async function POST(request: Request) {

@@ -12,6 +12,8 @@ import {
   deleteJobAdminApi,
 } from "@/lib/api/admin-management";
 import type { Job } from "@/lib/types";
+import { fetchBinaOverviewApi } from "@/lib/api/bina";
+import { formatBinaFreshness, isBinaFreshnessLate } from "@/lib/bina/freshness";
 import type { JobWithStats } from "@/lib/data/jobs";
 import { JobsManagement } from "../../manage/_components/jobs-management";
 import { AdminLayout } from "../../_components/admin-layout";
@@ -25,7 +27,7 @@ const errorCopy: Record<string, string> = {
   JOB_NUMBER_EXISTS: "מספר עבודה כבר קיים במערכת.",
   JOB_HAS_ACTIVE_SESSIONS: "לא ניתן למחוק עבודה עם סשן פעיל.",
   JOB_NOT_FOUND: "עבודה לא נמצאה.",
-  JOB_CREATE_FAILED: "יצירת עבודה נכשלה.",
+  JOB_CREATE_FAILED: "הוספת העבודה נכשלה.",
   JOB_UPDATE_FAILED: "עדכון עבודה נכשל.",
   JOB_DELETE_FAILED: "מחיקת עבודה נכשלה.",
 };
@@ -36,6 +38,20 @@ export const JobsDashboard = () => {
   const [activeTab, setActiveTab] = useState<ActiveTab>("active");
   const [jobs, setJobs] = useState<JobWithStats[]>([]);
   const [isLoadingJobs, setIsLoadingJobs] = useState<boolean>(true);
+  // "עודכן מ-BINA לפני …": the subtitle promises BINA date changes, so show how fresh they are.
+  const [binaSyncedAt, setBinaSyncedAt] = useState<string | null | undefined>(undefined);
+  const [freshnessNow, setFreshnessNow] = useState<Date>(() => new Date());
+  useEffect(() => {
+    let cancelled = false;
+    fetchBinaOverviewApi()
+      .then((data) => {
+        const sync = (data as { overview?: { sync?: { lastSyncedAt?: string | null } } })?.overview?.sync;
+        if (!cancelled) setBinaSyncedAt(sync?.lastSyncedAt ?? null);
+      })
+      .catch(() => { /* no BINA access: hide the chip */ });
+    const timer = window.setInterval(() => setFreshnessNow(new Date()), 60_000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, []);
 
   // Track if initial data has been loaded
   const initialLoadDoneRef = useRef(false);
@@ -150,14 +166,24 @@ export const JobsDashboard = () => {
         <AdminPageHeader
           icon={Briefcase}
           title="עבודות"
-          actions={<Link href="/admin/bina" className="rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 text-sm font-medium text-primary">פתיחת עבודה מ-BINA</Link>}
+          actions={
+            <div className="flex flex-col items-end gap-1.5 xl:flex-row xl:items-center xl:gap-3">
+              {binaSyncedAt !== undefined && (
+                <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground" data-testid="jobs-bina-freshness">
+                  <span aria-hidden className={`h-2 w-2 rounded-full ${isBinaFreshnessLate(binaSyncedAt, freshnessNow) ? "bg-amber-500" : "bg-emerald-500"}`} />
+                  {formatBinaFreshness(binaSyncedAt, freshnessNow)}
+                </span>
+              )}
+              <Link href="/admin/bina" className="rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 text-sm font-medium text-primary">שחרור פק״ע מ-BINA</Link>
+            </div>
+          }
           capsules={capsuleConfig}
         />
       }
       mobileBottomBar={<MobileBottomBar capsules={capsuleConfig} />}
     >
       <div className="space-y-5 pb-mobile-nav">
-        <div><p className="mb-2 text-xs font-medium text-muted-foreground">תכנון ומעקב</p><h2 className="text-2xl font-semibold">מההזמנה עד המוצר המוגמר</h2><p className="mt-2 text-sm text-muted-foreground">פתחו עבודה כדי לראות מוצרים, יעדים ורצף תחנות, ולעדכן את תוכנית הייצור.</p></div>
+        <div><p className="mb-2 text-xs font-medium text-muted-foreground">מעקב רצפה</p><h2 className="text-2xl font-semibold">מההזמנה עד המוצר המוגמר</h2><p className="mt-2 text-sm text-muted-foreground">פתחו עבודה כדי לראות מוצרים, יעדים ורצף תחנות, תאריך כניסה לייצור ושינויי תאריך מ-BINA.</p></div>
         {activeTab === "active" && (
           <JobsManagement
             jobs={jobs}

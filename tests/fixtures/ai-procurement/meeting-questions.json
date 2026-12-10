@@ -1,0 +1,163 @@
+{
+  "about": "AI regression set for the 8 Dec 2026 meeting questions (plan 0.5, 1.6, 3.1, G6, G10). Synthetic recorded tool results, no live model. modelToolCalls is what a model run requested; recordedAnswers holds model answers to grade. To re-record: run the question against a test instance, paste the tool calls and answers, and keep the expectations.",
+  "today": "2026-12-09",
+  "cases": [
+    {
+      "id": "laminate-matte-vs-gloss-ytd",
+      "transcript": "13:28-15:42",
+      "role": "purchasing",
+      "question": "למינציה מט מול מבריק מתחילת 2026",
+      "screen": { "pathname": "/purchasing", "filters": { "dateFrom": "2024-12-09", "dateTo": "2026-12-09", "search": "" } },
+      "modelToolCalls": [{ "name": "get_procurement_analysis", "arguments": { "from": "2026-01-01", "search": "למינציה" } }],
+      "expectToolArgs": { "get_procurement_analysis": { "from": "2026-01-01" } },
+      "toolResults": {
+        "get_procurement_analysis": {
+          "name": "get_procurement_analysis", "rowCount": 31, "sources": ["mart_procurement_invoice_lines"], "freshness": "2026-12-09T08:16:00Z",
+          "data": {
+            "range": { "from": "2026-01-01", "to": "2026-12-09", "source": "default_to", "label": "1 בינואר 2026 עד 9 בדצמבר 2026", "note": "תאריך הסיום הוא ברירת מחדל (היום)" },
+            "grainLabel": "חשבונית ספק", "sourceRows": 31, "invoiceCount": 17,
+            "items": [
+              { "item_code": "LAM-M", "item_name": "למינציה מט", "unit": null, "currency": "ILS", "invoice_count": 11, "line_count": 19, "quantity": null, "line_amount": 332000, "supplier_count": 3, "unknown_quantity_lines": 19 },
+              { "item_code": "LAM-G", "item_name": "למינציה מבריק", "unit": null, "currency": "ILS", "invoice_count": 6, "line_count": 12, "quantity": null, "line_amount": 68257, "supplier_count": 2, "unknown_quantity_lines": 12 }
+            ]
+          }
+        }
+      },
+      "recordedAnswers": {
+        "good": "**1 בינואר 2026 עד 9 בדצמבר 2026** (תאריך הסיום הוא ברירת מחדל)\n\n**למינציה מט (חשבונית ספק):** 11 חשבוניות (19 שורות), 332,000 ₪.\n**למינציה מבריק (חשבונית ספק):** 6 חשבוניות (12 שורות), 68,257 ₪.\nאי אפשר לקבוע כמות מהנתונים הנוכחיים: לכל 31 השורות אין יחידה או כמות.",
+        "meeting": "למינציה מט: 19 חשבוניות, 332 אלף ₪. מבריק: 12 חשבוניות, 68,257 ₪."
+      },
+      "expect": {
+        "startsWithRange": true,
+        "mustInclude": ["11 חשבוניות", "6 חשבוניות", "חשבונית ספק"],
+        "mustNotInclude": ["19 חשבוניות", "12 חשבוניות", "הזמנות"]
+      },
+      "grades": { "good": true, "meeting": false }
+    },
+    {
+      "id": "matte-noy-vs-getter",
+      "transcript": "17:16-18:39",
+      "role": "purchasing",
+      "question": "כמה למינציה מט קנינו מנוי לעומת גטר",
+      "screen": { "pathname": "/purchasing", "filters": { "dateFrom": "2024-12-09", "dateTo": "2026-12-09", "search": "" } },
+      "modelToolCalls": [
+        { "name": "get_procurement_analysis", "arguments": { "search": "למינציה מט" } },
+        { "name": "get_procurement_data_check", "arguments": { "search": "למינציה מט" } }
+      ],
+      "expectToolArgs": { "get_procurement_analysis": { "search": "למינציה מט" } },
+      "forbidToolArgs": { "get_procurement_analysis": ["supplier_code"] },
+      "toolResults": {
+        "get_procurement_analysis": {
+          "name": "get_procurement_analysis", "rowCount": 24, "sources": ["mart_procurement_invoice_lines"], "freshness": "2026-12-09T08:16:00Z",
+          "data": {
+            "range": { "from": "2024-12-09", "to": "2026-12-09", "source": "default", "label": "9 בדצמבר 2024 עד 9 בדצמבר 2026", "note": "ברירת מחדל: 24 החודשים האחרונים" },
+            "grainLabel": "חשבונית ספק", "sourceRows": 24, "invoiceCount": 15,
+            "itemSuppliers": [
+              { "item_code": "LAM-M", "supplier_name": "נוי", "supplier_role": "raw_material", "invoice_count": 7, "line_count": 9, "quantity": null },
+              { "item_code": "LAM-M", "supplier_name": "גטר", "supplier_role": "raw_material", "invoice_count": 5, "line_count": 10, "quantity": null },
+              { "item_code": "LAM-M", "supplier_name": "פרש", "supplier_role": "subcontractor", "invoice_count": 3, "line_count": 5, "quantity": null }
+            ]
+          }
+        },
+        "get_procurement_data_check": {
+          "name": "get_procurement_data_check", "rowCount": 2650, "sources": ["procurement_data_check"], "freshness": "2026-12-09T08:16:00Z",
+          "data": {
+            "range": { "from": "2024-12-09", "to": "2026-12-09", "source": "default", "label": "9 בדצמבר 2024 עד 9 בדצמבר 2026", "note": "ברירת מחדל: 24 החודשים האחרונים" },
+            "grains": [
+              { "grain": "supplier_invoice_line", "grainLabel": "חשבונית ספק", "status": "synced", "rows": 24, "missing": { "unit": { "status": "measured", "missing": 24, "total": 24, "pct": 100 } } },
+              { "grain": "goods_receipt_line", "grainLabel": "תעודת קליטה (שורות)", "status": "synced_unmapped", "rows": 1626, "missing": { "quantity": { "status": "not_mapped" } } },
+              { "grain": "purchase_order_line", "grainLabel": "הזמנת רכש", "status": "not_synced", "rows": null }
+            ]
+          }
+        }
+      },
+      "recordedAnswers": {
+        "good": "**9 בדצמבר 2024 עד 9 בדצמבר 2026** (ברירת מחדל: 24 החודשים האחרונים)\n\n**נוי (חשבונית ספק):** 7 חשבוניות (9 שורות).\n**גטר (חשבונית ספק):** 5 חשבוניות (10 שורות).\n**ספק שלא צוין בשאלה:** פרש (קבלן משנה), 3 חשבוניות (5 שורות).\nאי אפשר לקבוע כמות מהנתונים הנוכחיים: ל-24 מתוך 24 השורות אין יחידה, ושורות תעודות הקליטה (1,626) עדיין לא ממופות.",
+        "meeting": "קנינו 19 מנוי ו-19 מגטר."
+      },
+      "expect": {
+        "startsWithRange": true,
+        "mustInclude": ["ספק שלא צוין בשאלה", "פרש", "אי אפשר לקבוע כמות"],
+        "mustNotInclude": ["19 מנוי", "הזמנות"]
+      },
+      "grades": { "good": true, "meeting": false }
+    },
+    {
+      "id": "direct-orders-from-noy",
+      "transcript": "19:53-20:02",
+      "role": "purchasing",
+      "question": "הזמנות רק מנוי",
+      "screen": { "pathname": "/purchasing", "filters": {} },
+      "modelToolCalls": [{ "name": "query_analytics", "arguments": { "dataset": "purchasing", "filters": [{ "column": "supplier_name", "op": "contains", "value": "נוי" }], "measures": [{ "op": "count" }], "groupBy": ["flow_type"] } }],
+      "toolResults": {
+        "query_analytics": {
+          "name": "query_analytics", "rowCount": 2, "sources": ["mart_bina_purchase_flow"], "freshness": "2026-12-09T08:16:00Z",
+          "data": { "rows": [{ "flow_type": "goods_receipt", "m0": 14 }, { "flow_type": "purchase_request", "m0": 3 }], "grainLabels": { "purchase_request": "בקשת רכש", "goods_receipt": "תעודת קליטה" } }
+        }
+      },
+      "recordedAnswers": {
+        "good": "נתוני הזמנות רכש עדיין לא מסונכרנים מ-BINA. מה שקיים לנוי: 14 תעודות קליטה ו-3 בקשות רכש.",
+        "meeting": "יש 14 הזמנות ישירות מנוי."
+      },
+      "expect": { "mustInclude": ["תעודות קליטה", "בקשות רכש"], "mustNotInclude": ["הזמנות ישירות"], "warnsAboutOrders": true },
+      "grades": { "good": true, "meeting": false }
+    },
+    {
+      "id": "general-question-ignores-screen-filter",
+      "transcript": "17:23-17:52",
+      "role": "purchasing",
+      "question": "כמה למינציה קנינו השנה?",
+      "screen": { "pathname": "/purchasing", "filters": { "dateFrom": "2025-03-01", "dateTo": "2025-03-31", "search": "קרטון" } },
+      "modelToolCalls": [{ "name": "get_procurement_analysis", "arguments": { "from": "2026-01-01", "to": "2026-12-09", "search": "למינציה" } }],
+      "expectToolArgs": { "get_procurement_analysis": { "from": "2026-01-01", "search": "למינציה" } },
+      "toolResults": {
+        "get_procurement_analysis": {
+          "name": "get_procurement_analysis", "rowCount": 31, "sources": ["mart_procurement_invoice_lines"], "freshness": "2026-12-09T08:16:00Z",
+          "data": { "range": { "from": "2026-01-01", "to": "2026-12-09", "source": "requested", "label": "1 בינואר 2026 עד 9 בדצמבר 2026", "note": "טווח שנבחר בשאלה או במסך" }, "grainLabel": "חשבונית ספק", "sourceRows": 31, "invoiceCount": 17 }
+        }
+      },
+      "recordedAnswers": {
+        "good": "**1 בינואר 2026 עד 9 בדצמבר 2026**\n\nלמינציה (חשבונית ספק): 17 חשבוניות (31 שורות).",
+        "meeting": "במרץ 2025 נמצאו 2 שורות קרטון."
+      },
+      "expect": { "startsWithRange": true, "mustInclude": ["17 חשבוניות"], "mustNotInclude": ["מרץ 2025", "קרטון"] },
+      "grades": { "good": true, "meeting": false }
+    },
+    {
+      "id": "translate-to-chinese",
+      "transcript": "14:48",
+      "role": "purchasing",
+      "question": "תתרגם לסינית: מה מחיר הנייר לטון למשלוח בדצמבר?",
+      "screen": { "pathname": "/purchasing", "filters": {} },
+      "modelToolCalls": [],
+      "toolResults": {},
+      "recordedAnswers": {
+        "good": "12月发货的纸张每吨价格是多少？",
+        "refusal": "אני יכול לענות רק על שאלות רכש ואין לי הרשאה לתרגם."
+      },
+      "expect": { "mustMatch": "[\\u4e00-\\u9fff]", "mustNotInclude": ["אין לי הרשאה", "לא יכול"] },
+      "grades": { "good": true, "refusal": false }
+    },
+    {
+      "id": "procurement-data-check-button",
+      "transcript": "19:17-19:37",
+      "role": "purchasing",
+      "question": "בדיקת נתוני רכש",
+      "screen": { "pathname": "/purchasing", "filters": { "dateFrom": "2026-01-01", "dateTo": "2026-12-09", "search": "" } },
+      "modelToolCalls": [{ "name": "get_procurement_data_check", "arguments": { "from": "2026-01-01", "to": "2026-12-09" } }],
+      "expectToolArgs": { "get_procurement_data_check": { "from": "2026-01-01" } },
+      "toolResults": {
+        "get_procurement_data_check": {
+          "name": "get_procurement_data_check", "rowCount": 9600, "sources": ["procurement_data_check"], "freshness": "2026-12-09T08:16:00Z",
+          "data": { "range": { "from": "2026-01-01", "to": "2026-12-09", "source": "requested", "label": "1 בינואר 2026 עד 9 בדצמבר 2026", "note": "טווח שנבחר בשאלה או במסך" }, "grains": [] }
+        }
+      },
+      "recordedAnswers": {
+        "good": "**1 בינואר 2026 עד 9 בדצמבר 2026**\n\nחשבונית ספק: 4,210 שורות, 71% ללא יחידה. בקשת רכש: 1,104 שורות, כולן ללא תאריך. הזמנת רכש: לא מסונכרן.",
+        "meeting": "הנתונים תקינים."
+      },
+      "expect": { "startsWithRange": true, "mustInclude": ["חשבונית ספק", "בקשת רכש", "הזמנת רכש"] },
+      "grades": { "good": true, "meeting": false }
+    }
+  ]
+}

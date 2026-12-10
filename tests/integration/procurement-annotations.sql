@@ -1,4 +1,4 @@
--- Run after migration 20261124031000; Supabase copy only, always rolled back.
+-- Run after migration 20261210141000 (signature date,date,text,integer,text); Supabase copy only, always rolled back.
 BEGIN;
 -- Disposable fixtures in the Supabase copy only; entire transaction rolls back.
 INSERT INTO public.bina_heshsapaknigrar(bina_id,data,synced_at)
@@ -23,7 +23,7 @@ DO $test$ DECLARE r jsonb; BEGIN
  END IF;
  IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'quarters') row WHERE row->>'item_name'='QA procurement 20261124 fixture 4' AND (row->>'quantity')::numeric=2 AND (row->>'weighted_unit_price')::numeric=5) THEN RAISE EXCEPTION 'Lost uncoded financial line'; END IF;
  IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'forecast') row WHERE row->>'item_code'='return-item' AND (row->>'return_lines')::int=1) THEN RAISE EXCEPTION 'Lost return'; END IF;
- IF has_function_privilege('anon','public.get_procurement_analysis(date,date,text)','EXECUTE') OR has_function_privilege('authenticated','public.get_procurement_analysis(date,date,text)','EXECUTE') THEN RAISE EXCEPTION 'Unexpected public execution'; END IF;
+ IF has_function_privilege('anon','public.get_procurement_analysis(date,date,text,integer,text)','EXECUTE') OR has_function_privilege('authenticated','public.get_procurement_analysis(date,date,text,integer,text)','EXECUTE') THEN RAISE EXCEPTION 'Unexpected public execution'; END IF;
 END $test$;
 SELECT 'PASS: notes excluded, quantities/prices/returns/charges/coded-zero retained, permissions unchanged' AS result, result->>'sourceRows' AS purchase_lines, result#>>'{coverage,excludedNonFinancialLines}' AS excluded_notes FROM qa_procurement_result;
 ROLLBACK;

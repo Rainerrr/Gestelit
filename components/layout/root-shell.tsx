@@ -9,7 +9,8 @@ export function RootShell({ children }: { children: ReactNode }) {
   if (
     pathname.startsWith("/sales") ||
     pathname.startsWith("/admin") ||
-    ["/purchasing", "/sign-in", "/activate", "/account"].includes(pathname)
+    ["/purchasing", "/sign-in", "/activate", "/account"].includes(pathname) ||
+    pathname.startsWith("/account/")
   ) {
     return <>{children}</>;
   }

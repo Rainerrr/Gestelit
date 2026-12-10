@@ -18,6 +18,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "NOT_FOUND" }, { status: 404 });
     }
 
+    // No clock-in here: login needs only a worker code. The day's in-app clock-in is
+    // recorded when the worker opens a station session (POST /api/sessions, Q11).
+
     return NextResponse.json({ worker });
   } catch (error) {
     return NextResponse.json(

@@ -15,7 +15,7 @@ export default function SalesCustomersPage() {
   const [search, setSearch] = useState("");
   const [owner, setOwner] = useState("");
   const [offset, setOffset] = useState(0);
-  const [data, setData] = useState<{ rows: Customer[]; users: User[]; count: number }>({ rows: [], users: [], count: 0 });
+  const [data, setData] = useState<{ rows: Customer[]; users: User[]; count: number; unassignedCount?: number | null }>({ rows: [], users: [], count: 0 });
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
@@ -35,6 +35,15 @@ export default function SalesCustomersPage() {
   return <AdminLayout header={<AdminPageHeader icon={UsersRound} title="לקוחות ושיוך לצוות" actions={<Link href="/admin/sales-daily-log" className="text-sm underline">חזרה ליומן מכירות</Link>} />}>
     <section dir="rtl" className="space-y-5">
       <p className="max-w-3xl text-sm leading-6 text-muted-foreground">לקוחות מתוך מסד הנתונים ונתוני BINA המסונכרנים. כל נציג רואה את התיק המשויך אליו. שמות נציגים שלא זוהו נשארים לבדיקה; שיוך ידני נשמר בהיסטוריה.</p>
+      {data.unassignedCount ? (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3">
+          <p className="flex items-center gap-2 text-sm">
+            <span aria-hidden className="inline-block h-2 w-2 rounded-full bg-amber-500" />
+            <span><strong>לקוחות ללא מנהל לקוח: <bdi>{data.unassignedCount.toLocaleString("he-IL")}</bdi></strong> · אף נציג לא רואה אותם עד שישויכו.</span>
+          </p>
+          {owner !== "unassigned" ? <Button variant="outline" size="sm" onClick={() => { setOwner("unassigned"); setOffset(0); }}>הצגת הלקוחות לשיוך</Button> : null}
+        </div>
+      ) : null}
       <div className="flex flex-col gap-3 sm:flex-row">
         <Input aria-label="חיפוש לקוח" placeholder="חיפוש לפי שם לקוח, קוד או נציג" value={search} onChange={(e) => { setSearch(e.target.value); setOffset(0); }} className="max-w-xl" />
         <select aria-label="סינון לפי נציג" className="rounded-lg border bg-card p-2" value={owner} onChange={(e) => { setOwner(e.target.value); setOffset(0); }}>

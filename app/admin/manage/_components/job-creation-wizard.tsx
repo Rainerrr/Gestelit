@@ -322,7 +322,7 @@ export const JobCreationWizard = ({
         <DialogHeader className="flex-shrink-0">
           <DialogTitle className="text-foreground flex items-center gap-2">
             <Briefcase className="h-5 w-5 text-primary" />
-            יצירת עבודה חדשה
+            הוספת עבודה ידנית
           </DialogTitle>
           <DialogDescription className="text-muted-foreground">
             {step === "details" && "שלב 1: פרטי העבודה הבסיסיים"}
@@ -462,8 +462,8 @@ export const JobCreationWizard = ({
                         className="flex items-center justify-between p-3 rounded-lg bg-secondary/50 border border-input"
                       >
                         <div className="flex items-center gap-3">
-                          <div className="w-8 h-8 rounded-lg bg-purple-500/20 flex items-center justify-center">
-                            <Workflow className="h-4 w-4 text-purple-400" />
+                          <div className="w-8 h-8 rounded-lg bg-slate-500/20 flex items-center justify-center">
+                            <Workflow className="h-4 w-4 text-slate-500" />
                           </div>
                           <div>
                             <p className="font-medium text-foreground">
@@ -624,7 +624,7 @@ export const JobCreationWizard = ({
               {/* Products Summary */}
               <div className="p-4 rounded-xl bg-secondary/50 border border-input space-y-3">
                 <h4 className="font-semibold text-foreground flex items-center gap-2">
-                  <Package className="h-4 w-4 text-purple-400" />
+                  <Package className="h-4 w-4 text-slate-500" />
                   מוצרים ({pendingProducts.length})
                 </h4>
                 <div className="space-y-2">
@@ -634,7 +634,7 @@ export const JobCreationWizard = ({
                       className="flex items-center justify-between py-2 border-b border-input/50 last:border-0"
                     >
                       <div className="flex items-center gap-2">
-                        <Workflow className="h-4 w-4 text-purple-400" />
+                        <Workflow className="h-4 w-4 text-slate-500" />
                         <span className="text-foreground">{product.name}</span>
                         <Badge
                           variant="secondary"

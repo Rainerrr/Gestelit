@@ -21,9 +21,12 @@ import {
 import type { LiveJobProgress } from "@/lib/types";
 import type { StatusDictionary } from "@/lib/status";
 import { buildOverview, israelDate } from "@/lib/manufacturing/overview";
+import type { ScheduledJob } from "@/lib/data/job-release";
+import type { BinaDueDateChange } from "@/lib/data/bina-date-change";
 import { AdminLayout } from "./admin-layout";
 import { ActiveReportsWidget } from "./active-reports-widget";
 import { ActiveSessionsTable } from "./active-sessions-table";
+import { matchesHebrew } from "@/lib/search/hebrew";
 
 const number = (value: number) => value.toLocaleString("he-IL");
 type Filter = "all" | "overdue" | "waiting" | "setup";
@@ -43,6 +46,8 @@ export function ManufacturingOverview({
 }) {
   const [data, setData] = useState<{
     jobs: LiveJobProgress[];
+    scheduled?: ScheduledJob[];
+    binaDateChanges?: BinaDueDateChange[];
     fetchedAt: string;
   } | null>(null);
   const [error, setError] = useState(false);
@@ -96,10 +101,13 @@ export function ManufacturingOverview({
     if (filter === "waiting" && (row.activeSessionCount > 0 || row.completed))
       return false;
     if (filter === "setup" && !row.needsSetup) return false;
-    return `${row.job.job_number} ${row.job.customer_name ?? ""} ${row.job.description ?? ""}`
-      .toLocaleLowerCase()
-      .includes(search.trim().toLocaleLowerCase());
+    return [row.job.job_number, row.job.customer_name, row.job.description].some((text) => matchesHebrew(text, search));
   });
+  const dateChangedJobIds = useMemo(
+    () => new Set((data?.binaDateChanges ?? []).map((change) => change.jobId)),
+    [data],
+  );
+  const scheduledJobs = data?.scheduled ?? [];
   const stations = useMemo(() => {
     const map = new Map<
       string,
@@ -186,7 +194,7 @@ export function ManufacturingOverview({
               className="inline-flex min-h-10 items-center gap-2 rounded-lg border bg-card px-3 text-sm"
             >
               <GitBranch className="h-4 w-4" />
-              תכנון תהליך
+              מסלולי תחנות
             </Link>
             <Link
               href="/admin/jobs"
@@ -428,6 +436,12 @@ export function ManufacturingOverview({
                             נדרשת הגדרה
                           </span>
                         )}
+                        {dateChangedJobIds.has(row.job.id) && (
+                          <span className="inline-flex items-center gap-1.5 text-foreground/80">
+                            <span aria-hidden className="h-2 w-2 rounded-full bg-amber-500" />
+                            תאריך עודכן ב-BINA
+                          </span>
+                        )}
                       </div>
                       <div>
                         <div className="mb-1.5 flex justify-between gap-3 text-xs">
@@ -598,7 +612,7 @@ export function ManufacturingOverview({
             </section>
             <section className="rounded-xl border border-primary/20 bg-primary/5 p-4 sm:p-5">
               <Sparkles className="mb-2 h-5 w-5 text-primary" />
-              <h2 className="font-semibold">לתכנן את הצעד הבא</h2>
+              <h2 className="font-semibold">מה עושים עכשיו?</h2>
               <p className="mt-2 text-sm leading-6 text-muted-foreground">
                 שאלו על עבודות, דיווחים ופערים מול BINA, עם מקורות הנתונים
                 בתשובה.
@@ -615,6 +629,28 @@ export function ManufacturingOverview({
                 <ArrowLeft className="h-4 w-4" />
               </button>
             </section>
+            {scheduledJobs.length > 0 && (
+              <section className="rounded-xl border bg-card p-4 sm:p-5">
+                <h2 className="font-semibold">מתוזמנות לכניסה לייצור</h2>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  שוחררו עם תאריך עתידי. העובדים יראו אותן בתחנות מתחילת היום שנקבע.
+                </p>
+                <ul className="mt-3 space-y-2">
+                  {scheduledJobs.map((job) => (
+                    <li key={job.id} className="flex items-center justify-between gap-2 border-t pt-2 text-sm">
+                      <Link href={`/admin/jobs?job=${encodeURIComponent(job.id)}`} className="min-w-0 truncate">
+                        <bdi className="font-medium">{job.job_number}</bdi>
+                        {job.customer_name ? ` · ${job.customer_name}` : ""}
+                      </Link>
+                      <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+                        <span aria-hidden className="h-2 w-2 rounded-full bg-slate-400" />
+                        {new Intl.DateTimeFormat("he-IL", { day: "numeric", month: "numeric", timeZone: "Asia/Jerusalem" }).format(new Date(job.release_at))}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
             <section>
               <div className="mb-3 flex items-center justify-between">
                 <h2 className="flex items-center gap-2 text-sm font-semibold">

@@ -17,6 +17,7 @@ import {
   fetchJobItemsAtStationApi,
   type JobItemAtStation,
 } from "@/lib/api/client";
+import { filterHebrew } from "@/lib/search/hebrew";
 
 // ============================================
 // TYPES
@@ -287,13 +288,7 @@ export function JobSelectionSheet({
 
     // Then filter by search if provided
     if (searchQuery.trim()) {
-      const query = searchQuery.toLowerCase();
-      items = items.filter(
-        (item) =>
-          item.jobNumber.toLowerCase().includes(query) ||
-          (item.customerName?.toLowerCase().includes(query) ?? false) ||
-          item.name.toLowerCase().includes(query)
-      );
+      items = filterHebrew(items, searchQuery, (item) => [item.jobNumber, item.customerName, item.name]);
     }
 
     // Calculate total remaining per job for sorting jobs

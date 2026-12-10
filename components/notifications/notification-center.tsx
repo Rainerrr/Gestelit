@@ -59,6 +59,16 @@ export const NotificationCenter = () => {
         router.push("/admin/maintenance");
         break;
       }
+      case "view_complaints": {
+        const id = typeof payload.complaintId === "string" ? payload.complaintId : null;
+        router.push(id ? `/admin/hr/complaints/${encodeURIComponent(id)}` : "/admin/hr/complaints");
+        break;
+      }
+      case "view_attendance": {
+        const date = typeof payload.work_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(payload.work_date) ? payload.work_date : null;
+        router.push(date ? `/admin/hr/attendance?date=${date}` : "/admin/hr/attendance");
+        break;
+      }
     }
   };
 

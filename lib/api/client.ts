@@ -202,14 +202,14 @@ export async function fetchStationSelectionForJobApi(
  */
 export async function validateJobApi(
   jobNumber: string,
-): Promise<{ exists: boolean; job?: Job }> {
+): Promise<{ exists: boolean; job?: Job; reason?: "JOB_NOT_RELEASED" }> {
   const response = await fetch(
     `/api/jobs/validate?jobNumber=${encodeURIComponent(jobNumber)}`,
     {
       headers: createWorkerHeaders(),
     },
   );
-  const data = await handleResponse<{ exists: boolean; job?: Job }>(response);
+  const data = await handleResponse<{ exists: boolean; job?: Job; reason?: "JOB_NOT_RELEASED" }>(response);
   return data;
 }
 

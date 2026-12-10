@@ -43,12 +43,14 @@ import { PipelinePresetsManagement } from "./pipeline-presets-management";
 import { PipelinePresetEditDialog } from "./pipeline-preset-edit-dialog";
 import { AdminLayout } from "../../_components/admin-layout";
 import { AdminPageHeader, MobileBottomBar } from "../../_components/admin-page-header";
+import { filterHebrew } from "@/lib/search/hebrew";
 
 type ActiveTab = "workers" | "stations" | "presets";
 
 const errorCopy: Record<string, string> = {
   WORKER_CODE_EXISTS: "קוד עובד כבר קיים.",
   WORKER_HAS_ACTIVE_SESSIONS: "לא ניתן למחוק עובד עם סשן פעיל.",
+  WORKER_HAS_HR_RECORDS: "לא ניתן למחוק עובד שיש לו רישומי נוכחות או שכר. אפשר להפוך אותו ללא פעיל במקום.",
   STATION_CODE_EXISTS: "קוד תחנה כבר קיים.",
   STATION_HAS_ACTIVE_SESSIONS: "לא ניתן למחוק תחנה עם סשן פעיל.",
   ASSIGNMENT_EXISTS: "לעובד כבר יש הרשאה לתחנה.",
@@ -219,8 +221,7 @@ export const ManagementDashboard = () => {
       result = result.filter((p) => p.steps.some((s) => s.station_id === stationFilterForPresets));
     }
     if (search.trim()) {
-      const searchLower = search.toLowerCase();
-      result = result.filter((p) => p.name.toLowerCase().includes(searchLower));
+      result = filterHebrew(result, search, (p) => p.name);
     }
     return result;
   }, [pipelinePresets, stationFilterForPresets, search]);
@@ -303,6 +304,7 @@ export const ManagementDashboard = () => {
         station_reasons: payload.station_reasons,
         maintenance_enabled: payload.maintenance_enabled,
         maintenance_services: payload.maintenance_services,
+        rated_units_per_hour: payload.rated_units_per_hour,
       });
       await Promise.all([loadStations(), loadStationTypes()]);
     } catch (error) {
@@ -321,6 +323,7 @@ export const ManagementDashboard = () => {
         station_reasons: payload.station_reasons,
         maintenance_enabled: payload.maintenance_enabled,
         maintenance_services: payload.maintenance_services,
+        rated_units_per_hour: payload.rated_units_per_hour,
       });
       // Don't refresh immediately - let the dialog show success message
       // Refresh will happen when dialog closes

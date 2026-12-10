@@ -30,7 +30,7 @@ Run a single test file:
 npm run test -- tests/integration/session-lifecycle.test.ts
 ```
 
-Test setup (`tests/setup.ts`) loads environment variables from `.env.local`.
+Test setup (`tests/setup.ts`) and `tests/global-teardown.ts` load `.env.test` (see `.env.test.example`), never `.env.local`, and refuse to run when the Supabase URL is the production project. Until a test database exists, run only `npm run test:release`.
 
 ### Supabase Migrations
 

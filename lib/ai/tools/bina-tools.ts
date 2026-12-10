@@ -2,6 +2,7 @@ import { BINA_OPERATIONAL_START } from "@/lib/bina/operational-scope";
 import {fetchProcurementAnalysis,procurementSearchFeedback} from "@/lib/data/operations";
 import {fetchMaintenanceStations} from "@/lib/data/maintenance";
 import {createServiceSupabase} from "@/lib/supabase/client";
+import { filterHebrew } from "@/lib/search/hebrew";
 import { fetchActiveJobsWithProgress } from "@/lib/data/admin-dashboard";
 import { fetchBinaWeekly } from "@/lib/data/bina-weekly";
 import { buildOverview, israelDate } from "@/lib/manufacturing/overview";
@@ -29,6 +30,9 @@ import {
   fetchBinaWorkOrders,
 } from "@/lib/data/bina";
 import { fetchAvailableMetrics } from "@/lib/ai/semantic-catalog";
+import { aiToolExtensions, findAiToolExtension } from "@/lib/ai/tools/registry";
+import { PROCUREMENT_GRAIN_LABELS } from "@/lib/ai/tools/procurement-tools";
+import type { SupplierRole } from "@/lib/procurement/supplier-roles";
 import { sanitizeToolText } from "@/lib/ai/safety";
 
 export type AiToolResult = {
@@ -106,7 +110,7 @@ function rowsResult(name: string, rows: unknown[], sources: string[], freshness?
 }
 
 export const aiToolDefinitions = [
-  {type:"function" as const,name:"get_procurement_analysis",description:"Read verified supplier-invoice lines grouped by quarter, exact item code AND description, unit, currency, and supplier. Default last 24 months. Use for paper/material purchasing history and quarterly supplier-price comparisons. Never compare different items/units/currencies or unknown units/currencies. Weighted unit_price is historical recorded price, not an approved current quote. Quarterly baseline = positive purchased quantity / days * 91.3125; excludes returns, does not account for stock, open orders, seasonality or demand, never an automatic purchase recommendation. For screen-wide totals plus an item example, query the screen filters first and query the item separately if needed. appliedFilters defines the scope of ALL counts; never label item-filtered counts as screen totals. sourceRows covers financial/coded joined invoice lines only; coverage.excludedNonFinancialLines counts blank/underscore-code rows with zero/missing quantity, price and amount, excluded as annotations, not missing purchases; result groups may be truncated. Do not sum currencies or treat supplier invoice lines as receipt headers. Narrow search when output is truncated. search is a SINGLE LITERAL SUBSTRING in the source language, e.g. נייר; never use OR, AND, regex or SQL syntax. Coverage contracts for BakashaNigrar/Tovin do not describe these HeshSapak supplier invoices.",parameters:{type:"object",properties:{from:{type:"string",description:"YYYY-MM-DD"},to:{type:"string",description:"YYYY-MM-DD"},search:{type:"string"}},additionalProperties:false}},
+  {type:"function" as const,name:"get_procurement_analysis",description:"Read verified SUPPLIER-INVOICE lines (grain label: חשבונית ספק; never call them הזמנות, orders or receipts). Default range = last 24 months; the result's range.label / range.note state the period used and whether it is a default: open every answer with it. COUNTS: invoice_count / invoiceCount count distinct supplier invoices (invoice number + work year + supplier); line_count and sourceRows count invoice LINES, never invoices. Never report a line count as a number of invoices. items = whole-range totals per exact item code + description + unit + currency (invoice_count, line_count, quantity, line_amount, supplier_count, unknown_quantity_lines). itemSuppliers = the same per supplier: use it for item comparisons and list EVERY supplier of the item, including suppliers the user did not name. quarters = per quarter x item x supplier with weighted/min/max unit price. suppliers = per supplier and currency with supplier_role. Search by the ITEM (e.g. למינציה מט), not by supplier name, when comparing suppliers of an item; use supplier_code only to narrow to one known supplier. supplier_role filters by the manual supplier classification: raw_material (ספק חומר גלם, e.g. roll suppliers), subcontractor (קבלן משנה, e.g. lamination work), import_forwarder, other, or unassigned. Quantity: invoice-line units are often blank (coverage.unknownUnitLines) and quantity may be missing (unknown_quantity_lines); never sum quantities across different or unknown units, never invent a unit, and say when quantity cannot be determined from this data. Never compare different items/units/currencies or unknown units/currencies. Weighted unit_price is historical recorded price, not an approved current quote. Quarterly baseline = positive purchased quantity / days * 91.3125; excludes returns, stock, open orders, seasonality or demand, never an automatic purchase recommendation. appliedFilters defines the scope of ALL counts; never label item-filtered counts as screen totals. coverage.excludedNonFinancialLines counts blank/underscore-code rows with zero/missing quantity, price and amount, excluded as annotations, not missing purchases. Results may be truncated (…Truncated flags); narrow search when truncated. Do not sum currencies. search is a SINGLE LITERAL SUBSTRING in the source language, e.g. נייר; never use OR, AND, regex or SQL syntax. Coverage contracts for BakashaNigrar/Tovin do not describe these HeshSapak supplier invoices.",parameters:{type:"object",properties:{from:{type:"string",description:"YYYY-MM-DD"},to:{type:"string",description:"YYYY-MM-DD"},search:{type:"string"},supplier_code:{type:"number",description:"Optional exact BINA supplier code"},supplier_role:{type:"string",enum:["raw_material","subcontractor","import_forwarder","other","unassigned"]}},additionalProperties:false}},
   {type:"function" as const,name:"get_operations_workspace",description:"Read management tasks including completed tasks, manually maintained subcontractor capabilities/price lists and station maintenance schedules. Optional search filters task title, responsible person or details. No writes or notifications. Price list entries may be expired; check valid_until and currency. Named responsibility is a task assignment label, not authorization. Compressor maintenance appears only if configured in stations. Never infer completed service from a planned date.",parameters:{type:"object",properties:{search:{type:"string",description:"Optional task title, owner or detail search"}},additionalProperties:false}},
   {
     type: "function" as const,
@@ -568,9 +572,13 @@ export const aiToolDefinitions = [
       additionalProperties: false,
     },
   },
+  // Tools registered by other modules (lib/ai/tools/registry.ts).
+  ...aiToolExtensions.map((tool) => tool.definition),
 ];
 
 export async function runAiTool(name: string, args: ToolArgs): Promise<AiToolResult> {
+  const extension = findAiToolExtension(name);
+  if (extension) return extension.run(args);
   const limit = Math.max(1, Math.min(Math.floor(numberArg(args, "limit", 20)), Number(process.env.AI_MAX_ROWS ?? 50)));
 
   switch (name) {
@@ -578,8 +586,13 @@ export async function runAiTool(name: string, args: ToolArgs): Promise<AiToolRes
       const search=stringArg(args,"search")??"";
       const feedback=procurementSearchFeedback(search);
       if(feedback)return {name,data:feedback,rowCount:0,sources:[],freshness:null};
-      const data=await fetchProcurementAnalysis({from:stringArg(args,"from"),to:stringArg(args,"to"),search:stringArg(args,"search")});
-      return {name,data:sanitizeToolText({...data,quarters:data.quarters.slice(0,60),suppliers:data.suppliers.slice(0,30),forecast:data.forecast.slice(0,60),quartersTruncated:data.quartersTruncated||data.quarters.length>60,suppliersTruncated:data.suppliers.length>30,forecastTruncated:data.forecastTruncated||data.forecast.length>60,toolOutputLimits:{quarters:60,suppliers:30,forecast:60},sourceTables:["HeshSapakRashi","HeshSapakNigrar"],coverageInterpretation:"Only supplier-invoice lines joined to unambiguous headers, excluding blank/underscore-code annotations with zero/missing quantity, price and amount. The exclusion count is in coverage.excludedNonFinancialLines; these records remain in the raw source. matchedInvoiceLines equals sourceRows plus excludedNonFinancialLines: it is the before-exclusion count, not a conflicting count or missing-data warning. Completeness against BINA is not established by this query. Contracts for purchase requests (BakashaNigrar) or goods receipts (Tovin) do not establish supplier-invoice coverage."}),rowCount:data.sourceRows,sources:["mart_procurement_invoice_lines"],freshness:data.freshness};
+      const supplierCode=numberArg(args,"supplier_code",0);
+      const role=stringArg(args,"supplier_role");
+      if(role&&!["raw_material","subcontractor","import_forwarder","other","unassigned"].includes(role))return {name,data:{error:"INVALID_SUPPLIER_ROLE_FILTER",hint:"supplier_role must be raw_material, subcontractor, import_forwarder, other or unassigned. A validation error is not a zero-row result."},rowCount:0,sources:[],freshness:null};
+      const data=await fetchProcurementAnalysis({from:stringArg(args,"from"),to:stringArg(args,"to"),search,supplierCode:supplierCode>0?Math.floor(supplierCode):undefined,supplierRole:role as SupplierRole|"unassigned"|undefined});
+      const items=(data as {items?:unknown[]}).items??[];
+      const itemSuppliers=(data as {itemSuppliers?:unknown[]}).itemSuppliers??[];
+      return {name,data:sanitizeToolText({...data,quarters:data.quarters.slice(0,60),items:items.slice(0,40),itemSuppliers:itemSuppliers.slice(0,60),suppliers:data.suppliers.slice(0,30),forecast:data.forecast.slice(0,60),quartersTruncated:data.quartersTruncated||data.quarters.length>60,itemsTruncated:Boolean((data as {itemsTruncated?:boolean}).itemsTruncated)||items.length>40,itemSuppliersTruncated:Boolean((data as {itemSuppliersTruncated?:boolean}).itemSuppliersTruncated)||itemSuppliers.length>60,suppliersTruncated:data.suppliers.length>30,forecastTruncated:data.forecastTruncated||data.forecast.length>60,toolOutputLimits:{quarters:60,items:40,itemSuppliers:60,suppliers:30,forecast:60},grainLabel:PROCUREMENT_GRAIN_LABELS.supplier_invoice_line,sourceTables:["HeshSapakRashi","HeshSapakNigrar"],coverageInterpretation:"Only supplier-invoice lines joined to unambiguous headers, excluding blank/underscore-code annotations with zero/missing quantity, price and amount. The exclusion count is in coverage.excludedNonFinancialLines; these records remain in the raw source. matchedInvoiceLines equals sourceRows plus excludedNonFinancialLines: it is the before-exclusion count, not a conflicting count or missing-data warning. Completeness against BINA is not established by this query. Contracts for purchase requests (BakashaNigrar) or goods receipts (Tovin) do not establish supplier-invoice coverage. Goods-receipt line quantities are not available yet; for quantity gaps call get_procurement_data_check."}),rowCount:data.sourceRows,sources:["mart_procurement_invoice_lines"],freshness:data.freshness};
     }
     case "get_operations_workspace": {
       const db=createServiceSupabase();
@@ -588,7 +601,7 @@ export async function runAiTool(name: string, args: ToolArgs): Promise<AiToolRes
       // Literal substring matching is applied after a bounded retrieval; never interpolate model text into PostgREST filter syntax.
       const [tasks,capabilities,maintenance]=await Promise.all([taskQuery.order("updated_at",{ascending:false}).limit(500),db.from("supplier_capabilities").select("supplier_code,service_name,unit,unit_price,currency,valid_from,valid_until,notes").eq("is_active",true).limit(100),fetchMaintenanceStations()]);
       if(tasks.error||capabilities.error)throw Error("OPERATIONS_UNAVAILABLE");
-      return {name,data:sanitizeToolText({tasks:(tasks.data??[]).filter(task=>!search||`${task.title} ${task.owner_name} ${task.description}`.toLocaleLowerCase().includes(search.toLocaleLowerCase())).slice(0,100).map(task=>({...task,status_label:({open:"פתוח",in_progress:"בטיפול",done:"הושלם",cancelled:"בוטל"} as Record<string,string>)[task.status]})),taskSearch:search,taskSourceTruncated:(tasks.data?.length??0)>=500,capabilities:capabilities.data,maintenance,limit:100,coverage:"current_application_records; tasks searched within latest 500 updated records, output limited to 100; capability list limited to 100; not guaranteed complete"}),rowCount:(tasks.data?.length??0)+(capabilities.data?.length??0)+maintenance.length,sources:["operations_tasks","supplier_capabilities","stations"],freshness:null};
+      return {name,data:sanitizeToolText({tasks:filterHebrew(tasks.data??[],search,task=>[task.title,task.owner_name,task.description]).slice(0,100).map(task=>({...task,status_label:({open:"פתוח",in_progress:"בטיפול",done:"הושלם",cancelled:"בוטל"} as Record<string,string>)[task.status]})),taskSearch:search,taskSourceTruncated:(tasks.data?.length??0)>=500,capabilities:capabilities.data,maintenance,limit:100,coverage:"current_application_records; tasks searched within latest 500 updated records, output limited to 100; capability list limited to 100; not guaranteed complete"}),rowCount:(tasks.data?.length??0)+(capabilities.data?.length??0)+maintenance.length,sources:["operations_tasks","supplier_capabilities","stations"],freshness:null};
     }
     case "get_bina_weekly_snapshot": {
       const snapshot = await fetchBinaWeekly(stringArg(args, "start"));
@@ -596,8 +609,9 @@ export async function runAiTool(name: string, args: ToolArgs): Promise<AiToolRes
     }
     case "get_gestelit_manufacturing_overview": {
       const snapshot = buildOverview(await fetchActiveJobsWithProgress({ includeWaiting: true }), israelDate());
-      const search = (stringArg(args, "search") ?? "").trim().toLocaleLowerCase();
-      const matching = snapshot.rows.filter(row => `${row.job.job_number} ${row.job.customer_name ?? ""}`.toLocaleLowerCase().includes(search));
+      const search = (stringArg(args, "search") ?? "").trim();
+      // Hebrew-tolerant: plain matches first, then spelling variants (lib/search/hebrew.ts).
+      const matching = filterHebrew(snapshot.rows, search, row => [row.job.job_number, row.job.customer_name]);
       const selected = matching.slice(0, limit);
       const fetchedAt = new Date().toISOString();
       const rows = selected.map(row => ({
@@ -623,7 +637,12 @@ export async function runAiTool(name: string, args: ToolArgs): Promise<AiToolRes
           fields_used: ["job_number", "due_date", "planned_quantity", "completed_good", "completed_scrap"] })),
       };
     }
-    case "query_analytics": return runAnalyticsQuery(args);
+    case "query_analytics": {
+      const result = await runAnalyticsQuery(args);
+      if (args.dataset !== "purchasing" || !result.data || typeof result.data !== "object") return result;
+      // G10: label the purchasing grains so receipts/requests are never read as purchase orders.
+      return { ...result, data: { ...(result.data as Record<string, unknown>), grainLabels: { purchase_request: PROCUREMENT_GRAIN_LABELS.purchase_request, goods_receipt: PROCUREMENT_GRAIN_LABELS.goods_receipt }, grainRules: "flow_type purchase_request = בקשת רכש (request line, no business date); goods_receipt = תעודת קליטה (receipt HEADER: no item and no quantity; its item_name column holds the receipt status text, which is NOT an item or an order type such as a direct order). Neither is a purchase order (הזמנת רכש): purchase orders are not synced. Never call these rows הזמנות." } };
+    }
     case "get_bina_dashboard_summary": {
       const summary = await fetchBinaDashboardSummary();
       return {
@@ -1237,7 +1256,7 @@ export async function runAiTool(name: string, args: ToolArgs): Promise<AiToolRes
     case "draft_supplier_escalation_message": {
       const supplierName = stringArg(args, "supplier_name") ?? "הספק";
       const issue = stringArg(args, "issue") ?? "עיכוב באספקה";
-      const draft = `שלום ${supplierName},\n\nאנחנו מזהים ${issue} שמשפיע על תכנון הייצור. נשמח לקבל עדכון מיידי לגבי סטטוס, תאריך אספקה צפוי, והאם יש דרך להקדים את הטיפול.\n\nתודה.`;
+      const draft = `שלום ${supplierName},\n\nאנחנו מזהים ${issue} שמשפיע על לוח הזמנים של העבודות. נשמח לקבל עדכון מיידי לגבי סטטוס, תאריך אספקה צפוי, והאם יש דרך להקדים את הטיפול.\n\nתודה.`;
       return {
         name,
         data: { draft },

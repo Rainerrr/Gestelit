@@ -41,6 +41,7 @@ import { MAX_WORKFLOW_STEPS, type WorkflowPlan } from "@/lib/workflows/plan";
 import { WorkflowAgentSetup } from "./workflow-agent-config";
 import type { WorkflowAgentConfig } from "@/lib/workflows/agent";
 import { WorkflowAiPanel } from "./workflow-ai-panel";
+import { filterHebrew } from "@/lib/search/hebrew";
 
 const stationTypes: Record<string, string> = {
   digital_press: "דפוס דיגיטלי",
@@ -168,7 +169,7 @@ const StationNode = ({
               item.station.station_type}
           </span>
           {item.agent_config && (
-            <span className="mt-2 block text-xs font-medium text-violet-500">
+            <span className="mt-2 block text-xs font-medium text-slate-500">
               ✦ {item.agent_config.name}
             </span>
           )}
@@ -348,12 +349,10 @@ export const PipelineFlowEditor = ({
     );
   };
   const active = availableStations.filter((s) => s.is_active);
-  const filtered = active.filter(
-    (s) =>
-      (!type || s.station_type === type) &&
-      `${s.name} ${s.code}`
-        .toLocaleLowerCase()
-        .includes(search.toLocaleLowerCase()),
+  const filtered = filterHebrew(
+    active.filter((s) => !type || s.station_type === type),
+    search,
+    (s) => [s.name, s.code],
   );
   const selectedNode = stations.find((s) => s.id === selected);
   return (

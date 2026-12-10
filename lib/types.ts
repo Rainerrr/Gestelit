@@ -18,15 +18,19 @@ export type NotificationType =
   | "first_product_qa_pending"
   | "job_due_soon"
   | "station_maintenance_due"
+  | "attendance_deviation"
   | "crud_success"
-  | "crud_error";
+  | "crud_error"
+  | "employee_complaint_new";
 
 export type NotificationActionType =
   | "view_report"
   | "view_session"
   | "approve_qa"
   | "view_job"
-  | "view_maintenance";
+  | "view_maintenance"
+  | "view_complaints"
+  | "view_attendance";
 
 export interface Notification {
   id: string;
@@ -64,6 +68,8 @@ export interface Station {
   // Maintenance tracking fields
   maintenance_enabled?: boolean;
   maintenance_services?: MaintenanceService[];
+  /** Rated machine speed, good units per hour (G16). Null until supplied. */
+  rated_units_per_hour?: number | null;
   created_at?: string;
   updated_at?: string;
 }
@@ -112,6 +118,10 @@ export interface Job {
   // planned_quantity removed - use SUM(job_items.planned_quantity) instead
   created_at?: string;
   updated_at?: string;
+  /** Release start: workers see the job from the start of this day (Israel). NULL = released. */
+  release_at?: string | null;
+  /** BINA due date the admin chose to keep the job date against (date-change flag, Q3). */
+  bina_due_acknowledged_date?: string | null;
 }
 
 export interface Session {
