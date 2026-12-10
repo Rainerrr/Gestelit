@@ -187,7 +187,11 @@ describe("brevity cap (≤60 words of prose unless detail is asked for)", () => 
     expect(words).toBeLessThanOrEqual(PROSE_WORD_CAP);
     expect(capped.headline).toContain("31,953");
     expect(capped.notes[0].endsWith("…")).toBe(true);
-    expect(capProse({ headline: "x", notes: ["a", "b", "c"] }, { visuals: 1 }).notes).toHaveLength(2);
+    expect(capProse({ headline: "x", notes: ["a", "b", "c", "d"] }, { visuals: 1 }).notes).toHaveLength(3);
+  });
+  it("cuts a long note at a sentence end, not mid-clause", () => {
+    const note = `תאריך האספקה עבר. ${Array.from({ length: 30 }, (_, i) => `מילה${i}`).join(" ")}.`;
+    expect(capProse({ headline: "x", notes: [note] }).notes[0]).toBe("תאריך האספקה עבר.");
   });
   it("leaves detailed answers alone when the user asked for detail", () => {
     expect(wantsDetail("תסביר בפירוט למה")).toBe(true);

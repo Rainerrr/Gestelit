@@ -41,11 +41,12 @@ import type { AiTableArtifact } from "@/lib/ai/tables/types";
 import type { AskInput, AssistantConversation, AssistantStreamEvent, StageLine } from "@/components/ai/assistant-types";
 
 /**
- * ✦ שאלו, the one assistant (admin spec §4.1–4.3). It docks at the end (left) edge and pushes the content
- * (400px, resizable 360–560, remembered per user); on phone it is a full-screen sheet. There is no floating
- * launcher anywhere: entry points are the top-bar field and button, Ctrl/⌘ J, the phone ✦ tab, AskChips, and the
- * URL `?ask=1&askq=…` (opens and sends; linkable, survives refresh). The question has its own param so a page's
- * own `?q=` filter is never sent or cleared. On /sales/* (admin) the URL is left to the sales ask sheet (`?ask=1`).
+ * ✦ שאלו, the one assistant (admin spec §4.1–4.3, owner feedback 10 Dec 2026). Desktop: a side sheet at the end
+ * (left) edge that pushes the content (420px, resizable 360–560, remembered per user). Phone: a bottom sheet.
+ * Entry points: the floating ✦ button (AssistantDockLauncher; on the phone the centre ✦ tab), the top-bar field
+ * and button, Ctrl/⌘ J, AskChips, and the URL `?ask=1&askq=…` (opens and sends; linkable, survives refresh). The
+ * question has its own param so a page's own `?q=` filter is never sent or cleared. On /sales/* (admin) the URL is
+ * left to the sales ask sheet (`?ask=1`). Conversation and open state are remembered per page context.
  *
  * API for pages and kit:  const dock = useAssistantDock();
  *   dock.ask({ prompt, label }, scope?)   send (the thread shows `label`)

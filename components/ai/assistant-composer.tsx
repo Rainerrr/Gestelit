@@ -18,7 +18,7 @@ const MIC_COPY = { idle: "🎙 הקליטו שאלה", recording: "מקשיב…
 
 export const AssistantComposer = forwardRef<ComposerHandle, {
   busy: boolean;
-  /** Kept for callers; the elapsed timer is shown once, by AskProgress. */
+  /** Kept for callers; the elapsed timer is shown once, by ThinkingIndicator. */
   startedAt: number | null;
   onSend: (text: string) => void;
   onStop: () => void;
