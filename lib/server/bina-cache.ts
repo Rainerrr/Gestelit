@@ -22,3 +22,13 @@ export function cachedBina<T>(name: string, params: Record<string, unknown>, loa
 export function invalidateBinaCache(prefix = "bina:") {
   invalidatePrefix(prefix);
 }
+
+/**
+ * An in-app write that feeds procurement (supplier roles, import files / landed costs, supplier capabilities): drop
+ * the procurement analysis, the paper analysis (it classifies the same supplier lines) and the admin dashboard.
+ */
+export function invalidateProcurementReads() {
+  invalidatePrefix("bina:procurement");
+  invalidatePrefix("bina:paper");
+  invalidatePrefix("bina:admin-dashboard");
+}

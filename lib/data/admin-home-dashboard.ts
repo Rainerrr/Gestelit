@@ -1,6 +1,7 @@
 import { createServiceSupabase } from "@/lib/supabase/client";
 import { dashboardRange, israelToday, type DashboardPeriod } from "@/lib/dashboard/period";
 import { normalizeDashboard, type AdminDashboard } from "@/lib/dashboard/types";
+import { cachedBina } from "@/lib/server/bina-cache";
 
 /**
  * The admin home dashboard (/admin) in ONE database round trip: public.get_admin_dashboard reads the stored BINA
@@ -23,4 +24,19 @@ export async function fetchAdminDashboard(params: AdminDashboardParams): Promise
   });
   if (error) throw new Error(`ADMIN_DASHBOARD_FAILED: ${error.message}`);
   return normalizeDashboard(data, range);
+}
+
+/**
+ * TTL of the cached dashboard. Its BINA and procurement parts change only with a sync (which clears every "bina:"
+ * key at once), but its "needs attention" part reads app tables (late jobs, open malfunctions, follow-ups) that the
+ * floor and the sales reps change all day, from many routes. 30 s bounds that: never misleadingly stale, while
+ * back-and-forth navigation, the hover prefetch and several open tabs share one database call.
+ */
+export const ADMIN_DASHBOARD_TTL_MS = 30_000;
+
+/** fetchAdminDashboard through the server cache (perf, Dec 2026). The key holds the period, the range and the day. */
+export function fetchAdminDashboardCached(params: Omit<AdminDashboardParams, "now">): Promise<AdminDashboard> {
+  const today = israelToday();
+  const custom = params.period === "custom" ? { from: params.from ?? null, to: params.to ?? null } : { from: null, to: null };
+  return cachedBina("admin-dashboard", { period: params.period, ...custom, today }, () => fetchAdminDashboard(params), ADMIN_DASHBOARD_TTL_MS);
 }

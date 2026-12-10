@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { createErrorResponse, requireAdminPassword } from "@/lib/auth/permissions";
-import { fetchAdminDashboard } from "@/lib/data/admin-home-dashboard";
+import { fetchAdminDashboardCached } from "@/lib/data/admin-home-dashboard";
 import { isDashboardPeriod } from "@/lib/dashboard/period";
 
 export const dynamic = "force-dynamic";
@@ -15,7 +15,7 @@ export async function GET(request: Request) {
     const url = new URL(request.url);
     const raw = url.searchParams.get("period");
     const period = isDashboardPeriod(raw) ? raw : "month";
-    const dashboard = await fetchAdminDashboard({ period, from: url.searchParams.get("from"), to: url.searchParams.get("to") });
+    const dashboard = await fetchAdminDashboardCached({ period, from: url.searchParams.get("from"), to: url.searchParams.get("to") });
     return NextResponse.json(dashboard, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return createErrorResponse(error, "ADMIN_DASHBOARD_FAILED");

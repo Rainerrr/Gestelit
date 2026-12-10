@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAdminPassword, createErrorResponse } from "@/lib/auth/permissions";
 import { fetchPaperAnalysis } from "@/lib/data/paper-analysis";
-import { buildWorkbookBuffer, xlsxResponse } from "@/lib/export/xlsx";
+import { xlsxResponse } from "@/lib/export/xlsx-response";
 import { xlsxFilename } from "@/lib/export/xlsx-filename";
 import { paperWorkbookSpec } from "@/lib/paper/export";
 import { originResolver } from "@/lib/paper/board";
@@ -28,6 +28,8 @@ export async function GET(request: Request) {
     if (p.get("export") !== "xlsx") return NextResponse.json(data);
     // Origin (local / import) comes from the manual supplier classification; without it every row reads "לא סווג".
     const roles = await fetchSupplierRoles().catch(() => []);
+    // exceljs only for the export, not on every JSON read of the paper screen.
+    const { buildWorkbookBuffer } = await import("@/lib/export/xlsx");
     const body = await buildWorkbookBuffer(paperWorkbookSpec(data, originResolver(roles)));
     return xlsxResponse(body, xlsxFilename("נייר", { search: data.paperTypeFilter || null, from: data.from, to: data.to }));
   } catch (e) {

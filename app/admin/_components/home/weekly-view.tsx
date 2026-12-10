@@ -79,15 +79,24 @@ const loadReleased = async (signal: AbortSignal): Promise<ReleasedJob[]> => {
  * for the "invoiced ₪" figure and its delta. Admin only: the production role sees no ₪ (§5.3, Q1).
  */
 const loadInvoices = (from: string, to: string) => async (signal: AbortSignal) => {
-  const docs: InvoiceLite[] = [];
-  for (let offset = 0; offset < 2000; offset += 200) {
-    const page = await getJson<{ rows?: InvoiceLite[]; count?: number | null }>(
-      `/api/admin/bina/finance?kind=customer_invoice&dateFrom=${from}&dateTo=${to}T23:59:59%2B02:00&limit=200&offset=${offset}`,
-      signal,
-    );
-    const rows = page.rows ?? [];
-    docs.push(...rows);
-    if (rows.length < 200 || (typeof page.count === "number" && offset + 200 >= page.count)) break;
+  type Page = { rows?: InvoiceLite[]; count?: number | null };
+  const page = (offset: number) =>
+    getJson<Page>(`/api/admin/bina/finance?kind=customer_invoice&dateFrom=${from}&dateTo=${to}T23:59:59%2B02:00&limit=200&offset=${offset}`, signal);
+  // Page 1 gives the count; the other pages (up to 2,000 rows) load in parallel, not one after another (perf).
+  const first = await page(0);
+  const docs: InvoiceLite[] = [...(first.rows ?? [])];
+  if (docs.length >= 200) {
+    if (typeof first.count === "number") {
+      const offsets: number[] = [];
+      for (let offset = 200; offset < Math.min(first.count, 2000); offset += 200) offsets.push(offset);
+      for (const next of await Promise.all(offsets.map(page))) docs.push(...(next.rows ?? []));
+    } else {
+      for (let offset = 200; offset < 2000; offset += 200) {
+        const rows = (await page(offset)).rows ?? [];
+        docs.push(...rows);
+        if (rows.length < 200) break;
+      }
+    }
   }
   return { from, docs };
 };

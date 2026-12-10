@@ -1,6 +1,6 @@
 import { createServiceSupabase } from "@/lib/supabase/client";
 import { compactDate } from "@/lib/calendar";
-import { cachedFor } from "@/lib/server/memory-cache";
+import { cachedBina } from "@/lib/server/bina-cache";
 import { defaultPaperRange, type PaperAnalysis } from "@/lib/paper/summary";
 export * from "@/lib/paper/summary";
 
@@ -12,7 +12,9 @@ export async function fetchPaperAnalysis(input: { from?: string; to?: string; pa
   if (!compactDate(from) || !compactDate(to) || from > to || Date.parse(to) - Date.parse(from) > 3660 * 86400000)
     throw Error("INVALID_DATE_RANGE");
   const paperType = (input.paperType ?? "").trim().slice(0, 80);
-  return cachedFor(`bina:paper:${JSON.stringify([from, to, paperType])}`, 60_000, async () => {
+  // Server cache under "bina:" (lib/server/bina-cache.ts): cleared by every BINA sync (and the procurement refresh)
+  // and by supplier-role / import / capability writes; 10 min is only the safety net.
+  return cachedBina("paper", { from, to, paperType }, async () => {
     const { data, error } = await createServiceSupabase()
       .rpc("get_paper_analysis_v1", { date_from: from, date_to: to, paper_type_filter: paperType })
       .abortSignal(AbortSignal.timeout(20000));

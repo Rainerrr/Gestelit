@@ -30,7 +30,18 @@ function warm<T>(key: string, loader: (signal: AbortSignal) => Promise<T>) {
 
 const ROUTES: Array<{ path: string; roles: readonly PortalRole[]; run: Warm }> = [
   {
+    // תמונת מצב, the admin landing page: one source (the summary route, one database call).
     path: "/admin",
+    roles: ["admin"],
+    run: async () => {
+      const { dashboardSourceKey, defaultDashboardQuery, loadDashboard } = await import("@/app/admin/_components/dashboard/dashboard-resource");
+      const query = defaultDashboardQuery();
+      warm(`home:${dashboardSourceKey(query)}`, loadDashboard(query));
+    },
+  },
+  {
+    // היום, the operational board (moved from /admin to /admin/today).
+    path: "/admin/today",
     roles: ["admin"],
     run: async ({ hr }) => {
       const data = await import("@/app/admin/_components/home/today-data");
@@ -72,6 +83,22 @@ const ROUTES: Array<{ path: string; roles: readonly PortalRole[]; run: Warm }> =
       const url = `/api/admin/operations?${new URLSearchParams({ view: "procurement", from: range.from, to: range.to, search: "", lines: "1" })}`;
       warm(`json:${url}`, () => getJsonShared(url));
       warm("json:/api/admin/supplier-roles", () => getJsonShared("/api/admin/supplier-roles"));
+    },
+  },
+  {
+    path: "/purchasing/paper",
+    roles: ["admin", "purchasing"],
+    run: async () => {
+      const { purchasingPeriodRange } = await import("@/app/purchasing/_components/toolbar");
+      const { getJsonShared } = await import("@/lib/client-cache/fetch-json");
+      // PaperBoard's default view (period 5y, every family): the paper analysis, the supplier roles, the lamination lines.
+      const range = purchasingPeriodRange("5y");
+      const urls = [
+        `/api/admin/paper?${new URLSearchParams({ from: range.from, to: range.to, type: "" })}`,
+        "/api/admin/supplier-roles",
+        `/api/admin/operations?${new URLSearchParams({ view: "procurement", from: range.from, to: range.to, search: "למינציה" })}`,
+      ];
+      for (const url of urls) warm(`json:${url}`, () => getJsonShared(url));
     },
   },
   {

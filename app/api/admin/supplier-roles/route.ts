@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { invalidateBinaCache } from "@/lib/server/bina-cache";
+import { invalidateProcurementReads } from "@/lib/server/bina-cache";
 import { requireAdminPassword, createErrorResponse } from "@/lib/auth/permissions";
 import { assertSameOrigin } from "@/lib/auth/portal-session";
 import { deleteSupplierRole, fetchSupplierRoles, saveSupplierRole } from "@/lib/data/supplier-roles";
@@ -26,7 +26,7 @@ export async function POST(request: Request) {
     if (!body || typeof body !== "object") throw Error("INVALID_SUPPLIER_ROLE");
     const saved = await saveSupplierRole(body as Record<string, unknown>, identity);
     // Supplier roles feed the procurement analysis and its coverage counts (cached in lib/data/operations.ts).
-    invalidateBinaCache("bina:procurement");
+    invalidateProcurementReads();
     return NextResponse.json(saved);
   } catch (e) { return failure(e); }
 }
@@ -35,7 +35,7 @@ export async function DELETE(request: Request) {
   try { assertSameOrigin(request); await requireAdminPassword(request); } catch (e) { return createErrorResponse(e); }
   try {
     await deleteSupplierRole(Number(new URL(request.url).searchParams.get("supplier_code")));
-    invalidateBinaCache("bina:procurement");
+    invalidateProcurementReads();
     return NextResponse.json({ ok: true });
   } catch (e) { return failure(e); }
 }

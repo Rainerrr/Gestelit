@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { invalidateBinaCache } from "@/lib/server/bina-cache";
+import { invalidateProcurementReads } from "@/lib/server/bina-cache";
 import { requireAdminPassword, createErrorResponse } from "@/lib/auth/permissions";
 import { assertSameOrigin } from "@/lib/auth/portal-session";
 import { createServiceSupabase } from "@/lib/supabase/client";
@@ -61,7 +61,7 @@ export async function POST(request: Request) {
     if (!body || !["file", "default"].includes(String(body.kind))) throw Error("INVALID_KIND");
     if (body.kind === "default") {
       const result = await addLandedCostDefault(actor, validateLandedDefault(body));
-      invalidateBinaCache("bina:procurement");
+      invalidateProcurementReads();
       return NextResponse.json(result, { status: 201 });
     }
     const file = validateImportFile((body.file ?? {}) as Record<string, unknown>);
@@ -70,7 +70,7 @@ export async function POST(request: Request) {
     if (file.id && !expected) throw Error("INVALID_VERSION");
     const id = await saveImportFile(actor, file, lines, expected);
     // Landed costs may show next to procurement lines: drop the cached procurement reads.
-    invalidateBinaCache("bina:procurement");
+    invalidateProcurementReads();
     return NextResponse.json({ id }, { status: file.id ? 200 : 201 });
   } catch (e) {
     const code = e instanceof Error ? e.message : "IMPORT_SAVE_FAILED";

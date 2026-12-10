@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { ChevronLeft } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -18,10 +18,11 @@ import { SegmentedSwitch } from "@/components/kit/chart/segmented-switch";
 import { tokens } from "@/components/kit/tokens";
 import { xlsxFilename } from "@/lib/export/xlsx-filename";
 import { DASH, int, money, moneyShort, pct } from "@/lib/format/display";
-import { compareText, isIsoDay, israelToday, monthLabel, periodTitle, rangeFromParams, rangeQuery, rangeText, type DashboardPeriod } from "@/lib/dashboard/period";
-import { completeMonths, normalizeDashboard, type AdminDashboard } from "@/lib/dashboard/types";
+import { compareText, israelToday, monthLabel, periodTitle, rangeFromParams, rangeQuery, rangeText, type DashboardPeriod } from "@/lib/dashboard/period";
+import { completeMonths, type AdminDashboard } from "@/lib/dashboard/types";
 import { cn } from "@/lib/utils";
-import { getJson, useSource } from "../home/use-source";
+import { useSource } from "../home/use-source";
+import { dashboardSourceKey, loadDashboard } from "./dashboard-resource";
 import { PeriodControl } from "./period-control";
 import {
   agingRows,
@@ -65,16 +66,9 @@ export function DashboardPage() {
   const today = israelToday();
   const requested = rangeFromParams(params, today);
   const query = rangeQuery(requested);
-  // The route already normalizes; normalizing again here keeps a partial or older payload from crashing a widget.
-  const loader = useCallback(
-    async (signal: AbortSignal) => {
-      const raw = await getJson<Partial<AdminDashboard>>(`/api/admin/dashboard/summary${query ? `?${query}` : ""}`, signal);
-      const fallback = rangeFromParams(new URLSearchParams(query), israelToday());
-      return normalizeDashboard(raw, raw.range && isIsoDay(raw.range.from) ? raw.range : fallback);
-    },
-    [query],
-  );
-  const source = useSource<AdminDashboard>(loader, `dashboard:${query}`, { pollMs: POLL_MS });
+  const loader = useMemo(() => loadDashboard(query), [query]);
+  // Cached (lib/client-cache): back on /admin the numbers show at once and refresh in the background.
+  const source = useSource<AdminDashboard>(loader, dashboardSourceKey(query), { pollMs: POLL_MS });
 
   // A period switch keeps the old numbers on screen while the new ones load; never label them with the new period.
   const data = source.data;

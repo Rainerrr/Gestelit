@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cached, cacheKey, invalidatePrefix, invalidateTags } from "@/lib/server/ttl-cache";
-import { cachedBina, invalidateBinaCache } from "@/lib/server/bina-cache";
+import { cachedBina, invalidateBinaCache, invalidateProcurementReads } from "@/lib/server/bina-cache";
 import { createSalesSessionToken } from "@/lib/auth/session-token";
 
 const mock = vi.hoisted(() => ({ cookie: vi.fn(), single: vi.fn() }));
@@ -43,6 +43,13 @@ describe("server ttl cache", () => {
     expect(await running).toBe("before-write");
     expect(await cached("a", { ttlMs: 60_000, tags: ["bina"] }, async () => "new")).toBe("new");
     expect(await cached("b", { ttlMs: 60_000, tags: ["bina"] }, async () => "after-write")).toBe("after-write");
+  });
+
+  it("a procurement write clears procurement, paper and the admin dashboard, not finance", async () => {
+    for (const name of ["procurement", "paper", "admin-dashboard", "finance"]) expect(await cachedBina(name, {}, async () => "old")).toBe("old");
+    invalidateProcurementReads();
+    for (const name of ["procurement", "paper", "admin-dashboard"]) expect(await cachedBina(name, {}, async () => "new")).toBe("new");
+    expect(await cachedBina("finance", {}, async () => "new")).toBe("old");
   });
 
   it("keys hold every parameter, in any order", () => {
