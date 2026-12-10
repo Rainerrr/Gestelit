@@ -22,15 +22,18 @@ export type PaperRow = {
   /**
    * How the group's tons were obtained (the RPC groups by it, so a group is all one way): "unit" = a ton or kg
    * unit on the line; "sheets" = sheet count × sheet size × grammage (BINA keeps no unit on paper lines);
-   * null = no tons. Absent from responses of the database before 20261212100000.
+   * "suspect" = sheet tons whose implied ₪/t is below 1,000 or above 50,000: the ₪ count, the tons do not
+   * (tons null, set aside for review); null = no tons. Absent before migration 20261212100000.
    */
   tons_source?: TonsSource | null;
-  /** Sheet count behind sheet-derived tons (tons_source "sheets"), else null. */
+  /** Sheet count behind sheet-derived tons (tons_source "sheets" or "suspect"), else null. */
   sheets?: number | null;
+  /** The computed tons a "suspect" group set aside (never in a ton total). */
+  suspect_tons?: number | null;
   /** Lines whose currency BINA left empty on the line and the header, read as ₪ (BINA's local default). */
   currency_assumed_lines?: number;
 };
-export type TonsSource = "unit" | "sheets";
+export type TonsSource = "unit" | "sheets" | "suspect";
 export type PaperAnalysis = {
   from: string;
   to: string;
@@ -49,6 +52,8 @@ export type PaperAnalysis = {
     line_count: number;
     /** Lines of this item that still have no tons (no unit, and no sheet size or grammage). */
     no_tons_lines?: number;
+    /** Lines of this item whose sheet tons were set aside for review (implied ₪/t out of range). */
+    suspect_lines?: number;
   }>;
   paperTypes: string[];
   latestSync: string | null;
@@ -65,6 +70,8 @@ export type PaperAnalysis = {
     tonsFromUnitLines?: number;
     tonsFromSheetsLines?: number;
     tonsMissingLines?: number;
+    /** Sheet lines whose implied ₪/t is below 1,000 or above 50,000: ₪ kept, tons set aside for review. */
+    tonsSuspectLines?: number;
     /** Lines with an empty BINA currency (line and header), counted as ₪. */
     currencyAssumedLines?: number;
   };
@@ -102,6 +109,8 @@ export type PaperCell = {
   missingUnitLines: number;
   /** Lines without tons (no ton/kg unit and no sheet size or grammage). */
   noTonsLines: number;
+  /** Lines whose sheet tons were set aside for review (implied ₪/t out of range). */
+  suspectLines: number;
   /** Lines whose tons were computed from sheets × sheet size × grammage. */
   sheetTonsLines: number;
   /** Tons from ton/kg units and from sheets; null when no line could be converted. */
@@ -140,7 +149,8 @@ export function summarizePaper(rows: PaperRow[], range?: { from: string; to: str
               amount: group.reduce((s, g) => s + (g.amount ?? 0), 0),
               lines: group.reduce((s, g) => s + g.line_count, 0),
               missingUnitLines: group.filter((g) => g.unit_missing).reduce((s, g) => s + g.line_count, 0),
-              noTonsLines: group.filter((g) => g.tons == null).reduce((s, g) => s + g.line_count, 0),
+              noTonsLines: group.filter((g) => g.tons == null && g.tons_source !== "suspect").reduce((s, g) => s + g.line_count, 0),
+              suspectLines: group.filter((g) => g.tons_source === "suspect").reduce((s, g) => s + g.line_count, 0),
               sheetTonsLines: group.filter((g) => g.tons_source === "sheets").reduce((s, g) => s + g.line_count, 0),
               tons,
               tonsCoverage: !withTons.length ? "none" : withTons.length === group.length ? "full" : "partial",

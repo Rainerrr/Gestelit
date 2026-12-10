@@ -15,9 +15,11 @@ export const TONS_SOURCE_LABELS: Record<string, string> = {
   unit: "יחידה בחשבונית (טון / ק״ג)",
   sheets: "גיליונות × גודל × משקל",
   mixed: "יחידה וגיליונות",
+  suspect: "לבדיקה: מחיר לטון חריג",
 };
 export const SHEETS_TONS_NOTE = "טון מחושב מגודל גיליון × משקל × כמות גיליונות";
 export const ASSUMED_CURRENCY_NOTE = "מטבע ריק ב-BINA = ₪";
+export const SUSPECT_TONS_NOTE = "מחיר לטון מתחת ל-1,000 ₪ או מעל 50,000 ₪: הסכום נספר, הטון לא (לבדיקה)";
 /** A row's currency for its money cells and per-currency totals; "—" when BINA sent none (never "UNKNOWN" as a symbol). */
 const rowCurrency = (currency: string | null | undefined) => (currency && currency !== "UNKNOWN" ? currency : "—");
 
@@ -27,9 +29,9 @@ const dayLabel = (iso: string) => {
 };
 
 /** Where a board cell's tons came from: "unit", "sheets", "mixed", or null when it has none. */
-export function cellTonsSource(cell: Pick<BoardRow["cells"][number], "tons" | "lines" | "noTonsLines" | "sheetTonsLines">) {
+export function cellTonsSource(cell: Pick<BoardRow["cells"][number], "tons" | "lines" | "noTonsLines" | "sheetTonsLines" | "suspectLines">) {
   if (cell.tons == null) return null;
-  const unitLines = cell.lines - cell.noTonsLines - cell.sheetTonsLines;
+  const unitLines = cell.lines - cell.noTonsLines - cell.sheetTonsLines - cell.suspectLines;
   if (cell.sheetTonsLines > 0) return unitLines > 0 ? "mixed" : "sheets";
   return "unit";
 }
@@ -51,8 +53,13 @@ export function paperBoardSheet(board: BoardRow[], years: number[]): XlsxSheet {
         ilsAmount: cell.ilsAmount || null,
         lines: cell.lines,
         sheetTonsLines: cell.sheetTonsLines,
+        suspectLines: cell.suspectLines,
         noTonsLines: cell.noTonsLines,
-        note: [cell.partial ? "טונות חלקיים: בחלק מהשורות אין טון" : null, cell.tons == null ? "אין שורות עם טון (אין יחידה, וגם לא גודל גיליון ומשקל)" : null].filter(Boolean).join(" · ") || null,
+        note: [
+          cell.partial ? "טונות חלקיים: בחלק מהשורות אין טון" : null,
+          cell.tons == null ? "אין שורות עם טון" : null,
+          cell.suspectLines ? `${cell.suspectLines} שורות לבדיקה: ${SUSPECT_TONS_NOTE}` : null,
+        ].filter(Boolean).join(" · ") || null,
       });
     }
   const columns: XlsxColumn[] = [
@@ -65,6 +72,7 @@ export function paperBoardSheet(board: BoardRow[], years: number[]): XlsxSheet {
     { key: "ilsAmount", label: "סכום (ש״ח)", type: "money", currency: "ILS", sum: true },
     { key: "lines", label: "שורות", type: "integer", sum: true },
     { key: "sheetTonsLines", label: "שורות עם טון מגיליונות", type: "integer", sum: true },
+    { key: "suspectLines", label: "שורות לבדיקה", type: "integer", sum: true },
     { key: "noTonsLines", label: "שורות בלי טון", type: "integer", sum: true },
     { key: "note", label: "הערה", type: "text" },
   ];
@@ -89,6 +97,7 @@ export function paperSupplierSheet(rows: PaperRow[], originOf?: (code: number | 
     { key: "tons", label: "טון", type: "decimal", sum: true },
     { key: "tons_source", label: "מקור הטון", type: "text", labels: TONS_SOURCE_LABELS },
     { key: "sheets", label: "גיליונות", type: "integer" },
+    { key: "suspect_tons", label: "טון שהוצא לבדיקה", type: "decimal" },
     { key: "amount", label: "סכום", type: "money", currency: typed ? (oneCurrency as string) : "ILS", currencyKey: "currency", sum: true },
     ...(typed ? [] : [{ key: "currency", label: "מטבע", type: "text", labels: CURRENCY_WORDS } as XlsxColumn]),
     { key: "line_count", label: "שורות", type: "integer", sum: true },
@@ -108,14 +117,16 @@ export function paperSupplierSheet(rows: PaperRow[], originOf?: (code: number | 
       quantity: row.unit_missing ? null : row.quantity,
       weighted_unit_price: row.unit_missing ? null : row.weighted_unit_price,
       tons: row.tons,
-      tons_source: row.tons != null ? row.tons_source ?? "unit" : null,
-      sheets: row.tons_source === "sheets" ? row.sheets ?? null : null,
+      tons_source: row.tons_source ?? (row.tons != null ? "unit" : null),
+      sheets: row.tons_source === "sheets" || row.tons_source === "suspect" ? row.sheets ?? null : null,
+      suspect_tons: row.tons_source === "suspect" ? row.suspect_tons ?? null : null,
       amount: row.amount,
       currency: rowCurrency(row.currency),
       line_count: row.line_count,
       invoice_count: row.invoice_count,
       note: [
         row.unit_missing ? (row.tons_source === "sheets" ? `ללא יחידה; ${SHEETS_TONS_NOTE}` : "ללא יחידה") : row.weighted_unit_price == null ? "אין מחיר חיובי" : null,
+        row.tons_source === "suspect" ? SUSPECT_TONS_NOTE : null,
         row.currency_assumed_lines ? ASSUMED_CURRENCY_NOTE : null,
         row.paper_type.startsWith("למינציה") ? `למינציה: כמות ב${row.unit ?? "יחידה שבחשבונית"}, לא בטון` : null,
       ].filter(Boolean).join(" · ") || null,
@@ -136,6 +147,7 @@ export function paperDetails(data: Pick<PaperAnalysis, "from" | "to" | "paperTyp
   ];
   if (sheetLines) caveats.push(`${sheetLines.toLocaleString("he-IL")} שורות נייר קיבלו טון מגודל הגיליון, המשקל וכמות הגיליונות.`);
   if (coverage?.currencyAssumedLines) caveats.push(`${coverage.currencyAssumedLines.toLocaleString("he-IL")} שורות נייר בלי מטבע ב-BINA נספרו בש״ח.`);
+  if (coverage?.tonsSuspectLines) caveats.push(`${coverage.tonsSuspectLines.toLocaleString("he-IL")} שורות נייר לבדיקה: ${SUSPECT_TONS_NOTE}. כנראה הכמות שם אינה מספר גיליונות, או שגודל הגיליון / המשקל שגויים.`);
   if (noTons) caveats.push(`${noTons.toLocaleString("he-IL")} שורות נייר בלי טון: אין יחידה, וגם לא גודל גיליון ומשקל בקוד או בשם הפריט.`);
   if (data.rowsTruncated) caveats.push("תוצאה חלקית (2,000 קבוצות). צמצמו את הטווח או בחרו משפחה.");
   return {

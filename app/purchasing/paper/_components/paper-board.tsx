@@ -22,7 +22,7 @@ import { date, int, money, qty, time, unitPrice } from "@/lib/format/display";
 import { xlsxFilename } from "@/lib/export/xlsx-filename";
 import { defaultPaperRange, paperNoTonsLines, type PaperAnalysis } from "@/lib/paper/summary";
 import { PAPER_ORIGIN_LABELS, originResolver, paperBoard, paperYearFigures, yearsBetween, type BoardRow, type PaperOrigin } from "@/lib/paper/board";
-import { ASSUMED_CURRENCY_NOTE, SHEETS_TONS_NOTE, paperWorkbookSpec } from "@/lib/paper/export";
+import { ASSUMED_CURRENCY_NOTE, SHEETS_TONS_NOTE, SUSPECT_TONS_NOTE, paperWorkbookSpec } from "@/lib/paper/export";
 import { isLaminationFamily, laminationBoard, laminationFamilies, laminationLines, laminationSupplierRows, laminationUnit, perUnitLabel, type LaminationRow } from "@/lib/paper/lamination";
 import type { ProcurementReport } from "@/lib/procurement/ledger";
 import type { SupplierRoleRow } from "@/lib/procurement/supplier-roles";
@@ -123,6 +123,18 @@ export function PaperBoard() {
   const noTons = paperNoTonsLines(paper.data?.coverage);
   const sheetTonsLines = paper.data?.coverage.tonsFromSheetsLines ?? 0;
   const assumedCurrencyLines = paper.data?.coverage.currencyAssumedLines ?? 0;
+  // Sheet lines whose implied ₪/t is out of range: ₪ counted, tons set aside. The footnote opens their items.
+  const suspectLines = paper.data?.coverage.tonsSuspectLines ?? 0;
+  const [itemsOpen, setItemsOpen] = useState(false);
+  const [itemsSuspectOnly, setItemsSuspectOnly] = useState(false);
+  const handleShowSuspectItems = () => {
+    setItemsSuspectOnly(true);
+    setItemsOpen(true);
+    requestAnimationFrame(() => document.getElementById("paper-items")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  };
+  const allItems = paper.data?.items ?? [];
+  const shownItems = itemsSuspectOnly ? allItems.filter((item) => (item.suspect_lines ?? 0) > 0) : allItems;
+  const anySuspectItem = allItems.some((item) => (item.suspect_lines ?? 0) > 0);
   const noUnitHref = `/purchasing?${new URLSearchParams({ flag: "nounit", period: "custom", from: range.from, to: range.to })}`;
   const familyNoUnitHref = (name: string) => `/purchasing?${new URLSearchParams({ flag: "nounit", q: name, in: "item", period: "custom", from: range.from, to: range.to })}`;
 
@@ -273,6 +285,7 @@ export function PaperBoard() {
       <li>{SHEETS_TONS_NOTE}: BINA לא שומר יחידה בשורות נייר, והכמות היא מספר הגיליונות; גודל ומשקל מקוד הפריט, אחרת משם הפריט.{sheetTonsLines ? <> (<bdi className="num">{int(sheetTonsLines)}</bdi> שורות)</> : null} שורה ביחידת טון או ק״ג נספרת לפי היחידה.</li>
       <li>{ASSUMED_CURRENCY_NOTE}: כשאין מטבע בשורה ובכותרת החשבונית, השורה נספרת בש״ח (ברירת המחדל המקומית).{assumedCurrencyLines ? <> (<bdi className="num">{int(assumedCurrencyLines)}</bdi> שורות)</> : null} ₪ לטון רק משורות בש״ח. * = טונות חלקיים (בחלק מהשורות אין טון).</li>
       <li>למינציה: משפחה וגימור נגזרו משם הפריט (לא משם הספק), רק שורות בש״ח, כמות ומחיר ביחידה שבחשבונית ולא בטון. לא נכללת בסה״כ הטונות.{laminationTruncated ? " נטענו 2,000 השורות האחרונות בלבד." : ""}</li>
+      {suspectLines ? <li><bdi className="num">{int(suspectLines)}</bdi> שורות לבדיקה: {SUSPECT_TONS_NOTE}. כנראה הכמות שם אינה מספר גיליונות, או שגודל הגיליון או המשקל שגויים.</li> : null}
       {noTons ? <li><bdi className="num">{int(noTons)}</bdi> שורות נייר בלי טון: אין יחידה, וגם לא גודל גיליון ומשקל בקוד או בשם הפריט.</li> : null}
       {missingUnit ? <li><Link className="text-primary hover:underline" href={noUnitHref}>{int(missingUnit)} שורות נייר ללא יחידה ברכש ›</Link></li> : null}
       <li>זמן אספקה וצריכה: {NOT_SYNCED_R2}.</li>
@@ -287,7 +300,7 @@ export function PaperBoard() {
         tabs={tabs}
         actions={[<AskChip key="ask" label="מחיר לטון: יבוא מול מקומי" prompt={`השוואת מחיר לטון נייר: יבוא מול מקומי, לפי משפחה ושנה, ${rangeText}.`} requires="get_paper_analysis" />]}
         exportSlot={exportSpec ? <ExportButton filename={xlsxFilename("נייר", { search: family || null, from: range.from, to: range.to })} sheets={exportSpec.sheets} details={{ ...exportSpec.details, title: exportSpec.details?.title ?? "נייר", generatedBy: user?.full_name || user?.email || null, freshness: paper.data?.latestSync ? `${date(paper.data.latestSync)} ${time(paper.data.latestSync)}` : exportSpec.details?.freshness ?? null }} /> : <ExportButton filename="נייר" sheets={[]} disabled />}
-        screen={{ screen: "paper", filters: { ...hebrewFilters, "טווח": rangeText }, counts: { rows: board.length + laminationRows.length, missingUnit, noTons, unconfirmed }, freshness: paper.data?.latestSync ?? undefined }}
+        screen={{ screen: "paper", filters: { ...hebrewFilters, "טווח": rangeText }, counts: { rows: board.length + laminationRows.length, missingUnit, noTons, suspect: suspectLines, unconfirmed }, freshness: paper.data?.latestSync ?? undefined }}
       />
       <FigureStrip items={figures} loading={paper.loading} ariaLabel="סיכום נייר" note={roles.error ? "מקור הספקים לא נטען" : undefined} />
       <Toolbar>
@@ -370,9 +383,25 @@ export function PaperBoard() {
       ) : null}
       <Footnote info={footnoteInfo}>
         {SHEETS_TONS_NOTE}. {ASSUMED_CURRENCY_NOTE}.
+        {suspectLines ? (
+          <>
+            {" "}
+            <button type="button" onClick={handleShowSuspectItems} className="text-primary hover:underline" title={SUSPECT_TONS_NOTE}>
+              {suspectLines === 1 ? "שורה אחת הוצאה מהטון לבדיקה ›" : <><bdi className="num">{int(suspectLines)}</bdi> שורות הוצאו מהטון לבדיקה ›</>}
+            </button>
+          </>
+        ) : null}
         {unconfirmed ? <> הסיווג למשפחות ממתין לאישור רכש (<bdi className="num">{int(unconfirmed)}</bdi> שורות).</> : null}
       </Footnote>
-      <Section title="פריטים שסווגו כנייר" count={paper.data?.items.length ?? null} collapsible>
+      <Section
+        id="paper-items"
+        title={itemsSuspectOnly ? "פריטים לבדיקה: מחיר לטון חריג" : "פריטים שסווגו כנייר"}
+        count={paper.data ? shownItems.length : null}
+        collapsible
+        open={itemsOpen}
+        onOpenChange={setItemsOpen}
+        action={itemsSuspectOnly ? { label: "כל הפריטים", onClick: () => setItemsSuspectOnly(false) } : undefined}
+      >
         <DataTable
           density="compact"
           caption="פריטים שסווגו כנייר"
@@ -382,9 +411,13 @@ export function PaperBoard() {
             { key: "type", header: "משפחה", width: 140, cell: (item: PaperAnalysis["items"][number]) => item.paper_type },
             { key: "gsm", header: "גרם", width: 64, numeric: true, cell: (item: PaperAnalysis["items"][number]) => <Num value={item.gsm} /> },
             { key: "sheet", header: "גיליון (ס״מ)", width: 96, numeric: true, cell: (item: PaperAnalysis["items"][number]) => <SheetSizeCell item={item} /> },
+            ...(anySuspectItem ? [{
+              key: "suspect", header: "לבדיקה", width: 72, numeric: true,
+              cell: (item: PaperAnalysis["items"][number]) => (item.suspect_lines ? <span className="num text-due" title={SUSPECT_TONS_NOTE}>{int(item.suspect_lines)}</span> : <Dash reason="אין שורות לבדיקה" />),
+            }] : []),
             { key: "state", header: "סיווג", width: 112, cell: (item: PaperAnalysis["items"][number]) => <StatusMark text="ממתין לאישור" tone="due" normal={!item.needs_confirmation} /> },
           ]}
-          rows={paper.data?.items ?? []}
+          rows={shownItems}
           rowKey={(item) => item.item_code}
           empty={<EmptyLine text="אין פריטים מסווגים בטווח." />}
         />
@@ -396,10 +429,17 @@ export function PaperBoard() {
 function TonsCell({ row, year }: { row: BoardRow; year: number }) {
   const cell = row.cells[year];
   if (!cell) return <Dash reason="אין רכישות בשנה הזו" />;
-  if (cell.tons == null) return <Dash reason={`אין טון: אין יחידה, וגם לא גודל גיליון ומשקל (${int(cell.noTonsLines)} שורות)`} />;
+  if (cell.tons == null) {
+    const reasons = [
+      cell.noTonsLines ? `אין טון: אין יחידה, וגם לא גודל גיליון ומשקל (${int(cell.noTonsLines)} שורות)` : null,
+      cell.suspectLines ? `לבדיקה: ${int(cell.suspectLines)} שורות עם מחיר לטון חריג` : null,
+    ].filter(Boolean).join(" · ");
+    return <Dash reason={reasons || "אין טון"} />;
+  }
   const title = [
     cell.sheetTonsLines ? `${SHEETS_TONS_NOTE} (${int(cell.sheetTonsLines)} שורות)` : null,
-    cell.partial ? `חלקי: ${int(cell.noTonsLines)} שורות בלי טון` : null,
+    cell.noTonsLines ? `חלקי: ${int(cell.noTonsLines)} שורות בלי טון` : null,
+    cell.suspectLines ? `לבדיקה: ${int(cell.suspectLines)} שורות עם מחיר לטון חריג (הסכום נספר, הטון לא)` : null,
   ].filter(Boolean).join(" · ");
   return (
     <span className="num" title={title || undefined}>

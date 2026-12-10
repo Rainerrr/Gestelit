@@ -35,6 +35,8 @@ export type BoardCell = {
   noTonsLines: number;
   /** Lines whose tons were computed from sheets × sheet size × grammage. */
   sheetTonsLines: number;
+  /** Sheet lines set aside for review (implied ₪/t out of range): their ₪ counts, their tons do not. */
+  suspectLines: number;
 };
 
 export type BoardRow = {
@@ -48,7 +50,7 @@ export type BoardRow = {
   ilsAmount: number;
 };
 
-const emptyCell = (): BoardCell => ({ tons: null, pricePerTon: null, partial: false, ilsAmount: 0, pricedTons: 0, lines: 0, noTonsLines: 0, sheetTonsLines: 0 });
+const emptyCell = (): BoardCell => ({ tons: null, pricePerTon: null, partial: false, ilsAmount: 0, pricedTons: 0, lines: 0, noTonsLines: 0, sheetTonsLines: 0, suspectLines: 0 });
 
 export function yearsBetween(from: string, to: string): number[] {
   const first = Number(from.slice(0, 4));
@@ -72,7 +74,8 @@ export function paperBoard(rows: PaperRow[], originOf: (code: number | null) => 
     if (source.tons != null) cell.tons = (cell.tons ?? 0) + source.tons;
     else {
       cell.partial = true;
-      cell.noTonsLines += source.line_count;
+      if (source.tons_source === "suspect") cell.suspectLines += source.line_count;
+      else cell.noTonsLines += source.line_count;
     }
     if (source.tons != null && source.tons_source === "sheets") cell.sheetTonsLines += source.line_count;
     if (source.currency === "ILS" && source.amount != null) {

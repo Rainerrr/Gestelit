@@ -15,10 +15,20 @@
 --     remaining distinct items with ONE set-based rule join (paper_classify_items) instead of a LATERAL
 --     paper_rule_for() call per invoice line. refresh_procurement_invoice_lines() now also refreshes the
 --     catalog after each BINA sync, so new paper items land in the catalog (a failure there never fails the sync).
---   * Classification: boxes ("קופסא קרטון ... 33*22*31") are excluded; נ"ע (נטול עץ, woodfree) is paper.
+--   * Classification (production coverage check, 10 Dec): the most bought paper items have structured codes and
+--     names with no paper word ("מט 64*90 157 קצר", 310.157.090.064), so no rule matched them. Rules may now be
+--     regular expressions (match_kind 'regex'): a structured code NNN.GGG.WWW.HHH is paper, its family from the
+--     prefix (300 כרומו מבריק, 310 כרומו מט, 500 נטול עץ, 510 צילום/פרימיום, 650 קראפט; any other prefix: the
+--     name rules, else נייר אחר). Excluded: packaging boxes and shipping cartons ("קרטון מס. 1", "קרטון 4A"),
+--     offset plates, varnish, paper cups, blanket packing, outsourcing lines (code "עבודות חוץ").
+--     נ"ע (נטול עץ, woodfree) in a name is paper.
+--   * Suspect lines: a sheet-derived line in ₪ whose implied price is below ₪1,000/t or above ₪50,000/t keeps its
+--     ₪ in the totals but is left out of tons and ₪/t (tons_source 'suspect', counted in tonsSuspectLines):
+--     Kamut is probably not a sheet count there (reams, packs, kg) or the code / name size is wrong.
 -- get_paper_analysis_v1 keeps its signature and JSON shape and only adds fields:
---   rows[].tons_source, rows[].sheets, rows[].currency_assumed_lines; items[].sheet_w_cm/sheet_h_cm/no_tons_lines;
---   coverage.tonsFromUnitLines/tonsFromSheetsLines/tonsMissingLines/currencyAssumedLines.
+--   rows[].tons_source ('unit' | 'sheets' | 'suspect' | null), rows[].sheets, rows[].currency_assumed_lines;
+--   items[].sheet_w_cm/sheet_h_cm/no_tons_lines/suspect_lines;
+--   coverage.tonsFromUnitLines/tonsFromSheetsLines/tonsSuspectLines/tonsMissingLines/currencyAssumedLines.
 -- Idempotent: ADD COLUMN IF NOT EXISTS, constraint dropped before it is added, rules ON CONFLICT DO NOTHING,
 -- CREATE OR REPLACE for every function.
 BEGIN;
@@ -40,8 +50,43 @@ ALTER TABLE public.paper_item_catalog ADD CONSTRAINT paper_item_catalog_sheet_si
 COMMENT ON COLUMN public.paper_item_catalog.sheet_w_cm IS 'Sheet width in cm (from the item code, else the name; a hand-entered value wins). Tons = sheets × w × h × gsm.';
 COMMENT ON COLUMN public.paper_item_catalog.sheet_h_cm IS 'Sheet height in cm (from the item code, else the name; a hand-entered value wins).';
 
--- 2. Rules: packaging boxes are not print paper (exclusions run first); נ"ע = נטול עץ (woodfree) is paper.
+-- 2. Rules. match_kind 'regex' (case-insensitive, ~*): the CHECK compiles the pattern, so a broken regex is
+--    rejected on insert instead of failing the paper screen. Every CHECK on match_kind is replaced by one list.
+DO $$
+DECLARE c record;
+BEGIN
+  FOR c IN SELECT conname FROM pg_constraint
+    WHERE conrelid = 'public.paper_item_rules'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) ILIKE '%match_kind%'
+  LOOP
+    EXECUTE format('ALTER TABLE public.paper_item_rules DROP CONSTRAINT %I', c.conname);
+  END LOOP;
+END $$;
+ALTER TABLE public.paper_item_rules ADD CONSTRAINT paper_item_rules_match_kind_check
+  CHECK (match_kind IN ('prefix', 'contains', 'regex') AND (match_kind <> 'regex' OR ('' ~* pattern) IS NOT NULL));
+
+-- Exclusions first (priority 10), then the code families (40, ahead of every name rule), the name rules
+-- (50-95), and any other structured code last (96, so a name rule still names its family).
 INSERT INTO public.paper_item_rules (match_field, match_kind, pattern, paper_type, finish, is_paper, priority, note) VALUES
+ ('item_code','prefix','עבודות חוץ','לא נייר הדפסה',NULL,false,10,'עבודות חוץ: הוראות לספק, לא נייר'),
+ ('item_code','prefix','print.לוחות','לא נייר הדפסה',NULL,false,10,'לוחות הדפסה'),
+ ('item_name','contains','לוחות אופסט','לא נייר הדפסה',NULL,false,10,'לוחות הדפסה'),
+ ('item_name','prefix','לכה ','לא נייר הדפסה',NULL,false,10,'לכה'),
+ ('item_name','contains',' לכה ','לא נייר הדפסה',NULL,false,10,'לכה'),
+ ('item_name','contains','varnish','לא נייר הדפסה',NULL,false,10,'לכה'),
+ ('item_name','contains','כוסות','לא נייר הדפסה',NULL,false,10,'כוסות נייר'),
+ ('item_name','contains','בלנקט','לא נייר הדפסה',NULL,false,10,'מילוי לבלנקט'),
+ ('item_name','contains','blanket','לא נייר הדפסה',NULL,false,10,'מילוי לבלנקט'),
+ ('item_name','contains','קרטון מס.','לא נייר הדפסה',NULL,false,10,'קרטוני משלוח'),
+ ('item_name','contains','קרטון מס ','לא נייר הדפסה',NULL,false,10,'קרטוני משלוח'),
+ ('item_name','contains','קרטון 4a','לא נייר הדפסה',NULL,false,10,'קרטוני משלוח'),
+ ('item_name','contains','קרטון מאסטר','לא נייר הדפסה',NULL,false,10,'קרטוני משלוח'),
+ ('item_name','contains','הדבקת','לא נייר הדפסה',NULL,false,10,'עבודת הדבקה'),
+ ('item_code','regex','^300\.\d{3}\.\d{3}\.\d{3}$','כרומו מבריק','מבריק',true,40,'קוד מובנה 300 = מבריק'),
+ ('item_code','regex','^310\.\d{3}\.\d{3}\.\d{3}$','כרומו מט','מט',true,40,'קוד מובנה 310 = מט'),
+ ('item_code','regex','^500\.\d{3}\.\d{3}\.\d{3}$','נטול עץ',NULL,true,40,'קוד מובנה 500 = נטול עץ'),
+ ('item_code','regex','^510\.\d{3}\.\d{3}\.\d{3}$','צילום/פרימיום',NULL,true,40,'קוד מובנה 510 = צילום/פרימיום'),
+ ('item_code','regex','^650\.\d{3}\.\d{3}\.\d{3}$','קראפט',NULL,true,40,'קוד מובנה 650 = קראפט'),
+ ('item_code','regex','^\d{3}\.\d{3}\.\d{3}\.\d{3}$','נייר אחר',NULL,true,96,'קוד מובנה (משפחה.משקל.רוחב.גובה) = נייר'),
  ('item_name','contains','קופסא קרטון','לא נייר הדפסה',NULL,false,10,'קופסאות אריזה'),
  ('item_name','contains','קופסה קרטון','לא נייר הדפסה',NULL,false,10,'קופסאות אריזה'),
  ('item_name','contains','קופסת קרטון','לא נייר הדפסה',NULL,false,10,'קופסאות אריזה'),
@@ -110,13 +155,29 @@ RETURNS TABLE (item_code text, item_name text, rule_id integer, paper_type text,
 LANGUAGE sql STABLE ROWS 500 SET search_path = public, pg_catalog AS $$
   SELECT DISTINCT ON (i.ord) i.code, i.name, r.id, r.paper_type, r.finish, r.is_paper
   FROM unnest(codes, names) WITH ORDINALITY AS i(code, name, ord)
-  CROSS JOIN LATERAL (SELECT lower(COALESCE(i.code, '')) AS lc, lower(COALESCE(i.name, '')) AS ln) k
+  CROSS JOIN LATERAL (SELECT lower(btrim(COALESCE(i.code, ''))) AS lc, lower(COALESCE(i.name, '')) AS ln) k
   JOIN public.paper_item_rules r ON r.is_active AND (
     (r.match_field = 'item_code' AND r.match_kind = 'prefix' AND left(k.lc, length(r.pattern)) = lower(r.pattern)) OR
     (r.match_field = 'item_code' AND r.match_kind = 'contains' AND strpos(k.lc, lower(r.pattern)) > 0) OR
+    (r.match_field = 'item_code' AND r.match_kind = 'regex' AND k.lc ~* r.pattern) OR
     (r.match_field = 'item_name' AND r.match_kind = 'prefix' AND left(k.ln, length(r.pattern)) = lower(r.pattern)) OR
-    (r.match_field = 'item_name' AND r.match_kind = 'contains' AND strpos(k.ln, lower(r.pattern)) > 0))
+    (r.match_field = 'item_name' AND r.match_kind = 'contains' AND strpos(k.ln, lower(r.pattern)) > 0) OR
+    (r.match_field = 'item_name' AND r.match_kind = 'regex' AND k.ln ~* r.pattern))
   ORDER BY i.ord, r.priority, r.id
+$$;
+
+-- The one-item lookup (kept for callers and ad-hoc checks) learns the regex rules too.
+CREATE OR REPLACE FUNCTION public.paper_rule_for(code text, name text)
+RETURNS public.paper_item_rules LANGUAGE sql STABLE SET search_path = public, pg_catalog AS $$
+  SELECT r.* FROM public.paper_item_rules r
+  WHERE r.is_active AND (
+    (r.match_field = 'item_code' AND r.match_kind = 'prefix' AND lower(btrim(COALESCE(code,''))) LIKE lower(r.pattern) || '%') OR
+    (r.match_field = 'item_code' AND r.match_kind = 'contains' AND strpos(lower(COALESCE(code,'')), lower(r.pattern)) > 0) OR
+    (r.match_field = 'item_code' AND r.match_kind = 'regex' AND btrim(COALESCE(code,'')) ~* r.pattern) OR
+    (r.match_field = 'item_name' AND r.match_kind = 'prefix' AND lower(COALESCE(name,'')) LIKE lower(r.pattern) || '%') OR
+    (r.match_field = 'item_name' AND r.match_kind = 'contains' AND strpos(lower(COALESCE(name,'')), lower(r.pattern)) > 0) OR
+    (r.match_field = 'item_name' AND r.match_kind = 'regex' AND COALESCE(name,'') ~* r.pattern))
+  ORDER BY r.priority, r.id LIMIT 1
 $$;
 
 -- 5. Catalog refresh: reads the stored lines, classifies set-based, keeps parsed grammage and sheet size.
@@ -220,12 +281,20 @@ WITH matched AS MATERIALIZED (
       AND cl.sheet_w_cm BETWEEN 10 AND 200 AND cl.sheet_h_cm BETWEEN 10 AND 200 AS sheet_ok
   FROM classified cl
   WHERE COALESCE(paper_type_filter, '') = '' OR cl.paper_type = paper_type_filter
-), paper AS MATERIALIZED (
+), paper_calc AS (
   SELECT p.*,
-    CASE WHEN p.unit_tons IS NOT NULL THEN p.unit_tons
-         WHEN p.sheet_ok THEN p.quantity * p.sheet_w_cm * p.sheet_h_cm * p.gsm / 1e10 END AS tons,
-    CASE WHEN p.unit_tons IS NOT NULL THEN 'unit' WHEN p.sheet_ok THEN 'sheets' END AS tons_source
+    CASE WHEN p.unit_tons IS NULL AND p.sheet_ok THEN p.quantity * p.sheet_w_cm * p.sheet_h_cm * p.gsm / 1e10 END AS sheet_tons
   FROM paper_base p
+), paper AS MATERIALIZED (
+  -- Suspect: sheet tons in ₪ whose implied price is outside ₪1,000-50,000 per ton (Kamut is probably not a sheet
+  -- count there, or the size / grammage is wrong). Its ₪ stays in the totals; its tons are set aside.
+  SELECT c.*,
+    CASE WHEN c.unit_tons IS NOT NULL THEN c.unit_tons WHEN NOT c.suspect THEN c.sheet_tons END AS tons,
+    CASE WHEN c.unit_tons IS NOT NULL THEN 'unit' WHEN c.suspect THEN 'suspect' WHEN c.sheet_tons IS NOT NULL THEN 'sheets' END AS tons_source
+  FROM (SELECT pc.*,
+          COALESCE(pc.sheet_tons IS NOT NULL AND pc.currency = 'ILS' AND pc.line_amount IS NOT NULL
+            AND (pc.line_amount / pc.sheet_tons < 1000 OR pc.line_amount / pc.sheet_tons > 50000), false) AS suspect
+        FROM paper_calc pc) c
 ), grouped AS (
   SELECT paper_type, year, supplier_code, max(supplier_name) AS supplier_name, unit, currency, tons_source,
     count(*) AS line_count, count(DISTINCT (invoice_no, work_year)) AS invoice_count, count(DISTINCT item_code) AS item_count,
@@ -234,7 +303,8 @@ WITH matched AS MATERIALIZED (
     CASE WHEN unit IS NULL THEN NULL ELSE
       sum(unit_price * quantity) FILTER (WHERE quantity > 0 AND unit_price > 0) / NULLIF(sum(quantity) FILTER (WHERE quantity > 0 AND unit_price > 0), 0) END AS weighted_unit_price,
     CASE WHEN bool_and(tons IS NOT NULL) THEN round(sum(tons), 4) END AS tons,
-    CASE WHEN tons_source = 'sheets' THEN sum(quantity) END AS sheets,
+    CASE WHEN tons_source IN ('sheets', 'suspect') THEN sum(quantity) END AS sheets,
+    CASE WHEN tons_source = 'suspect' THEN round(sum(sheet_tons), 4) END AS suspect_tons,
     unit IS NULL AS unit_missing,
     count(*) FILTER (WHERE needs_confirmation) AS unconfirmed_lines,
     count(*) FILTER (WHERE currency_assumed) AS currency_assumed_lines,
@@ -244,7 +314,8 @@ WITH matched AS MATERIALIZED (
   SELECT item_code, max(item_name) AS item_name, max(paper_type) AS paper_type, max(gsm) AS gsm,
     max(sheet_w_cm) AS sheet_w_cm, max(sheet_h_cm) AS sheet_h_cm,
     bool_or(in_catalog) AS in_catalog, bool_or(needs_confirmation) AS needs_confirmation, count(*) AS line_count,
-    count(*) FILTER (WHERE tons IS NULL) AS no_tons_lines
+    count(*) FILTER (WHERE tons_source IS NULL) AS no_tons_lines,
+    count(*) FILTER (WHERE tons_source = 'suspect') AS suspect_lines
   FROM paper GROUP BY item_code
 )
 SELECT jsonb_build_object(
@@ -260,7 +331,8 @@ SELECT jsonb_build_object(
     'missingUnitLines', count(*) FILTER (WHERE unit IS NULL),
     'tonsFromUnitLines', count(*) FILTER (WHERE tons_source = 'unit'),
     'tonsFromSheetsLines', count(*) FILTER (WHERE tons_source = 'sheets'),
-    'tonsMissingLines', count(*) FILTER (WHERE tons IS NULL),
+    'tonsSuspectLines', count(*) FILTER (WHERE tons_source = 'suspect'),
+    'tonsMissingLines', count(*) FILTER (WHERE tons_source IS NULL),
     'currencyAssumedLines', count(*) FILTER (WHERE currency_assumed),
     'unknownCurrencyLines', count(*) FILTER (WHERE currency = 'UNKNOWN'),
     'unconfirmedLines', count(*) FILTER (WHERE needs_confirmation),
@@ -268,7 +340,7 @@ SELECT jsonb_build_object(
     'catalogItems', (SELECT count(*) FROM public.paper_item_catalog WHERE is_paper),
     'catalogConfirmedItems', (SELECT count(*) FROM public.paper_item_catalog WHERE is_paper AND NOT needs_confirmation),
     'source', 'supplier_invoice_lines (stored, mart_procurement_invoice_lines_mat); paper classification by item rules pending confirmation (Q12)',
-    'quantityRule', 'tons from a ton or kg unit, else from sheets (quantity = sheet count) × sheet size × grammage from the item code or name; quantity and unit price only where the invoice line has a unit; an empty BINA currency (line and header) is ILS; currencies never combined')
+    'quantityRule', 'tons from a ton or kg unit, else from sheets (quantity = sheet count) × sheet size × grammage from the item code or name; quantity and unit price only where the invoice line has a unit; sheet tons in ILS with an implied price below 1,000 or above 50,000 per ton are suspect: amount kept, tons and price per ton left out; an empty BINA currency (line and header) is ILS; currencies never combined')
     FROM paper)
 );
 $$;
@@ -294,11 +366,13 @@ END $$;
 
 REVOKE ALL ON FUNCTION public.paper_sheet_spec(text, text) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.paper_classify_items(text[], text[]) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.paper_rule_for(text, text) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.refresh_paper_item_catalog() FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.get_paper_analysis_v1(date, date, text) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.refresh_procurement_invoice_lines() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.paper_sheet_spec(text, text) TO service_role;
 GRANT EXECUTE ON FUNCTION public.paper_classify_items(text[], text[]) TO service_role;
+GRANT EXECUTE ON FUNCTION public.paper_rule_for(text, text) TO service_role;
 GRANT EXECUTE ON FUNCTION public.refresh_paper_item_catalog() TO service_role;
 GRANT EXECUTE ON FUNCTION public.get_paper_analysis_v1(date, date, text) TO service_role;
 GRANT EXECUTE ON FUNCTION public.refresh_procurement_invoice_lines() TO service_role;

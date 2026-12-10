@@ -141,6 +141,45 @@ describe("נייר board (spec §5.13)", () => {
   });
 });
 
+describe("נייר: tons from sheets and lines set aside for review", () => {
+  it("shows sheet tons, says how many lines were set aside, and opens their items", async () => {
+    nav.pathname = "/purchasing/paper";
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url.startsWith("/api/admin/supplier-roles")) return json({ roles: [] });
+      if (url.startsWith("/api/admin/operations")) return json({ ...report, invoiceLines: { lines: [], total_count: 0, truncated: false } });
+      return json({
+        from: "2022-01-01", to: "2026-12-09", paperTypeFilter: "",
+        rows: [
+          { paper_type: "כרומו מט", year: 2026, supplier_code: 1, supplier_name: "ספק א", unit: null, currency: "ILS", line_count: 3, invoice_count: 3, item_count: 1, amount: 9000, quantity: null, weighted_unit_price: null, tons: 2, unit_missing: true, unconfirmed_lines: 0, latest_sync: null, tons_source: "sheets", sheets: 40000, currency_assumed_lines: 3 },
+          { paper_type: "כרומו מט", year: 2026, supplier_code: 1, supplier_name: "ספק א", unit: null, currency: "ILS", line_count: 2, invoice_count: 2, item_count: 1, amount: 90, quantity: null, weighted_unit_price: null, tons: null, unit_missing: true, unconfirmed_lines: 0, latest_sync: null, tons_source: "suspect", sheets: 10000, suspect_tons: 0.9, currency_assumed_lines: 2 },
+        ],
+        rowsTruncated: false,
+        items: [
+          { item_code: "310.157.090.064", item_name: "מט 64*90 157 קצר", paper_type: "כרומו מט", gsm: 157, sheet_w_cm: 90, sheet_h_cm: 64, in_catalog: true, needs_confirmation: false, line_count: 3, no_tons_lines: 0, suspect_lines: 0 },
+          { item_code: "310.080.090.064", item_name: "מט 64*90 80 קצר", paper_type: "כרומו מט", gsm: 80, sheet_w_cm: 90, sheet_h_cm: 64, in_catalog: true, needs_confirmation: false, line_count: 2, no_tons_lines: 0, suspect_lines: 2 },
+        ],
+        paperTypes: ["כרומו מט"], latestSync: null,
+        coverage: { invoiceLinesInRange: 10, paperLines: 5, missingUnitLines: 5, unknownCurrencyLines: 0, unconfirmedLines: 0, linesNotInCatalog: 0, catalogItems: 2, catalogConfirmedItems: 2, tonsFromUnitLines: 0, tonsFromSheetsLines: 3, tonsSuspectLines: 2, tonsMissingLines: 0, currencyAssumedLines: 5 },
+      });
+    }));
+    Element.prototype.scrollIntoView = vi.fn();
+    render(<PaperBoard />);
+    const table = await screen.findByRole("table", { name: "נייר לפי משפחה, מקור ושנה" });
+    await waitFor(() => expect(table.textContent).toMatch(/4,500\s₪/)); // 9,000 ₪ / 2 t; the suspect ₪90 is not in ₪ per ton
+    expect(document.body.textContent).toContain("טון מחושב מגודל גיליון × משקל × כמות גיליונות");
+    expect(document.body.textContent).toContain("מטבע ריק ב-BINA = ₪");
+    expect(screen.getByText("שורות בלי טון")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /שורות הוצאו מהטון לבדיקה/ }));
+    const items = await screen.findByRole("table", { name: "פריטים שסווגו כנייר" });
+    expect(within(items).queryByText("מט 64*90 157 קצר")).toBeNull();
+    expect(within(items).getByText("מט 64*90 80 קצר")).toBeTruthy();
+    expect(screen.getByText("פריטים לבדיקה: מחיר לטון חריג")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "כל הפריטים" }));
+    await waitFor(() => expect(within(screen.getByRole("table", { name: "פריטים שסווגו כנייר" })).getByText("מט 64*90 157 קצר")).toBeTruthy());
+    expect(document.body.textContent).not.toMatch(TECHNICAL);
+  });
+});
+
 describe("import file editor (spec §5.14)", () => {
   it("previews the landed cost per ton with the deposit excluded, in the sticky band", async () => {
     nav.pathname = "/purchasing/imports/new";
