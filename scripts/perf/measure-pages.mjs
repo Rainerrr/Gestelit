@@ -27,6 +27,10 @@ const EMAIL = opt("email", "admin@visual.test");
 const PASSWORD = opt("password", "Visual-Check-2026");
 // --no-boot: forget the role hint before each cold load (a browser that never opened the app: no early data start).
 const NO_BOOT = args.includes("--no-boot");
+// --gap <ms>: wait between cold loads (e.g. 31000 to let the 30 s server auth cache expire: a first visit after idle).
+const GAP_MS = Number(opt("gap", "400"));
+// --cold-only: skip the repeat (client navigation) pass.
+const COLD_ONLY = args.includes("--cold-only");
 const PAGES = (opt("pages", "/admin,/purchasing,/purchasing/finance,/sales,/sales/activity,/admin/weekly")).split(",");
 
 const ready = () => {
@@ -127,7 +131,7 @@ const report = {};
 for (const path of PAGES) {
   const cold = [];
   for (let run = 0; run < RUNS; run += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 400));
+    await new Promise((resolve) => setTimeout(resolve, GAP_MS));
     const result = await coldLoad(context, path);
     cold.push({ ...result, trace: traceSince(result.startedAt) });
   }
@@ -141,7 +145,7 @@ for (const path of PAGES) {
     perRequest: cold.at(-1).trace?.perRequest ?? null,
   };
 }
-const repeat = await repeatVisits(context);
+const repeat = COLD_ONLY ? {} : await repeatVisits(context);
 for (const path of PAGES) Object.assign(report[path], { repeatMs: median(repeat[path] ?? []), repeatRuns: repeat[path] });
 await browser.close();
 
