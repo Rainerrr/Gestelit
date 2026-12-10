@@ -3,7 +3,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { AssistantAnswerView } from "@/components/ai/assistant-answer";
-import { AskProgress } from "@/components/ai/ask-progress";
+import { ErrorCard, ThinkingIndicator } from "@/components/ai/assistant-states";
 import { saveTableReport } from "@/components/ai/assistant-saved";
 import type { AskInput, AssistantTurn, StageLine } from "@/components/ai/assistant-types";
 
@@ -13,12 +13,17 @@ import type { AskInput, AssistantTurn, StageLine } from "@/components/ai/assista
  * so at 1093×700 the headline + 6 rows + Excel are visible without scrolling; while waiting, the progress stays
  * in view.
  */
-export function AssistantThread({ turns, busy, startedAt, stages, error, onRetry, onAsk, onStop, empty, pending, className }: {
+/** An answer that arrived in the last few seconds fades in; one reopened later (or from history) does not replay. */
+const fresh = (at: number) => Date.now() - at < 6000;
+
+export function AssistantThread({ turns, busy, startedAt, stages, error, errorTone = "error", onRetry, onAsk, onStop, empty, pending, className }: {
   turns: AssistantTurn[];
   busy: boolean;
   startedAt: number | null;
   stages: StageLine[];
   error?: ReactNode;
+  /** "stopped" when the user cancelled: calm, with "המשך". */
+  errorTone?: "error" | "stopped";
   onRetry?: () => void;
   onAsk: (input: AskInput) => void;
   onStop: () => void;
@@ -56,27 +61,30 @@ export function AssistantThread({ turns, busy, startedAt, stages, error, onRetry
       {!turns.length && !busy ? empty : null}
       {turns.map((turn, index) => (
         turn.role === "user" ? (
-          <div key={index} className="flex justify-start">
-            <p className="max-w-[92%] rounded-lg bg-sunken px-3 py-2 text-[14px] leading-5">{(turn.label ?? turn.content).replace(/\s*›\s*$/, "")}</p>
+          <div key={index} className="flex justify-start animate-in fade-in-0 slide-in-from-bottom-1 duration-200 motion-reduce:animate-none">
+            <p className="max-w-[88%] rounded-2xl rounded-se-md bg-sunken px-3.5 py-2 text-[14px] leading-5">{(turn.label ?? turn.content).replace(/\s*›\s*$/, "")}</p>
           </div>
         ) : (
           <article key={index} ref={index === turns.length - 1 ? lastAnswer : undefined} aria-label="תשובה">
             {turn.answer ? (
-              <AssistantAnswerView answer={turn.answer} stages={turn.stages} question={turns[index - 1]?.role === "user" ? turns[index - 1].label ?? turns[index - 1].content : undefined} onAsk={onAsk} disabled={busy} onSaveReport={(tableId) => handleSaveReport(index, tableId)} />
+              <AssistantAnswerView
+                answer={turn.answer}
+                stages={turn.stages}
+                question={turns[index - 1]?.role === "user" ? turns[index - 1].label ?? turns[index - 1].content : undefined}
+                onAsk={onAsk}
+                disabled={busy}
+                onSaveReport={(tableId) => handleSaveReport(index, tableId)}
+                animate={Boolean(turn.at && index === turns.length - 1 && fresh(turn.at))}
+              />
             ) : (
               <p className="text-[14px]">{turn.content}</p>
             )}
           </article>
         )
       ))}
-      {busy ? pending : null}
-      {busy && startedAt ? <AskProgress startedAt={startedAt} stages={stages} onStop={onStop} /> : null}
-      {error ? (
-        <div role="alert" className="space-y-1.5 text-[13px]">
-          <p>{error}</p>
-          {onRetry ? <button type="button" onClick={onRetry} disabled={busy} className="text-primary hover:underline">נסו שוב</button> : null}
-        </div>
-      ) : null}
+      {busy && startedAt ? <ThinkingIndicator startedAt={startedAt} stages={stages} onCancel={onStop} /> : null}
+      {busy && pending ? <div className="animate-in fade-in-0 duration-200 motion-reduce:animate-none">{pending}</div> : null}
+      {error ? <ErrorCard message={error} tone={errorTone} onRetry={onRetry && !busy ? onRetry : undefined} retryLabel={errorTone === "stopped" ? "המשך" : "נסו שוב"} /> : null}
       <div ref={bottom} />
     </div>
   );

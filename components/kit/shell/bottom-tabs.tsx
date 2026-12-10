@@ -45,11 +45,13 @@ export function BottomTabs({ tabs, activeKey, onReport, reportContext, canReport
                 <button
                   type="button"
                   onClick={tab.onSelect}
-                  aria-label={tab.label}
+                  aria-label={tab.badge ? `${tab.label} · יש הצעה למסך הזה` : tab.label}
                   className={cn("-mt-3 flex flex-col items-center gap-0.5 rounded-full", tokens.focusRing)}
                 >
-                  <span className="flex h-14 w-14 items-center justify-center rounded-full border bg-card text-[22px] text-primary ring-4 ring-background">
+                  <span className="relative flex h-14 w-14 items-center justify-center rounded-full border bg-card text-[22px] text-primary ring-4 ring-background">
                     <span aria-hidden>{tab.glyph ?? "✦"}</span>
+                    {/* A proactive suggestion for this page (✦ שאלו): one quiet dot, never a number. */}
+                    {tab.badge ? <span aria-hidden data-suggestion-dot className="absolute end-1 top-1 h-2.5 w-2.5 rounded-full bg-primary ring-2 ring-card" /> : null}
                   </span>
                   <span className="text-[11px] font-medium text-primary">{tab.label}</span>
                 </button>

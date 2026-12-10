@@ -55,7 +55,7 @@ describe("memory in the admin/purchasing chat", () => {
     await runBinaAiChat({ message: "תזכור שלכל ייבוא אני מוסיפה 4% ועוד 2,600 ש\"ח לכל 25 טון", identity: HILA, role: "purchasing" });
     const first = mocks.create.mock.calls[0][0];
     expect(first.instructions).toContain("PERSONAL MEMORY");
-    expect(first.tools.map((tool: { name: string }) => tool.name)).toEqual(["memory_search", "memory_read", "memory_write", "memory_forget"]);
+    expect(first.tools.map((tool: { name: string }) => tool.name)).toEqual(["memory_search", "memory_read", "memory_write", "memory_forget", "render_chart"]);
     const question = first.input.at(-1).content as string;
     expect(question).toContain("מעדיפה מחיר לטון");
     expect(question).not.toContain("יובל");

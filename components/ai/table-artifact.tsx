@@ -9,6 +9,8 @@ import { cn } from "@/lib/utils";
 import * as display from "@/lib/format/display";
 import { copyTextToClipboard } from "@/lib/utils/copy-to-clipboard";
 import { BidiText } from "@/components/ai/answer-text";
+import { ExportCard } from "@/components/ai/export-card";
+import { titleFilename } from "@/lib/ai/tables/filename";
 import type { AiTableArtifact, AiTableCell, AiTableColumn } from "@/lib/ai/tables/types";
 import { chooseColumns, columnPriority, identityColumnIndex, isCurrencyColumn, isDateColumn, isNumericColumn, previewFor, sortPreviewRows, type PreviewTable } from "@/components/ai/table-preview";
 
@@ -28,7 +30,10 @@ type TableWithExtras = PreviewTable & {
   currency?: string;
 };
 
-const PREVIEW = 10;
+/** Rows before "הצג הכל" (owner feedback 10 Dec 2026: less density). */
+const PREVIEW = 8;
+/** The table note's own "updates on every download" line moves to the Excel card. */
+const REFRESH_NOTE = /\s*הנתונים מתעדכנים בכל הורדה\.?/;
 const isNumeric = (column: AiTableColumn) => isNumericColumn(column);
 
 /** Job-number columns open the job drawer on עבודות. */
@@ -168,7 +173,7 @@ const toTsv = (table: AiTableArtifact) =>
  * Table links no longer expire (P7: the store keeps the owner and hash checks and ignores expires_at), so a table
  * from an older conversation still downloads; `expiresAt` on stored answers is ignored. `now` is kept for callers.
  */
-export function AiTableArtifactView({ table, openHref, question, className, full = false }: {
+export function AiTableArtifactView({ table, openHref, question, className, full = false, embedded = false }: {
   table: AiTableArtifact;
   now?: number;
   openHref?: string | null;
@@ -177,6 +182,8 @@ export function AiTableArtifactView({ table, openHref, question, className, full
   className?: string;
   /** The "⤢ פתיחה כטבלה" view of a table without its own page (sales): every column and every loaded row. */
   full?: boolean;
+  /** Inside a chart card ("גרף · טבלה"): no frame of its own. */
+  embedded?: boolean;
 }) {
   const [showAll, setShowAll] = useState(full);
   const [allColumns, setAllColumns] = useState(full);
@@ -221,13 +228,14 @@ export function AiTableArtifactView({ table, openHref, question, className, full
   // When the note already says what the file holds ("הקובץ והטבלה המלאה כוללים את 18 השורות" under a 3-bucket
   // summary), the count line does not add a second, different claim about the file.
   const noteNamesFile = Boolean(table.note && /הקובץ/.test(table.note));
-  const countLine = loaded < table.totalRows
-    ? `מוצגות ${display.int(loaded)} מתוך ${display.int(table.totalRows)}${table.truncated || noteNamesFile ? "" : " · הקובץ כולל את כולן"}`
+  const countLine = rows.length < table.totalRows
+    ? `מוצגות ${display.int(rows.length)} מתוך ${display.int(table.totalRows)}${table.truncated || noteNamesFile ? "" : " · הקובץ כולל את כולן"}`
     : noteNamesFile ? rowsText : table.totalRows === 1 ? "שורה אחת · הקובץ כולל אותה" : `${rowsText}${table.totalRows ? " · הקובץ כולל את כולן" : ""}`;
+  const note = table.note?.replace(REFRESH_NOTE, "").trim() || null;
 
   return (
-    <section ref={surfaceRef} dir="rtl" aria-label={table.title} className={cn("overflow-hidden rounded-lg border bg-card", className)}>
-      <header className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
+    <section ref={surfaceRef} dir="rtl" aria-label={table.title} className={cn(embedded ? "" : "overflow-hidden rounded-lg border bg-card", className)}>
+      <header className={cn("flex flex-wrap items-center gap-2", embedded ? "pb-2" : "border-b px-3 py-2")}>
         <h4 className="min-w-0 flex-1 truncate text-[13px] font-semibold" title={table.title}><BidiText text={table.title} /></h4>
         {loaded > 0 ? <span className="num text-[12px] text-muted-foreground">{rowsText}</span> : null}
         {tableHref && loaded > 0 ? (
@@ -238,17 +246,9 @@ export function AiTableArtifactView({ table, openHref, question, className, full
           // A table without its own page (the sales chat): the same "⤢ פתיחה כטבלה", as a wide view of every column.
           <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-[12px]" onClick={() => setExpanded(true)}>⤢ פתיחה כטבלה</Button>
         ) : null}
-        {loaded > 0 ? (
-          <Button asChild variant="ghost" size="sm" className="h-8 gap-1.5 px-2 text-[12px]">
-            <a href={table.downloadUrl} download aria-label="הורדה ל-Excel">
-              <span aria-hidden>⤓</span>
-              ייצוא
-            </a>
-          </Button>
-        ) : null}
       </header>
       {loaded > 0 ? (
-        <div className="overflow-x-auto overscroll-x-contain" tabIndex={0} role="region" aria-label={`תצוגה מקדימה: ${table.title}`}>
+        <div className={cn("overflow-x-auto overscroll-x-contain", embedded && "rounded-md border")} tabIndex={0} role="region" aria-label={`תצוגה מקדימה: ${table.title}`}>
           <table className={cn("w-full border-collapse text-[13px]", !fitted && "min-w-max")}>
             <thead className="bg-sunken">
               <tr className="border-b border-rule-strong">
@@ -309,10 +309,12 @@ export function AiTableArtifactView({ table, openHref, question, className, full
       ) : (
         <p className="px-3 py-3 text-[13px] text-ink-3">לא נמצאו שורות בטווח ובחיפוש הזה. נסו טווח רחב יותר או חיפוש לפי ספק.</p>
       )}
-      {loaded > 0 ? <footer className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t px-3 py-1.5 text-[12px] text-muted-foreground">
+      {loaded > 0 ? <footer className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted-foreground", embedded ? "pt-2" : "border-t px-3 pb-3 pt-2")}>
         <span className="num">{countLine}</span>
         {hidden > 0 ? (
-          <button type="button" onClick={() => setShowAll(true)} className="text-primary hover:underline">עוד {display.int(hidden)} ›</button>
+          <button type="button" onClick={() => setShowAll(true)} className="font-medium text-primary hover:underline">הצג הכל ({display.int(loaded)})</button>
+        ) : showAll && loaded > PREVIEW && !full ? (
+          <button type="button" onClick={() => setShowAll(false)} className="text-primary hover:underline">הצג פחות</button>
         ) : null}
         {columnsHidden && fitted ? (
           <button type="button" onClick={() => setAllColumns(true)} className="text-primary hover:underline">
@@ -332,8 +334,16 @@ export function AiTableArtifactView({ table, openHref, question, className, full
             {copied ? "הועתק" : "העתקה כטבלה"}
           </button>
         ) : null}
-        {table.note ? <p className="basis-full"><BidiText text={table.note.replace(/(^|[^\d.,])1 שורות/g, "$1שורה אחת")} /></p> : null}
+        {note ? <p className="basis-full"><BidiText text={note.replace(/(^|[^\d.,])1 שורות/g, "$1שורה אחת")} /></p> : null}
         {hasDerived && !table.note?.includes("*") ? <p className="basis-full">עמודות עם * נגזרו מתיאור הפריט.</p> : null}
+        <ExportCard
+          className="mt-1 basis-full"
+          href={table.downloadUrl}
+          filename={table.filename ?? titleFilename(table.title)}
+          rows={table.totalRows}
+          columns={table.columns.length}
+          note="מתעדכן בכל הורדה"
+        />
       </footer> : null}
       {expanded ? <ExpandedTable table={table} open={expanded} onOpenChange={setExpanded} /> : null}
     </section>

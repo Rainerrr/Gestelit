@@ -18,6 +18,8 @@ export type AskTurn = {
   /** Assistant turns: the question answered, the full answer and the "פתיחה בטבלה" link once resolved. */
   question?: string;
   answer?: AskAnswer;
+  /** When a live answer arrived (ms): it fades in once. */
+  at?: number;
   link?: string | null;
   /** User turns: why this question got no answer. Each failed question keeps its own error line. */
   failure?: AskErrorKind;
@@ -119,7 +121,7 @@ export async function sendAskQuestion(raw: string, context: AskContext) {
     if (own.signal.aborted || state.userId !== ownerAtStart) return;
     const turnId = nextId();
     update((current) => ({
-      turns: [...current.turns, { id: turnId, role: "assistant", content: answer.answer, question, answer, link: null }],
+      turns: [...current.turns, { id: turnId, role: "assistant", content: answer.answer, question, answer, link: null, at: Date.now() }],
       sessionId: answer.sessionId ?? current.sessionId,
     }));
     void resolveLink(turnId, question, answer, context);
