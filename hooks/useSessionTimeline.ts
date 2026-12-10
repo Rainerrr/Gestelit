@@ -1,13 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { fetchStatusEventsAdminApi } from "@/lib/api/admin-management";
-import { getBrowserSupabaseClient } from "@/lib/supabase/client";
 import {
   buildStatusDictionary,
   getStatusHex,
   getStatusLabel,
 } from "@/lib/status";
 import type { StatusDefinition, StatusEventState } from "@/lib/types";
-import type { RealtimeChannel } from "@supabase/supabase-js";
 
 export type TimelineSegment = {
   status: StatusEventState;
@@ -266,55 +264,9 @@ export const useSessionTimeline = ({
     return () => window.clearInterval(timer);
   }, []);
 
-  // Refs to prevent infinite recursion in channel cleanup
-  const isClosingRef = useRef(false);
-  const channelRef = useRef<RealtimeChannel | null>(null);
-
-  useEffect(() => {
-    if (!sessionId || !startTs) return;
-
-    // Reset closing flag when effect runs
-    isClosingRef.current = false;
-
-    const supabase = getBrowserSupabaseClient();
-    const channel = supabase
-      .channel(`session-timeline-${sessionId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "status_events",
-          filter: `session_id=eq.${sessionId}`,
-        },
-        () => {
-          // Only reload if not closing
-          if (!isClosingRef.current) {
-            void load(sessionId);
-          }
-        },
-      )
-      .subscribe((status, err) => {
-        if (err) {
-          console.error("[useSessionTimeline] subscription error", err);
-        }
-      });
-
-    channelRef.current = channel;
-
-    return () => {
-      // Guard against re-entry and infinite recursion
-      if (isClosingRef.current) return;
-      isClosingRef.current = true;
-
-      const ch = channelRef.current;
-      channelRef.current = null;
-
-      if (ch) {
-        void supabase.removeChannel(ch);
-      }
-    };
-  }, [load, sessionId, startTs]);
+  // Live updates: the caller reloads the timeline (reload()) when the service-role SSE stream reports a status
+  // change (app/admin/session/[id]/page.tsx). There is no browser Realtime subscription: the browser's anon key has
+  // no access to status_events (migration 20261215100000_close_anon_access).
 
   const effectiveEndTs = explicitEndTs ?? nowTs;
 

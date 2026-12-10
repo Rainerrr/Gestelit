@@ -766,47 +766,6 @@ export const fetchActiveSessionById = async (
   );
 };
 
-// Note: Realtime subscriptions need browser client, but this is only used client-side
-// For admin dashboard, we'll use polling instead of realtime
-export const subscribeToActiveSessions = (
-  onRefresh: () => void | Promise<void>,
-) => {
-  // This function is deprecated for admin use - use API polling instead
-  // Keeping for backward compatibility but it won't work with RLS
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { getBrowserSupabaseClient } = require("@/lib/supabase/client");
-  const supabase = getBrowserSupabaseClient();
-  const channel = supabase
-    .channel("admin-active-sessions")
-    .on(
-      "postgres_changes",
-      { event: "INSERT", schema: "public", table: "sessions" },
-      (payload: { new: unknown }) => {
-        console.log("[admin-realtime] INSERT event", payload.new);
-        void onRefresh();
-      },
-    )
-    .on(
-      "postgres_changes",
-      { event: "UPDATE", schema: "public", table: "sessions" },
-      (payload: { old: unknown; new: unknown }) => {
-        console.log("[admin-realtime] UPDATE event", {
-          old: payload.old,
-          new: payload.new,
-        });
-        void onRefresh();
-      },
-    )
-    .subscribe((status: string, err: unknown) => {
-      console.log("[admin-realtime] Subscription status:", status, err);
-    });
-
-  return () => {
-    console.log("[admin-realtime] Unsubscribing");
-    void supabase.removeChannel(channel);
-  };
-};
-
 /**
  * The newest status event's note per session, in batches: one request per 150 sessions (PostgREST embeds the
  * session's events newest first, limit 1) instead of one request per session (perf, Dec 2026: 2,000 sessions were
