@@ -1,11 +1,11 @@
 import { Suspense } from "react";
-import { TodayBoard } from "./_components/home/today-board";
+import { DashboardPage } from "./_components/dashboard/dashboard-page";
 
-/** היום (admin spec §5.2): the owner board. */
-export default function AdminTodayPage() {
+/** תמונת מצב: the admin home dashboard (owner feedback 10 Dec 2026). The operational board moved to /admin/today. */
+export default function AdminHomePage() {
   return (
     <Suspense fallback={null}>
-      <TodayBoard />
+      <DashboardPage />
     </Suspense>
   );
 }

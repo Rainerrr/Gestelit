@@ -88,6 +88,13 @@ const config: Config = {
           3: "hsl(var(--chart-3))",
           4: "hsl(var(--chart-4))",
           5: "hsl(var(--chart-5))",
+          current: "hsl(var(--chart-current))",
+          previous: "hsl(var(--chart-previous))",
+          rest: "hsl(var(--chart-rest))",
+          bar: "hsl(var(--chart-bar))",
+          due: "hsl(var(--chart-due-fill))",
+          late: "hsl(var(--chart-late-fill))",
+          track: "hsl(var(--chart-track))",
         },
       },
       boxShadow: {
@@ -123,6 +130,23 @@ const config: Config = {
           "0%, 100%": { opacity: "1", transform: "scale(1)" },
           "50%": { opacity: "0.7", transform: "scale(1.05)" },
         },
+        // Dashboard chart kit: one quiet entrance per mark (used with motion-safe: only).
+        "chart-draw": {
+          from: { strokeDashoffset: "1" },
+          to: { strokeDashoffset: "0" },
+        },
+        "chart-grow-x": {
+          from: { transform: "scaleX(0)" },
+          to: { transform: "scaleX(1)" },
+        },
+        "chart-grow-y": {
+          from: { transform: "scaleY(0)" },
+          to: { transform: "scaleY(1)" },
+        },
+        "chart-fade": {
+          from: { opacity: "0" },
+          to: { opacity: "1" },
+        },
         "breathe": {
           "0%, 100%": { opacity: "1" },
           "50%": { opacity: "0.65" },
@@ -135,6 +159,10 @@ const config: Config = {
         shimmer: "shimmer 2s ease-in-out infinite",
         conveyor: "conveyor-flow 2s linear infinite",
         "wip-pulse": "wip-pulse 2s ease-in-out infinite",
+        "chart-draw": "chart-draw 900ms cubic-bezier(0.22, 1, 0.36, 1) both",
+        "chart-grow-x": "chart-grow-x 700ms cubic-bezier(0.22, 1, 0.36, 1) both",
+        "chart-grow-y": "chart-grow-y 700ms cubic-bezier(0.22, 1, 0.36, 1) both",
+        "chart-fade": "chart-fade 500ms ease-out both",
       },
     },
   },

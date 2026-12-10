@@ -1,0 +1,26 @@
+import { createServiceSupabase } from "@/lib/supabase/client";
+import { dashboardRange, israelToday, type DashboardPeriod } from "@/lib/dashboard/period";
+import { normalizeDashboard, type AdminDashboard } from "@/lib/dashboard/types";
+
+/**
+ * The admin home dashboard (/admin) in ONE database round trip: public.get_admin_dashboard reads the stored BINA
+ * projections, the materialized procurement mart and the app tables and returns every figure, series and list.
+ * Keep this the single entry point (a cache layer wraps it by its params); the period rule lives in
+ * lib/dashboard/period.ts so the page, this function and the tests agree.
+ */
+export type AdminDashboardParams = { period: DashboardPeriod; from?: string | null; to?: string | null; now?: Date };
+
+export async function fetchAdminDashboard(params: AdminDashboardParams): Promise<AdminDashboard> {
+  const today = israelToday(params.now ?? new Date());
+  const custom = params.period === "custom" ? { from: params.from, to: params.to } : null;
+  const range = dashboardRange(params.period, today, custom);
+  const supabase = createServiceSupabase();
+  const { data, error } = await supabase.rpc("get_admin_dashboard", {
+    p_from: range.from,
+    p_to: range.to,
+    p_prev_from: range.prevFrom,
+    p_prev_to: range.prevTo,
+  });
+  if (error) throw new Error(`ADMIN_DASHBOARD_FAILED: ${error.message}`);
+  return normalizeDashboard(data, range);
+}

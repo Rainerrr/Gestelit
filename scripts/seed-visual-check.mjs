@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // Synthetic Hebrew seed for the LOCAL visual-check stack (tools/localstack).
 //
-//   node scripts/seed-visual-check.mjs [--env .env.test] [--allow-remote]
+//   node scripts/seed-visual-check.mjs [--env .env.test] [--allow-remote] [--dashboard-history]
 //
+// - --dashboard-history (opt-in) adds 24 months of invoices, intake, purchasing and sales activity for the
+//   admin home dashboard (seedDashboardHistory below).
 // - Reads ONLY the given env file (default ./.env.test), never .env.local.
 // - Refuses to run against the production project, and against any non-local host
 //   unless --allow-remote is passed (for a dedicated test branch only).
@@ -1056,6 +1058,205 @@ async function seedDormantCustomers(userIds) {
 }
 
 
+// ---------------------------------------------------------------- dashboard history (opt-in)
+// `--dashboard-history`: 24 months of BINA customer invoices (36 customers), 12 months of work-order intake,
+// 24 months of supplier invoice lines (10 suppliers) and 6 months of older sales activity, so the admin home
+// dashboard (/admin) has trends, a year-over-year comparison and realistic rankings. Invented, deterministic
+// (own PRNG, so the base seed above is unchanged), idempotent (fixed ids / natural keys).
+const HISTORY_CUSTOMERS = [
+  "דפוס אקדמי ירושלים", "רשת סופר השכונה", "קיבוץ גבעת הזיתים", "הוצאת מגדלור", "מועצה אזורית עמק השקמה",
+  "בית חולים הגליל (דמה)", "רשת פארם בריא", "אוניברסיטת החוף", "חברת ביטוח אמנה", "בנק הערים (דמה)",
+  "מותג אופנה תכלת", "יבואן יינות הגפן",
+];
+const HISTORY_SUPPLIERS = [
+  { code: 5005, name: "דיו והדפסה בע״מ (דמה)" },
+  { code: 5006, name: "פלטות אור (דמה)" },
+  { code: 5007, name: "קרטונים הצפון (דמה)" },
+  { code: 5008, name: "הובלות הדרך המהירה (דמה)" },
+  { code: 5009, name: "כריכיית המרכז, קבלן משנה (דמה)" },
+  { code: 5010, name: "נייר ים תיכון יבוא (דמה)" },
+];
+const HISTORY_ITEMS = [
+  { code: "INK-CMYK", name: "דיו אופסט CMYK", unit: "ק\"ג", price: [38, 52], supplier: 5005 },
+  { code: "PLT-CTP", name: "פלטת CTP 745x605", unit: "יח׳", price: [21, 27], supplier: 5006 },
+  { code: "BOX-E", name: "קרטון גלי E למשלוח", unit: "יח׳", price: [2.1, 3.4], supplier: 5007 },
+  { code: "TRN-LOC", name: "הובלה מקומית", unit: "נסיעה", price: [380, 620], supplier: 5008 },
+  { code: "BND-HC", name: "כריכה קשה, עבודת קבלן", unit: "יח׳", price: [6.5, 9.5], supplier: 5009 },
+  { code: "PAP-CR115", name: "נייר כרומו 115 גרם יבוא", unit: "ק\"ג", price: [4.4, 5.6], supplier: 5010 },
+];
+// Seasonality of a printing house (index 0 = January): holidays, school year, year-end calendars.
+const SEASON = [0.86, 0.94, 1.14, 1.06, 0.98, 1.05, 0.9, 0.8, 1.2, 0.92, 1.04, 1.16];
+
+async function seedDashboardHistory(customers, userIds) {
+  const r = rng(20261212);
+  const rpick = (list) => list[Math.floor(r() * list.length)];
+  const rbetween = (lo, hi) => lo + Math.floor(r() * (hi - lo + 1));
+  const [ty, tm, td] = jerusalemToday.split("-").map(Number);
+  const monthStart = (offset) => new Date(Date.UTC(ty, tm - 1 + offset, 1));
+  const dayOffsetOf = (at) => Math.round((at.getTime() - TODAY_UTC) / DAY);
+
+  // Customers: the base 24 plus 12, all in the client index (the dashboard links to /sales/clients/bina:<code>).
+  const extra = HISTORY_CUSTOMERS.map((name, i) => ({ code: 7101 + i, name, repKey: REP_KEYS[i % REP_KEYS.length], repName: PEOPLE[REP_KEYS[i % REP_KEYS.length]].full_name }));
+  await upsert("bina_client_index", extra.map((c, i) => ({
+    customer_code: c.code, customer_name: c.name, customer_group: i % 2 ? "עסקים" : "מוסדות", status: "פעיל",
+    bookkeeping_no: `VB-${c.code}`, salesperson: c.repName, opened_at: isoDate(-900 + i * 17),
+    source_filename: "visual-check-seed.xlsx", source_updated_at: ago(3 * DAY),
+  })), "customer_code");
+  const all = [...customers, ...extra];
+  // A few large accounts carry most of the revenue (Pareto), the long tail orders occasionally.
+  const weight = all.map((_, i) => (i % 9 === 0 ? 9 : i % 5 === 0 ? 4 : i % 3 === 0 ? 2 : 1));
+  const totalWeight = weight.reduce((a, b) => a + b, 0);
+  const pickCustomer = () => {
+    let x = r() * totalWeight;
+    for (let i = 0; i < all.length; i++) if ((x -= weight[i]) < 0) return all[i];
+    return all[all.length - 1];
+  };
+
+  // Customer invoices: 24 months back to the start of this month, this month up to yesterday.
+  const invoices = [];
+  let invoiceNo = 50001;
+  for (let offset = -23; offset <= 0; offset++) {
+    const start = monthStart(offset);
+    const days = offset === 0 ? Math.max(0, td - 1) : new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 0)).getUTCDate();
+    const growth = offset <= -12 ? 0.88 : 1;
+    const count = Math.round(42 * SEASON[start.getUTCMonth()] * growth * (days / 30));
+    for (let k = 0; k < count; k++) {
+      const at = new Date(start.getTime() + rbetween(0, Math.max(0, days - 1)) * DAY);
+      const day = dayOffsetOf(at);
+      const c = pickCustomer();
+      const subtotal = Math.round((rbetween(9, 60) * 500 + rbetween(0, 499)) * (c.code % 9 === 0 ? 1.8 : 1));
+      // Older invoices are almost all paid; the last ~3 months are a mix (the open-debt estimate).
+      const paid = day < -110 ? r() < 0.985 : day < -60 ? r() < 0.75 : r() < 0.35;
+      const terms = rpick([30, 45, 60, 60, 90]);
+      invoices.push({ no: invoiceNo++, year: at.getUTCFullYear(), customer: c, day, subtotal, paid, terms });
+    }
+  }
+  await upsert("bina_heshbonitrashi", invoices.map((v) => ({
+    bina_id: `${v.no}:${v.year}`,
+    synced_at: ago(10 * MIN),
+    data: {
+      MisparHeshbonit: v.no, ShnatAvoda: v.year, KodLako: v.customer.code, ShemLako: v.customer.name,
+      TarikHeshbonit: binaDate(v.day, 11), TarikPiraon: binaDate(v.day + v.terms), MisparHazmana: null,
+      SahSofi: v.subtotal, Mam: Math.round(v.subtotal * 0.18), SahhacolSofi: Math.round(v.subtotal * 1.18),
+      Soken: v.customer.repName ?? "", Shulam: v.paid ? "1" : "0", MatbeaMatah: "ILS",
+    },
+  })), "bina_id", { chunk: 500 });
+
+  // Work-order intake for the 12 months before the base seed's open orders: all shipped (closed).
+  const orders = [];
+  let orderNo = 92001;
+  for (let offset = -12; offset <= -1; offset++) {
+    const start = monthStart(offset);
+    const days = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 0)).getUTCDate();
+    const count = Math.round(36 * SEASON[start.getUTCMonth()]);
+    for (let k = 0; k < count; k++) {
+      const received = dayOffsetOf(new Date(start.getTime() + rbetween(0, days - 1) * DAY));
+      if (received > -30) continue; // keep the base seed's last month as it is
+      const c = pickCustomer();
+      const quantity = rpick([250, 500, 1000, 2000, 3000, 5000]);
+      const price = Math.round(quantity * (0.8 + r() * 4));
+      orders.push({
+        bina_id: String(orderNo),
+        source_updated_at: ago(20 * DAY),
+        synced_at: ago(10 * MIN),
+        data: {
+          MisparDFHazmana: orderNo++, ShemLako: c.name, KodLako: c.code, Koteret: rpick(TITLES), HazmanatLako: `PO-H${orderNo}`,
+          Status: "16", Status1: "16 . נשלח", Kamut: quantity,
+          TarikRishum: binaDate(received, 9), TarikKabala: binaDate(received, 9), TarikAspaka: binaDate(received + rbetween(5, 14)),
+          Soken: c.repName ?? "", MhirLako: price, MhirSofi: price, Sent2Prod: 1, MeusharLeYetsor: 1,
+        },
+      });
+    }
+  }
+  await upsert("bina_dfhazmrashi", orders, "bina_id", { chunk: 500 });
+
+  // Supplier invoices: 24 months, the base 4 suppliers plus 6 (ink, plates, boxes, transport, subcontractor, import).
+  const supplierList = [...SUPPLIERS, ...HISTORY_SUPPLIERS];
+  const itemsFor = (code) => {
+    const own = HISTORY_ITEMS.filter((item) => item.supplier === code);
+    return own.length ? own : ITEMS;
+  };
+  const headers = [];
+  const lines = [];
+  let record = 890001;
+  let supplierInvoice = 4101;
+  for (let offset = -23; offset <= 0; offset++) {
+    const start = monthStart(offset);
+    const days = offset === 0 ? Math.max(1, td - 1) : new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 0)).getUTCDate();
+    const count = Math.max(1, Math.round(11 * SEASON[start.getUTCMonth()] * (days / 30)));
+    for (let k = 0; k < count; k++) {
+      const supplier = supplierList[k % supplierList.length === 0 ? rbetween(0, 3) : rbetween(0, supplierList.length - 1)];
+      const day = dayOffsetOf(new Date(start.getTime() + rbetween(0, days - 1) * DAY));
+      const year = Number(binaDate(day).slice(0, 4));
+      const no = supplierInvoice++;
+      let subtotal = 0;
+      const lineCount = rbetween(1, 4);
+      for (let j = 0; j < lineCount; j++) {
+        const item = rpick(itemsFor(supplier.code));
+        const quantity = item.unit === "מטר" ? rbetween(4, 30) * 500 : item.unit === "נסיעה" ? rbetween(1, 6) : rbetween(10, 120) * 25;
+        const price = Math.round((item.price[0] + r() * (item.price[1] - item.price[0])) * 100) / 100;
+        const total = Math.round(quantity * price * 100) / 100;
+        subtotal += total;
+        lines.push({
+          bina_id: String(record),
+          synced_at: ago(10 * MIN),
+          data: {
+            RecordID: record++, KodSug: no, ShnatAvoda: year, KodSapak: supplier.code, KodParit: item.code, TeorParit: item.name,
+            Yehida: item.unit, Kamut: quantity, Mhir: price, Sahacol: total, Matbea: "ILS", MisparTovin: 9900 + no, Shura: j + 1,
+          },
+        });
+      }
+      headers.push({
+        bina_id: `${no}:${year}:${supplier.code}`,
+        synced_at: ago(10 * MIN),
+        data: {
+          MisparHeshSapak: no, ShnatAvoda: year, KodSapak: supplier.code, ShemSapak: supplier.name, Tarik: binaDate(day, 10),
+          TarikPiraon: binaDate(day + 45), SahSofi: Math.round(subtotal * 100) / 100, Mam: Math.round(subtotal * 18) / 100,
+          SahhacolSofi: Math.round(subtotal * 118) / 100, MatbeaMatah: "ILS", Email: `billing${supplier.code}@supplier.test`,
+        },
+      });
+    }
+  }
+  await upsert("bina_heshsapakrashi", headers, "bina_id", { chunk: 500 });
+  await upsert("bina_heshsapaknigrar", lines, "bina_id", { chunk: 500 });
+  const { error: linesError } = await db.rpc("refresh_procurement_invoice_lines");
+  if (linesError) throw new Error(`refresh_procurement_invoice_lines: ${linesError.message}`);
+
+  // Sales activity before the base seed's 5 weeks: closed outcomes only (no extra overdue follow-ups).
+  const activity = [];
+  const outcomes = [["call", "done"], ["call", "done"], ["meeting", "done"], ["email", "done"], ["sale", "won"], ["call", "lost"], ["meeting", "won"]];
+  for (let day = -180; day <= -40; day++) {
+    const weekday = new Date(TODAY_UTC + day * DAY).getUTCDay();
+    if (weekday === 5 || weekday === 6) continue;
+    const perDay = rbetween(0, 3);
+    for (let k = 0; k < perDay; k++) {
+      const c = pickCustomer();
+      const repKey = c.repKey ?? rpick(REP_KEYS);
+      const [event_type, status] = rpick(outcomes);
+      activity.push({
+        id: uuid(`activity-history:${day}:${k}`),
+        event_type,
+        event_at: new Date(TODAY_UTC + day * DAY + rbetween(8, 17) * 3_600_000).toISOString(),
+        salesperson: PEOPLE[repKey].full_name,
+        sales_user_id: userIds[repKey],
+        customer_name: c.name,
+        customer_code: String(c.code),
+        contact_person: rpick(["רכז רכש", "מנהלת שיווק", "מנכ\"ל", "אחראית הפקה"]),
+        raw_note: status === "won" ? "נסגרה הזמנה" : status === "lost" ? "ההצעה לא אושרה" : "שיחת מעקב שגרתית",
+        status,
+        source: "manual",
+        currency: "ILS",
+        actual_revenue: status === "won" ? rbetween(1500, 40000) : null,
+        contact_occurred: true,
+        portal_submitted_at: new Date(TODAY_UTC + day * DAY + 18 * 3_600_000).toISOString(),
+      });
+    }
+  }
+  await upsert("sales_activity_logs", activity, "id", { chunk: 500 });
+  console.log(`dashboard history: ${invoices.length} customer invoices (${all.length} customers), ${orders.length} work orders, ${headers.length} supplier invoices / ${lines.length} lines, ${activity.length} sales activities`);
+  return { invoices: invoices.length, orders: orders.length };
+}
+
 // ---------------------------------------------------------------- main
 const started = Date.now();
 console.log(`seeding ${SUPABASE_URL} (env ${envFile})`);
@@ -1069,10 +1270,11 @@ const floorCounts = await seedJobsAndSessions(orders, floor);
 await seedSalesActivity(customers, userIds);
 await seedDormantCustomers(userIds);
 await seedMeetingFeatures(userIds, floor, customers);
+const history = args.includes("--dashboard-history") ? await seedDashboardHistory(customers, userIds) : { invoices: 0, orders: 0 };
 await seedSyncHealth([
-  { source: "DFHazmRashi", storage: "bina_dfhazmrashi", count: orders.length },
+  { source: "DFHazmRashi", storage: "bina_dfhazmrashi", count: orders.length + history.orders },
   { source: "DFShelita", storage: "bina_dfshelita", count: bina.shelita },
-  { source: "HeshbonitRashi", storage: "bina_heshbonitrashi", count: bina.invoices },
+  { source: "HeshbonitRashi", storage: "bina_heshbonitrashi", count: bina.invoices + history.invoices },
   { source: "MishloahRashi", storage: "bina_mishloahrashi", count: bina.deliveries },
   { source: "HeshSapakRashi", storage: "bina_heshsapakrashi", count: counts.bina_heshsapakrashi },
   { source: "HeshSapakNigrar", storage: "bina_heshsapaknigrar", count: counts.bina_heshsapaknigrar },
