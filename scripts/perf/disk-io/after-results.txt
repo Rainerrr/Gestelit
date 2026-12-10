@@ -1,0 +1,38 @@
+                                   label                                   | ms_before | ms_after | buf_before | buf_after | temp_before | temp_after 
+---------------------------------------------------------------------------+-----------+----------+------------+-----------+-------------+------------
+ 01b overview count link_status=at_risk                                    |      11.2 |      9.3 |        979 |       983 |           0 |          0
+ 01 wo_status link_status,synced_at order synced_at limit 5000 (old probe) |      21.9 |     15.6 |        982 |       986 |           0 |          0
+ 02b search_sales_client_activity_scoped                                   |    3881.3 |   1443.8 |       6151 |      6151 |      444619 |          0
+ 02 search_sales_client_activity                                           |      80.3 |     74.1 |       1534 |      1534 |         946 |          0
+ 04b get_procurement_data_check search                                     |     225.5 |     22.1 |      97523 |      2678 |         173 |          0
+ 04 get_procurement_data_check 1y                                          |      56.0 |      7.0 |      30844 |       632 |           0 |          0
+ 05b rpc_bina_dashboard_summary_v2                                         |     350.3 |      1.6 |    1062164 |       728 |           0 |          0
+ 05 rpc_bina_production_dashboard                                          |     327.2 |    202.7 |     280933 |     15381 |        8630 |          0
+ 06b get_procurement_analysis 5y                                           |     406.5 |    377.1 |       1946 |      4445 |       34191 |          0
+ 06 get_procurement_analysis ytd                                           |      68.3 |     65.3 |        804 |       997 |        3537 |          0
+ 07b client_activity order combined_score limit 20                         |      53.5 |     51.4 |       1530 |      1530 |         946 |        946
+ 07 client_activity_scoped order combined_score limit 20                   |    6730.6 |   1491.9 |       6132 |      6132 |      444616 |       4646
+ 11b wo_status exact count                                                 |       1.7 |      1.8 |         84 |       188 |           0 |          0
+ 11 wo_status page received_at desc limit 50                               |      53.9 |      8.9 |     120981 |       575 |           0 |          0
+ 12 sales_customer_directory page + count                                  |       3.9 |      3.7 |        183 |       183 |           0 |          0
+ 13 activity_scoped 30d page                                               |     917.9 |    892.6 |       4092 |      4092 |        2612 |       2612
+ 13b activity_scoped 30d exact count                                       |     903.3 |    899.6 |       3416 |      3416 |        2612 |       2612
+ D1 get_admin_dashboard                                                    |      85.8 |     82.0 |       3628 |      4408 |        3715 |          0
+ F1 metric_trust (freshness chip)                                          |      98.8 |      0.3 |     265541 |       178 |           0 |          0
+ F2 sync_log latest 20                                                     |      13.6 |      0.0 |       6743 |         4 |           0 |          0
+ F3 data_quality                                                           |      26.2 |     25.8 |       3546 |      3744 |           0 |          0
+ F4 sync_health                                                            |      16.7 |     15.7 |        858 |      1048 |           0 |          0
+ I1 ingest gimur 100 unchanged                                             |       1.1 |      1.1 |        494 |       494 |           0 |          0
+ I3 ingest rashi 100 unchanged                                             |       2.2 |      2.0 |        497 |       497 |           0 |          0
+(24 rows)
+
+
+Procurement refresh (refresh_procurement_invoice_lines), before = REFRESH MATERIALIZED VIEW CONCURRENTLY:
+  nothing changed:            before 1678 ms, 170,423 buffers, 28,372 temp blocks  -> after 136 ms, 3,385 buffers, 0 temp
+  100 lines + 100 headers:    before 1647 ms, 175,005 buffers, 28,372 temp blocks  -> after 148 ms, 14,073 buffers, 0 temp
+  (of the after cost, refresh_paper_item_catalog alone is 132 ms / 1,977 buffers)
+
+VACUUM of bina_dfhazmgimur after 3,000 changed rows:
+  with the data GIN index:    76,286 buffers, 31.6 MB WAL (4,046 full-page images)
+  without it:                  4,566 buffers,  0.6 MB WAL
+Index size on the bina_* tables: 801 MB -> 196 MB (database 2.3 GB).
