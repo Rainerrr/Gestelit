@@ -1,0 +1,26 @@
+Sales feed / client list, local copy io_sf (io_perf + gen-sales-edges.sql: 21.2k activities, 30.3k invoices, 2.8k clients),
+work_mem 2184kB, best of 3 (gen.measure), PostgREST page + exact count in one statement. before = gen_old.* (production views
+before 20261214100000), after = public.* (migrated). Buffers = shared hit + read. Full plans: salesfeed-explain.txt.
+
+                       label                       | ms_before | ms_after | buf_before | buf_after | temp_before | temp_after 
+---------------------------------------------------+-----------+----------+------------+-----------+-------------+------------
+ C1 client list combined_score limit 20            |    3424.0 |     78.6 |       6385 |      3177 |      292543 |          0
+ C2 client list search limit 20                    |    4042.3 |     79.1 |      12696 |      3177 |      367882 |          0
+ C3 client list 5000 (AI table tool)               |    2890.5 |     76.6 |       7916 |      3177 |      145205 |          0
+ P1 client profile (all rows)                      |    1054.1 |     54.1 |       1605 |      1606 |      145205 |          0
+ S1 feed team 30d page 1 + count                   |    3114.7 |     78.6 |       8789 |      2348 |        5500 |          0
+ S2 feed mine 90d page 1 + count                   |    2930.9 |     76.1 |       8572 |      2142 |        5500 |          0
+ S3b feed my_customers 1y offset 100 + count       |    3654.3 |    142.5 |       9978 |      5190 |        6295 |          0
+ S3c feed one client (client_ref) all time + count |    3703.7 |     83.9 |       9884 |      3582 |        5500 |          0
+ S3 feed my_customers 30d page 1 + count           |    3075.6 |    134.8 |       8744 |      3956 |        5500 |          0
+ S4 feed team 1y offset 500 + count                |    3672.6 |     89.6 |      10012 |      3582 |        7110 |          0
+ S5 feed summary page 1y (1000 rows) + count       |    3674.1 |     31.2 |      10012 |      1976 |        5500 |          0
+ S6 feed team 30d search + count                   |    2902.0 |     77.6 |       8778 |      2348 |        5500 |          0
+ S7 feed callback sort, due overdue + count        |    3013.7 |     75.3 |       8462 |      2032 |        5500 |          0
+ S8 activities (select *) 30d + count              |    3033.3 |     75.2 |       8778 |      2348 |        5500 |          0
+(14 rows)
+
+
+search_sales_client_activity_scoped('דפוס אלון', 5): 1,444 ms -> 89 ms.
+Equivalence (equivalence.sql, sales section): 426 cases, 0 failing. Dependents (sales-dependents-check.sql): 8/8 md5 equal.
+Mutation check: giving the touch history the profile's directory choice makes 331 rows differ (the edge data catches it).
