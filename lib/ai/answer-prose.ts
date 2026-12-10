@@ -117,3 +117,45 @@ export function bodyNotesWithTable(body: string, room: number) {
 export function emptyResultFollowups(options: { procurementSearch: boolean }) {
   return ["הרחיבו לשנה", ...(options.procurementSearch ? ["חפשו בספק במקום בפריט"] : [])];
 }
+
+/* ---------- Brevity (owner feedback 10 Dec 2026: "too dense", keep answers short) ---------- */
+
+/** Prose budget of headline + notes, in words, when the user did not ask for detail. */
+export const PROSE_WORD_CAP = 60;
+/** A note longer than this is cut at a word boundary. */
+const NOTE_WORD_CAP = 18;
+/** With a table or chart on screen the notes get less room: the artifact carries the figures. */
+const NOTES_WITH_VISUALS = 2;
+
+/** "פירוט", "הסבר", "בהרחבה", "מפורט", "explain": the user asked for more than the short answer. */
+const DETAIL = /פירוט|פרט\s+לי|תפרט|הסבר|תסביר|בהרחבה|מפורט|לעומק|כל הפרטים|explain|in detail/i;
+export const wantsDetail = (question: string) => DETAIL.test(question);
+
+export const countWords = (text: string) => text.split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).length;
+
+const cutWords = (text: string, max: number) => {
+  const words = text.trim().split(/\s+/);
+  if (countWords(text) <= max) return text.trim();
+  const kept: string[] = [];
+  let count = 0;
+  for (const word of words) {
+    if (/[\p{L}\p{N}]/u.test(word)) count += 1;
+    if (count > max) break;
+    kept.push(word);
+  }
+  return `${kept.join(" ").replace(/[,;:–-]+$/, "")}…`;
+};
+
+/**
+ * Headline + notes within PROSE_WORD_CAP words (unless `detail`): notes are cut to ~18 words, fewer notes when a
+ * table or chart is on screen, and notes are dropped from the end until the budget holds. The headline is kept
+ * (it is ≤140 characters already).
+ */
+export function capProse(parts: { headline: string; notes: string[] }, options: { detail?: boolean; visuals?: number } = {}) {
+  if (options.detail) return parts;
+  const headline = parts.headline.trim();
+  let notes = parts.notes.map((note) => cutWords(note, NOTE_WORD_CAP)).slice(0, options.visuals ? NOTES_WITH_VISUALS : 3);
+  const total = () => countWords(headline) + notes.reduce((sum, note) => sum + countWords(note), 0);
+  while (notes.length && total() > PROSE_WORD_CAP) notes = notes.slice(0, -1);
+  return { headline, notes };
+}
