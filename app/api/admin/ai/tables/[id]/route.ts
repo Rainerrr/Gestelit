@@ -4,7 +4,7 @@ import { canUseAiTool } from "@/lib/auth/portal-policy";
 import { aiErrorResponse } from "@/lib/ai/http";
 import { isTableExportId } from "@/lib/ai/tables/store";
 import { buildTableDownload } from "@/lib/ai/tables/download";
-import { xlsxResponse } from "@/lib/export/xlsx";
+import { xlsxResponse } from "@/lib/export/xlsx-response";
 
 export const dynamic = "force-dynamic";
 

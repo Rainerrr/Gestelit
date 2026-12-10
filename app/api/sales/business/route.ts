@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireSalesScope } from "@/lib/auth/sales-session";
 import { runSalesBusinessQuery } from "@/lib/ai/query/sales-execute";
-import ExcelJS from "exceljs";
 import { compactDate } from "@/lib/calendar";
 import { BINA_OPERATIONAL_START } from "@/lib/bina/operational-scope";
 import { resolveSalesScope } from "@/lib/sales/scope";
@@ -164,6 +163,8 @@ export async function GET(request: Request) {
     if (p.get("export") === "xlsx") {
       if (!user.scopes.includes("sales_export"))
         return NextResponse.json({ error: "SALES_FORBIDDEN" }, { status: 403 });
+      // exceljs only for the export (not on every JSON read of this route).
+      const { default: ExcelJS } = await import("exceljs");
       const book = new ExcelJS.Workbook();
       const sheet = book.addWorksheet("דוח BINA", {
         views: [{ rightToLeft: true }],

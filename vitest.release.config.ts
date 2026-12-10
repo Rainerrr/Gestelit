@@ -7,6 +7,7 @@ export default defineConfig({
     include: ["tests/unit/**/*.test.ts", "tests/unit/**/*.test.tsx"],
     exclude: [...configDefaults.exclude, "tests/visual/**"], // Playwright specs, not vitest
     fileParallelism: false,
+    setupFiles: ["tests/cache-isolation.setup.ts"],
     testTimeout: 30000,
   },
   resolve: { alias: { "@": path.resolve(__dirname, ".") } },

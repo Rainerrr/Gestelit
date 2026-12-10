@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
+import { invalidateAuthCache } from "@/lib/auth/auth-cache";
 import {
   requireAdminPassword,
   createErrorResponse,
@@ -91,6 +92,8 @@ export async function POST(request: Request) {
           : null,
       },
     );
+    // Role, activity, sales level or session_version may have changed: the next request reads the rows again.
+    invalidateAuthCache();
     if (error)
       return NextResponse.json(
         {

@@ -1,27 +1,13 @@
-type CacheEntry<T> = { expiresAt: number; value: Promise<T>; pending: boolean };
-const cache = new Map<string, CacheEntry<unknown>>();
-const MAX_ENTRIES = 128;
+import { cached, invalidatePrefix } from "./ttl-cache";
 
-/** Bounded per-process cache. Coalesce concurrent reads; never retain failures. */
+/**
+ * Bounded per-process cache. Coalesce concurrent reads; never retain failures.
+ * Kept for its callers; it is the same store as lib/server/ttl-cache.ts (one LRU bound, one invalidation path).
+ */
 export function cachedFor<T>(key: string, ttlMs: number, load: () => Promise<T>): Promise<T> {
-  const now = Date.now();
-  const existing = cache.get(key) as CacheEntry<T> | undefined;
-  if (existing && (existing.pending || existing.expiresAt > now)) return existing.value;
-  for (const [k, entry] of cache) if (!entry.pending && entry.expiresAt <= now) cache.delete(k);
-  if (cache.size >= MAX_ENTRIES) cache.delete(cache.keys().next().value!);
-  const entry: CacheEntry<T> = { expiresAt: 0, pending: true, value: undefined as unknown as Promise<T> };
-  entry.value = Promise.resolve().then(load).then(value => {
-    entry.pending = false;
-    entry.expiresAt = Date.now() + ttlMs;
-    return value;
-  }).catch(error => {
-    // An invalidated older request must not evict its replacement.
-    if (cache.get(key) === entry) cache.delete(key);
-    throw error;
-  });
-  cache.set(key, entry);
-  return entry.value;
+  return cached(key, { ttlMs }, load);
 }
+/** Drop entries by key prefix ("bina:" after a BINA sync); everything when omitted. */
 export function clearMemoryCache(prefix?: string) {
-  for (const key of cache.keys()) if (!prefix || key.startsWith(prefix)) cache.delete(key);
+  invalidatePrefix(prefix);
 }

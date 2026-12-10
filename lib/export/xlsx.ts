@@ -100,7 +100,8 @@ export type XlsxWorkbookSpec = { sheets: XlsxSheet[]; creator?: string; details?
 
 export { xlsxFilename } from "./xlsx-filename";
 
-export const XLSX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+import { XLSX_CONTENT_TYPE, xlsxResponse } from "./xlsx-response";
+export { XLSX_CONTENT_TYPE };
 
 /** Excel sheet names: max 31 chars, no []:*?/\ and unique within the workbook. */
 export function safeSheetName(name: string, used: Set<string> = new Set()) {
@@ -496,16 +497,5 @@ export async function downloadContractWorkbook(input: ContractExport) {
 }
 
 /** Download response; the ASCII fallback name keeps old browsers happy, filename* carries Hebrew. */
-export function xlsxResponse(body: Uint8Array, filename: string) {
-  // Hebrew is stripped from the fallback: keep what is left (dates, Latin words) behind a neutral "gestelit-" prefix,
-  // never a name that starts with "-" ("-1.1.2026-10.12.2026.xlsx").
-  const stem = filename.replace(/\.xlsx$/i, "").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/-+/g, "-").replace(/^[-.]+|[-.]+$/g, "");
-  const ascii = `${/^gestelit/i.test(stem) ? stem : ["gestelit", stem].filter(Boolean).join("-")}.xlsx`;
-  return new Response(new Uint8Array(body), {
-    headers: {
-      "Content-Type": XLSX_CONTENT_TYPE,
-      "Content-Disposition": `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
-      "Cache-Control": "no-store",
-    },
-  });
-}
+// Lives in ./xlsx-response (no exceljs), so JSON routes that can also export load exceljs only when exporting.
+export { xlsxResponse };

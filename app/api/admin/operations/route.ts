@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { invalidateBinaCache } from "@/lib/server/bina-cache";
 import {
   requireAdminPassword,
   createErrorResponse,
@@ -12,7 +13,7 @@ import {
   validateSupplierCapability,
 } from "@/lib/data/operations";
 import { buildProcurementWorkbook, type ProcurementExportData } from "@/lib/procurement/export";
-import { xlsxResponse } from "@/lib/export/xlsx";
+import { xlsxResponse } from "@/lib/export/xlsx-response";
 import { xlsxFilename } from "@/lib/export/xlsx-filename";
 export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
@@ -147,6 +148,7 @@ export async function POST(request: Request) {
       if (error) throw error;
       if (!data)
         return NextResponse.json({ error: "STALE_RECORD" }, { status: 409 });
+      if (table === "supplier_capabilities") invalidateBinaCache("bina:procurement");
       return NextResponse.json(data);
     }
     const { data, error } = await db
@@ -155,6 +157,7 @@ export async function POST(request: Request) {
       .select()
       .single();
     if (error) throw error;
+    if (table === "supplier_capabilities") invalidateBinaCache("bina:procurement");
     return NextResponse.json(data, { status: 201 });
   } catch (e) {
     const code = e instanceof Error ? e.message : "OPERATIONS_FAILED";

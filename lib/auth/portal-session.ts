@@ -8,6 +8,7 @@ import {
   type SalesSessionPayload,
 } from "./session-token";
 import { PORTAL_ROLES, type PortalRole } from "./portal-policy";
+import { cachedAuthRow, invalidateAuthCache } from "./auth-cache";
 export type PortalUser = {
   id: string;
   email: string;
@@ -28,19 +29,29 @@ export async function getPortalSession(): Promise<{
   const jar = await cookies();
   const token = verifySalesSessionToken(jar.get("sales_session")?.value);
   if (!token) return null;
-  const { data, error } = await createServiceSupabase()
-    .from("sales_users")
-    .select("id,email,full_name,phone,is_active,portal_role,session_version")
-    .eq("id", token.sub)
-    .maybeSingle();
-  if (error) throw new Error("AUTHORIZATION_UNAVAILABLE");
+  const load = () => loadPortalUserRow(token.sub);
+  let data = await cachedAuthRow("portal-user", token.sub, load);
+  // A token newer than the cached row (signed in again after a change made elsewhere): read the row now.
+  if (data && data.session_version < token.ver) {
+    invalidateAuthCache(token.sub);
+    data = await cachedAuthRow("portal-user", token.sub, load);
+  }
   if (
     !data?.is_active ||
     data.session_version !== token.ver ||
     !PORTAL_ROLES.includes(data.portal_role)
   )
     return null;
-  return { user: data as PortalUser, token };
+  return { user: { ...data }, token };
+}
+async function loadPortalUserRow(id: string): Promise<PortalUser | null> {
+  const { data, error } = await createServiceSupabase()
+    .from("sales_users")
+    .select("id,email,full_name,phone,is_active,portal_role,session_version")
+    .eq("id", id)
+    .maybeSingle();
+  if (error) throw new Error("AUTHORIZATION_UNAVAILABLE");
+  return (data as PortalUser | null) ?? null;
 }
 export function portalSessionResponse<T>(body: T, user: PortalUser) {
   const response = NextResponse.json(body, {

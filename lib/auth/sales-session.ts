@@ -4,6 +4,7 @@ import { createSalesSessionToken } from "./session-token";
 export { hashSalesPassword, verifySalesPassword } from "./session-token";
 import { getPortalSessionUser } from "./portal-session";
 import { createServiceSupabase } from "@/lib/supabase/client";
+import { cachedAuthRow } from "./auth-cache";
 
 export const SALES_SESSION_COOKIE = "sales_session";
 const SALES_SESSION_MAX_AGE = 60 * 60 * 12;
@@ -139,14 +140,18 @@ export async function getSalesSessionUser(): Promise<SalesUser | null> {
   const data = await getPortalSessionUser();
   if (!data) return null;
   if (data.portal_role === "purchasing") throw new Error("SALES_FORBIDDEN");
-  const supabase = createServiceSupabase();
-  const { roles, scopes } = data.portal_role === "admin"
-    ? await loadPortalAdminSalesAuthorization(data.id, supabase)
-    : await loadSalesAuthorization(data.id, supabase);
+  // Two sequential round trips (roles, then their scopes) cached per user and portal role (lib/auth/auth-cache.ts).
+  // SALES_FORBIDDEN is an error, so it is never cached: a newly granted role works on the next request.
+  const { roles, scopes } = await cachedAuthRow(`sales-authz:${data.portal_role}`, data.id, () => {
+    const supabase = createServiceSupabase();
+    return data.portal_role === "admin"
+      ? loadPortalAdminSalesAuthorization(data.id, supabase)
+      : loadSalesAuthorization(data.id, supabase);
+  });
   return {
     ...data,
-    roles,
-    scopes,
+    roles: [...roles],
+    scopes: [...scopes],
     is_admin: scopes.includes("sales_team_view"),
   } as SalesUser;
 }

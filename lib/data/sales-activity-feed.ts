@@ -303,21 +303,27 @@ export async function fetchSalesActivityFeed(
   const searchText = normalizeSalesText(params.search, 120).replace(/[(),]/g, " ");
   const spec: HeSearchSpec = { pattern: likePattern(params.search), ilike: columns, keyed: columns };
   const terms = searchText ? buildHeSearchTerms(searchText) : null;
-  const { rows, count, tier } = await heTieredSearch<ScopedActivityRow, ReturnType<typeof build>>({
+  const wantSummary = params.summary !== false;
+  // Without search terms the tier is "none" up front, so the summary runs beside the page instead of after it
+  // (one Supabase round trip less on the critical path; perf, Dec 2026).
+  const page = heTieredSearch<ScopedActivityRow, ReturnType<typeof build>>({
     build: () => build(),
     spec,
     terms,
     offset,
     limit,
   });
-  const summary = params.summary === false ? null : await summarizeFilteredSet(() => build(SUMMARY_COLUMNS), spec, terms?.key ?? null, terms?.layoutKey ?? null, tier);
-
-  const ids = rows.map((row) => row.id);
-  const [withAttachments, touches, reasons] = await Promise.all([
-    attachSalesAttachments(rows),
-    fetchSalesTouchLabels(ids),
-    fetchSalesContactReasons(ids),
-  ]);
+  const earlySummary = wantSummary && !terms ? summarizeFilteredSet(() => build(SUMMARY_COLUMNS), spec, null, null, "none") : null;
+  // Settled later; never an unhandled rejection while the page query runs.
+  earlySummary?.catch(() => undefined);
+  const enriched = page.then(({ rows }) => {
+    const ids = rows.map((row) => row.id);
+    return Promise.all([attachSalesAttachments(rows), fetchSalesTouchLabels(ids), fetchSalesContactReasons(ids)]);
+  });
+  enriched.catch(() => undefined);
+  const { count, tier } = await page;
+  const summary = !wantSummary ? null : earlySummary ? await earlySummary : await summarizeFilteredSet(() => build(SUMMARY_COLUMNS), spec, terms?.key ?? null, terms?.layoutKey ?? null, tier);
+  const [withAttachments, touches, reasons] = await enriched;
   const feed: SalesActivityFeedRow[] = withAttachments.map((row) => ({
     id: row.id,
     event_at: row.event_at,
