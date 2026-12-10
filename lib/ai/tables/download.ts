@@ -1,11 +1,12 @@
 import { buildWorkbookBuffer } from "@/lib/export/xlsx";
 import { loadTableExport, type AiTableExportKind } from "@/lib/ai/tables/store";
 import { parseStoredPurchaseSpec, purchaseTableWorkbook, runPurchaseTable } from "@/lib/ai/tables/purchase-table";
-import { parseStoredSalesSpec, runSalesActivityTable, salesActivitySheets } from "@/lib/ai/tables/sales-activity-table";
+import { inactiveTitle, parseStoredSalesSpec, runSalesActivityTable, salesActivityWorkbook } from "@/lib/ai/tables/sales-activity-table";
 import { dayText, genericWorkbook, parseGenericSpec, rangeText, runGenericSpec } from "@/lib/ai/tables/registry";
 import { runAiTool } from "@/lib/ai/tools/bina-tools";
 import { getPortalSessionUser } from "@/lib/auth/portal-session";
 import { canUseAiTool, type PortalRole } from "@/lib/auth/portal-policy";
+import { latestBinaSync } from "@/lib/ai/tables/freshness";
 
 /**
  * Download of an AI table artifact: owner check, then the stored spec is re-validated and re-run against the
@@ -39,6 +40,17 @@ async function currentRole(viewer: { id: string; role?: PortalRole }): Promise<P
   return user && user.id === viewer.id ? user.portal_role : null;
 }
 
+/** "הופק על ידי" (§3.7): the name the route passed, else the signed-in user's own name. */
+async function viewerName(viewer: { id: string; name?: string | null }): Promise<string | null> {
+  if (viewer.name) return viewer.name;
+  try {
+    const user = await getPortalSessionUser();
+    return user && user.id === viewer.id ? user.full_name || user.email || null : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function buildTableDownload(input: {
   id: string;
   format: string | null;
@@ -50,6 +62,7 @@ export async function buildTableDownload(input: {
   const loaded = await loadTableExport({ id: input.id, ownerUserId: input.viewer.id, kind: input.kind });
   if (loaded.status !== "ok") return { status: 404, error: "NOT_FOUND" };
 
+  const generatedBy = await viewerName(input.viewer);
   if (loaded.kind === "purchase_table") {
     const role = await currentRole(input.viewer);
     if (!role) return { status: 403, error: "FORBIDDEN" };
@@ -59,7 +72,7 @@ export async function buildTableDownload(input: {
       const table = await runGenericSpec(generic, { id: input.viewer.id, role }, (name, args, context) => runAiTool(name, args, context), input.signal);
       return {
         status: 200,
-        body: await buildWorkbookBuffer(genericWorkbook(table, generic, { generatedBy: input.viewer.name ?? null })),
+        body: await buildWorkbookBuffer(genericWorkbook(table, generic, { generatedBy, freshness: table.freshness ?? (await latestBinaSync()) })),
         filename: tableFilename(table.title, rangeText(generic.args) || null),
       };
     }
@@ -67,7 +80,7 @@ export async function buildTableDownload(input: {
     const result = await runPurchaseTable(parseStoredPurchaseSpec(loaded.spec), input.signal);
     return {
       status: 200,
-      body: await buildWorkbookBuffer(purchaseTableWorkbook(result, { generatedBy: input.viewer.name ?? null })),
+      body: await buildWorkbookBuffer(purchaseTableWorkbook(result, { generatedBy, freshness: await latestBinaSync() })),
       filename: tableFilename(result.title, `${dayText(result.range.from)}–${dayText(result.range.to)}`),
     };
   }
@@ -82,8 +95,10 @@ export async function buildTableDownload(input: {
   }
   return {
     status: 200,
-    body: await buildWorkbookBuffer({ sheets: salesActivitySheets(result) }),
-    filename: spec.v === 2
+    body: await buildWorkbookBuffer(salesActivityWorkbook(result, { generatedBy, freshness: await latestBinaSync() })),
+    filename: spec.v === 3
+      ? tableFilename(inactiveTitle(spec.inactive.days), null)
+      : spec.v === 2
       ? tableFilename("פעילות מכירה לפי נציג", `${dayText(spec.board.from)}–${dayText(spec.board.to)}`)
       : tableFilename("פעילויות מכירה", null),
   };

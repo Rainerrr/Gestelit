@@ -1,4 +1,4 @@
-import type { XlsxColumn, XlsxSheet } from "@/lib/export/xlsx";
+import type { XlsxColumn, XlsxSheet, XlsxWorkbookSpec } from "@/lib/export/xlsx";
 import { validateSalesAnalyticsPlan, type SalesAnalyticsPlan } from "@/lib/ai/query/plan";
 import { runSalesAnalyticsQuery, type SalesQueryResult } from "@/lib/ai/query/sales-execute";
 import { AI_TABLE_PREVIEW_ROWS, type AiTableArtifact, type AiTableCell, type AiTableColumn } from "@/lib/ai/tables/types";
@@ -6,6 +6,7 @@ import { fetchSalesTeamSummary, type SalesTeamRepSummary } from "@/lib/data/sale
 import { resolveSalesActivityPeriod } from "@/lib/sales/activity-period";
 import { addDays, israelDate } from "@/lib/sales/dates";
 import { date as displayDate } from "@/lib/format/display";
+import { clampInactiveDays, fetchInactiveCustomersForViewer, type InactiveDeps } from "@/lib/ai/tables/sales-inactive";
 
 /**
  * Sales activity table (A5): when the sales chat lists recorded activity rows
@@ -20,7 +21,9 @@ export const SALES_TABLE_ROW_LIMIT = 200; // the RPC's own maximum
  */
 export type SalesActivityTableSpec =
   | { v: 1; plan: SalesAnalyticsPlan; scope: "personal" | "team" }
-  | { v: 2; board: { from: string; to: string }; scope: "team" };
+  | { v: 2; board: { from: string; to: string }; scope: "team" }
+  /** v3 = the viewer's customers WITHOUT recorded activity in the last `days` days (never the inverse). */
+  | { v: 3; inactive: { days: number }; scope: "personal" | "team" };
 
 /* ---------- Team board per rep (§6.10) ---------- */
 
@@ -48,7 +51,8 @@ export function boardRow(rep: SalesTeamRepSummary): SalesBoardRow {
     won,
     lost,
     win_rate: won + lost > 0 ? Math.round((won / (won + lost)) * 1000) / 1000 : null,
-    invoiced_amount: rep.invoiced === null ? null : ils?.total_amount ?? 0,
+    // No ILS invoice in the period = "—" (as on the board), never a 0 that reads as a measured zero.
+    invoiced_amount: rep.invoiced === null || !ils ? null : ils.total_amount ?? null,
     invoice_count: rep.invoiced === null ? null : ils?.invoice_count ?? 0,
     overdue: rep.overdue_follow_ups ?? 0,
   };
@@ -80,6 +84,18 @@ const BOARD_COLUMNS: AiTableColumn[] = [
   { key: "invoice_count", label: "מס׳ חשבוניות", type: "integer", sum: true },
   { key: "overdue", label: "חזרות באיחור", type: "integer", sum: true },
 ];
+
+/** The same columns as the admin "לקוחות BINA בלי פעילות 60 יום" table (registry kind sales_inactive). */
+const INACTIVE_COLUMNS: AiTableColumn[] = [
+  { key: "customer_name", label: "לקוח" },
+  { key: "last_activity_at", label: "פעילות אחרונה", type: "date" },
+  { key: "days_since_activity", label: "ימים בלי פעילות", type: "integer" },
+  { key: "salesperson", label: "מנהל תיק" },
+  { key: "last_invoice_date", label: "חשבונית אחרונה", type: "date" },
+  { key: "invoice_count", label: "חשבוניות", type: "integer" },
+  { key: "customer_code", label: "קוד לקוח", type: "id" },
+];
+export const inactiveTitle = (days: number) => `לקוחות בלי פעילות ${days} יום`;
 
 /** A grouped team plan per salesperson over a date range only (no other filter): the board answers it. */
 export function boardRangeFromPlan(plan: unknown, scope: "personal" | "team", now: Date = new Date()): { from: string; to: string } | null {
@@ -143,6 +159,11 @@ export function buildSalesActivitySpec(plan: unknown, scope: "personal" | "team"
 }
 
 export function parseStoredSalesSpec(value: Record<string, unknown>): SalesActivityTableSpec {
+  if (value.v === 3) {
+    const inactive = value.inactive as { days?: unknown } | null;
+    if ((value.scope !== "personal" && value.scope !== "team") || !inactive || !Number.isInteger(inactive.days) || Number(inactive.days) < 1 || Number(inactive.days) > 730) throw new Error("AI_TABLE_SPEC_INVALID");
+    return { v: 3, inactive: { days: clampInactiveDays(inactive.days) }, scope: value.scope };
+  }
   if (value.v === 2) {
     const board = value.board as { from?: unknown; to?: unknown } | null;
     const iso = /^\d{4}-\d{2}-\d{2}$/;
@@ -153,7 +174,7 @@ export function parseStoredSalesSpec(value: Record<string, unknown>): SalesActiv
   return { v: 1, plan: { ...validateSalesAnalyticsPlan(value.plan), limit: SALES_TABLE_ROW_LIMIT }, scope: value.scope };
 }
 
-export type SalesActivityTableResult = { spec: SalesActivityTableSpec; scope: "personal" | "team"; rows: Array<Record<string, unknown>>; truncated: boolean };
+export type SalesActivityTableResult = { spec: SalesActivityTableSpec; scope: "personal" | "team"; rows: Array<Record<string, unknown>>; truncated: boolean; freshness?: string | null };
 
 /**
  * Re-runs the spec for this viewer. Team scope only while the viewer still holds team access; a board spec (team
@@ -163,7 +184,14 @@ export async function runSalesActivityTable(
   spec: SalesActivityTableSpec,
   viewer: { id: string; canViewTeam: boolean },
   signal?: AbortSignal,
+  deps: InactiveDeps = {},
 ): Promise<SalesActivityTableResult> {
+  if (spec.v === 3) {
+    // A manager who lost the team view gets their own customers, never the team's.
+    const scope = spec.scope === "team" && viewer.canViewTeam ? "team" : "personal";
+    const result = await fetchInactiveCustomersForViewer({ id: viewer.id, scope }, spec.inactive.days, signal, deps);
+    return { spec, scope, rows: result.rows, truncated: result.truncated, freshness: result.freshness };
+  }
   if (spec.v === 2) {
     if (!viewer.canViewTeam) throw new Error("AI_TABLE_FORBIDDEN");
     const board = await fetchSalesBoardRows(viewer.id, spec.board);
@@ -181,6 +209,7 @@ export function fromQueryResult(spec: SalesActivityTableSpec, scope: "personal" 
 
 export function salesActivityColumns(spec: SalesActivityTableSpec): AiTableColumn[] {
   if (spec.v === 2) return BOARD_COLUMNS;
+  if (spec.v === 3) return INACTIVE_COLUMNS;
   const ops: Record<string, string> = { count: "פעילויות", sum: "סה״כ", avg: "ממוצע", min: "מינימום", max: "מקסימום" };
   // A field without a Hebrew label is not shown (never an English header).
   const known = (key: string) => Boolean(LABELS[key]);
@@ -235,6 +264,18 @@ function describeFilters(plan: SalesAnalyticsPlan) {
 }
 
 export function salesActivitySheets(result: SalesActivityTableResult): XlsxSheet[] {
+  if (result.spec.v === 3) {
+    return [{
+      name: inactiveTitle(result.spec.inactive.days).slice(0, 31),
+      note: [
+        `${result.scope === "team" ? "לקוחות BINA של הצוות" : "הלקוחות שלך"} שאין להם פעילות מכירה מתועדת בגסטליט ב-${result.spec.inactive.days} הימים האחרונים; קודם מי שאין לו פעילות בכלל, אחר כך הוותיקים ביותר.`,
+        "היסטוריית קשר מ-BINA אינה מחוברת; היעדר רישום אינו הוכחה שלא היה קשר.",
+        result.truncated ? "הרשימה חלקית; צמצמו לפי מנהל תיק לקבלת הכול." : "",
+      ].filter(Boolean).join(" "),
+      columns: INACTIVE_COLUMNS.map((column): XlsxColumn => ({ key: column.key, label: column.label, ...(column.type ? { type: column.type } : {}), ...(column.key === "customer_name" ? { width: 28 } : {}) })),
+      rows: tableRows(result),
+    }];
+  }
   if (result.spec.v === 2) {
     const { from, to } = result.spec.board;
     return [{
@@ -259,11 +300,43 @@ export function salesActivitySheets(result: SalesActivityTableResult): XlsxSheet
   }];
 }
 
+/**
+ * The sales AI file in the §3.7 contract: the sheet(s), then "פרטים" (title, range, filters, generated at/by, source,
+ * BINA freshness, row count, caveats). A sheet note moves to the caveats so row 1 is always the header.
+ */
+export function salesActivityWorkbook(result: SalesActivityTableResult, meta: { generatedBy?: string | null; freshness?: string | null; now?: Date } = {}): XlsxWorkbookSpec {
+  const sheets = salesActivitySheets(result);
+  const caveats = sheets.flatMap((sheet) => (sheet.note ? [sheet.note] : []));
+  const spec = result.spec;
+  const range = spec.v === 2 ? `${displayDate(spec.board.from)}–${displayDate(spec.board.to)}` : null;
+  const filters = spec.v === 1 ? describeFilters(spec.plan) : "";
+  return {
+    sheets: sheets.map((sheet) => ({ name: sheet.name, columns: sheet.columns, rows: sheet.rows })),
+    details: {
+      title: spec.v === 3 ? inactiveTitle(spec.inactive.days) : spec.v === 2 ? "פעילות מכירה לפי נציג" : spec.plan.measures?.length ? "סיכום פעילויות מכירה" : "פעילויות מכירה",
+      range,
+      filters: [
+        ...(filters ? [["סינון", filters] as [string, string]] : []),
+        ...(spec.v === 3 ? [["בלי פעילות מתועדת", `${spec.inactive.days} הימים האחרונים`] as [string, string]] : []),
+        ["היקף", result.scope === "team" ? "כל הצוות" : spec.v === 3 ? "הלקוחות שלך" : "הפעילויות שלך"],
+      ],
+      generatedAt: meta.now ?? new Date(),
+      generatedBy: meta.generatedBy ?? null,
+      source: "יומן מכירות (גסטליט) · BINA",
+      freshness: meta.freshness ?? result.freshness ?? null,
+      rowCount: result.rows.length,
+      caveats: caveats.length ? caveats : ["פעילות מכירה שנרשמה בגסטליט בלבד; היסטוריית קשר מ-BINA אינה מחוברת."],
+    },
+  };
+}
+
 export function salesActivityArtifact(result: SalesActivityTableResult, saved: { id: string; expiresAt?: string }, downloadBase = "/api/sales/ai/tables"): AiTableArtifact {
   const rows = tableRows(result);
   const columns = salesActivityColumns(result.spec);
   const spec = result.spec;
-  const title = spec.v === 2
+  const title = spec.v === 3
+    ? inactiveTitle(spec.inactive.days)
+    : spec.v === 2
     ? `פעילות לפי נציג · ${displayDate(spec.board.from)}–${displayDate(spec.board.to)}`
     : (() => {
         const customer = (spec.plan.filters ?? []).find((filter) => filter.column === "customer_name" && filter.op !== "is_null")?.value;
@@ -271,14 +344,14 @@ export function salesActivityArtifact(result: SalesActivityTableResult, saved: {
       })();
   return {
     id: saved.id,
-    kind: "sales_activity",
+    kind: spec.v === 3 ? "sales_inactive" : "sales_activity",
     title,
     columns,
     previewRows: rows.slice(0, AI_TABLE_PREVIEW_ROWS),
     totalRows: rows.length,
     totals: tableTotals(columns, rows),
     truncated: result.truncated,
-    ...(result.truncated ? { note: `מוצגות עד ${SALES_TABLE_ROW_LIMIT} שורות.` } : {}),
+    ...(result.truncated ? { note: spec.v === 3 ? "הרשימה חלקית." : `מוצגות עד ${SALES_TABLE_ROW_LIMIT} שורות.` } : {}),
     downloadUrl: `${downloadBase}/${saved.id}?format=xlsx`,
     ...(saved.expiresAt ? { expiresAt: saved.expiresAt } : {}),
   };

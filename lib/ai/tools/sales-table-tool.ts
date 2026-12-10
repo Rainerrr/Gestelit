@@ -4,6 +4,9 @@ import { validateSalesAnalyticsPlan, type SalesAnalyticsPlan } from "@/lib/ai/qu
 import { runSalesAnalyticsQuery } from "@/lib/ai/query/sales-execute";
 import { fetchSalesBoardRows, lastDays } from "@/lib/ai/tables/sales-activity-table";
 import type { PortalRole } from "@/lib/auth/portal-policy";
+import { createServiceSupabase } from "@/lib/supabase/client";
+import { israelDate } from "@/lib/sales/dates";
+import { addDaysIso, clampInactiveDays, inactiveCustomerRows, type ClientActivityRow } from "@/lib/ai/tables/sales-inactive";
 
 /**
  * build_sales_activity_table (admin spec §4.4/§4.6, "טבלת פעילות לפי איש מכירות + אקסל"): sales activity for the
@@ -11,8 +14,8 @@ import type { PortalRole } from "@/lib/auth/portal-policy";
  * admin (the RPC enforces sales_team_view). Grouped modes are counted in the database, so totals cover every
  * activity (no 50-row input cap) and match the sales dashboard for the same period.
  */
-export const SALES_TABLE_MODES = ["list", "by_salesperson", "by_salesperson_type", "by_customer"] as const;
-type Mode = (typeof SALES_TABLE_MODES)[number];
+export const SALES_TABLE_MODES = ["list", "by_salesperson", "by_salesperson_type", "by_customer", "inactive_customers"] as const;
+type Mode = Exclude<(typeof SALES_TABLE_MODES)[number], "inactive_customers">;
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 export function salesActivityPlan(args: Record<string, unknown>): { mode: Mode; plan: SalesAnalyticsPlan } {
@@ -52,9 +55,33 @@ const boardRange = (args: Record<string, unknown>) => {
   return from <= to ? { from, to } : null;
 };
 
-export async function runSalesActivityTableTool(args: Record<string, unknown>, context?: { identity?: string; signal?: AbortSignal; role?: PortalRole }): Promise<AiToolResult> {
+export { inactiveCustomerRows, type ClientActivityRow };
+
+async function fetchClientActivity(): Promise<ClientActivityRow[]> {
+  const { data, error } = await createServiceSupabase()
+    .from("mart_sales_client_activity_scoped")
+    .select("customer_name,customer_code,last_activity_at,last_invoice_at,invoice_count,salesperson")
+    .limit(5000);
+  if (error) throw new Error("SALES_CLIENTS_UNAVAILABLE");
+  return (data ?? []) as ClientActivityRow[];
+}
+
+export async function runSalesActivityTableTool(args: Record<string, unknown>, context?: { identity?: string; signal?: AbortSignal; role?: PortalRole }, loadClients: () => Promise<ClientActivityRow[]> = fetchClientActivity): Promise<AiToolResult> {
   const name = "build_sales_activity_table";
   if (!context?.identity) throw new Error("AI_TABLE_OWNER_REQUIRED");
+  if (args.mode === "inactive_customers") {
+    if (context.role !== "admin") return { name, data: { error: "SALES_TEAM_SCOPE_MISSING", hint: "This account has no sales team view; say so in one line." }, rowCount: 0, sources: [] };
+    const days = clampInactiveDays(args.days);
+    const today = israelDate();
+    const rows = inactiveCustomerRows(await loadClients(), days, today);
+    return {
+      name,
+      data: { mode: "inactive_customers", days, since: addDaysIso(today, -(days - 1)), rows, inactiveCustomers: rows.length, neverTouched: rows.filter((row) => !row.last_activity_at).length, note: "The user sees these customers as a table. Headline = how many BINA customers had no recorded activity in the window and how many were never touched; never list the customers in text. Recorded Gestelit sales activity only; BINA contact history is not connected." },
+      rowCount: rows.length,
+      sources: ["mart_sales_client_activity"],
+      freshness: null,
+    };
+  }
   const { mode, plan } = salesActivityPlan(args);
   const range = boardRange(args);
   if (mode === "by_salesperson" && context.role === "admin" && range && !args.customer && !args.salesperson && !args.event_type) {
@@ -98,7 +125,8 @@ export const salesActivityTableTool: AiToolExtension = {
     description: [
       "Sales activity of the whole sales team (recorded in Gestelit) as a table with an Excel file. mode:",
       "by_salesperson = the team board per salesperson (activities, calls, meetings, emails, meetings set, quotes, won/lost, win %, invoiced, overdue follow-ups; the same numbers as the sales team board for the same days; default the last 30 days including today);",
-      "by_salesperson_type = per salesperson × activity type; by_customer = per customer; list = the activity rows (up to 200, newest first).",
+      "by_salesperson_type = per salesperson × activity type; by_customer = per customer WITH activity; list = the activity rows (up to 200, newest first);",
+      "inactive_customers = BINA customers WITHOUT any recorded activity in the last `days` days (default 60), never touched first: use it for לקוחות בלי פעילות / לא קיבלו פעילות / רדומים, never by_customer (that lists the active ones).",
       "Filters: from/to (YYYY-MM-DD on the activity date), customer, salesperson, event_type (meeting|call|lead|sale|follow_up|email).",
       "The user sees the rows; state the total and the leader, never list rows.",
     ].join(" "),
@@ -106,6 +134,7 @@ export const salesActivityTableTool: AiToolExtension = {
       type: "object",
       properties: {
         mode: { type: "string", enum: [...SALES_TABLE_MODES] },
+        days: { type: "number", description: "inactive_customers: the quiet window in days (default 60)" },
         from: { type: "string", description: "YYYY-MM-DD" },
         to: { type: "string", description: "YYYY-MM-DD" },
         customer: { type: "string" },

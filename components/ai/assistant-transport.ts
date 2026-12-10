@@ -75,8 +75,9 @@ async function readStream(response: Response, onEvent: (event: AssistantStreamEv
   if (buffer.trim()) handle(buffer);
   if (!final) throw new Error("REQUEST_FAILED");
   const answer: AssistantAnswer = final;
-  // Tables streamed before the answer stay even when the final payload omits them.
-  if (!answer.tables?.length && tables.length) answer.tables = tables;
+  // Tables streamed before the answer stay when the final payload has no tables field (an older server). An empty
+  // list is the server's decision (nothing found: no empty table frame, §4.8) and stands.
+  if (answer.tables === undefined && tables.length) answer.tables = tables;
   return answer;
 }
 
@@ -93,21 +94,33 @@ export async function sendChat({ message, label, sessionId, context, signal, onE
   return withEvidence((await response.json()) as LegacyResponse);
 }
 
-export type HistoryRow = { id: string; label: string; screen?: string | null; startedAt?: string | null; hasTable?: boolean };
+export type HistoryRow = { id: string; label: string; screen?: string | null; startedAt?: string | null; hasTable?: boolean; tableUrl?: string | null };
+export type HistoryPage = { rows: HistoryRow[]; next: string | null };
 
-export async function loadHistory(signal?: AbortSignal): Promise<HistoryRow[]> {
-  const response = await fetch("/api/admin/ai/sessions", { credentials: "include", signal, cache: "no-store" });
+/** One page of the history (30 conversations, newest first); `before` = the previous page's `next`. */
+export async function loadHistoryPage(before?: string | null, signal?: AbortSignal): Promise<HistoryPage> {
+  const url = before ? `/api/admin/ai/sessions?before=${encodeURIComponent(before)}` : "/api/admin/ai/sessions";
+  const response = await fetch(url, { credentials: "include", signal, cache: "no-store" });
   if (!response.ok) throw new Error(await errorCode(response));
   const data = (await response.json()) as {
-    sessions?: Array<{ id: string; started_at: string; metadata?: { title?: string; context?: { routeLabel?: string; screen?: string } ; has_table?: boolean } }>;
+    sessions?: Array<{ id: string; started_at: string; table_url?: string | null; metadata?: { title?: string; context?: { routeLabel?: string; screen?: string } ; has_table?: boolean } }>;
+    next?: string | null;
   };
-  return (data.sessions ?? []).map((session) => ({
-    id: session.id,
-    label: session.metadata?.title ?? "שיחה",
-    screen: session.metadata?.context?.screen ?? session.metadata?.context?.routeLabel ?? null,
-    startedAt: session.started_at,
-    hasTable: Boolean(session.metadata?.has_table),
-  }));
+  return {
+    rows: (data.sessions ?? []).map((session) => ({
+      id: session.id,
+      label: session.metadata?.title ?? "שיחה",
+      screen: session.metadata?.context?.screen ?? session.metadata?.context?.routeLabel ?? null,
+      startedAt: session.started_at,
+      hasTable: Boolean(session.metadata?.has_table),
+      tableUrl: typeof session.table_url === "string" ? session.table_url : null,
+    })),
+    next: typeof data.next === "string" ? data.next : null,
+  };
+}
+
+export async function loadHistory(signal?: AbortSignal): Promise<HistoryRow[]> {
+  return (await loadHistoryPage(null, signal)).rows;
 }
 
 export async function loadConversation(id: string, signal?: AbortSignal): Promise<AssistantConversation> {

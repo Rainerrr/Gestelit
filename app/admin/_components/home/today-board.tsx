@@ -17,7 +17,7 @@ import { AskChip } from "@/components/ai/ask-chip";
 import { usePortal } from "@/contexts/PortalContext";
 import { useNotification } from "@/contexts/NotificationContext";
 import { canAccessHrRole } from "@/lib/auth/hr-access";
-import { chipsForScreen } from "@/lib/ai/screen-registry";
+import { headerChipsForScreen } from "@/lib/ai/screen-registry";
 import { nudgeForScreen } from "@/lib/ai/nudges";
 import { israelDate } from "@/lib/manufacturing/overview";
 import { xlsxFilename } from "@/lib/export/xlsx-filename";
@@ -306,10 +306,13 @@ export function TodayBoard() {
   // The "מה השתנה מאתמול" chip is dropped here: the section of the same name sits right under the chips (search and
   // the dock still offer it).
   const nudge = role ? nudgeForScreen("today", { role, counts }) : null;
+  // §4.2: the header row is the nudge plus at most ONE ✦ chip; the others are in the dock's empty state.
   const chips = role
-    ? chipsForScreen("today", { role, counts, filters: {} }).filter(
-        (chip) => chip.kind !== "export" && chip.id !== "since-yesterday" && !(chip.id === "sales-month" && salesHidden),
-      )
+    ? headerChipsForScreen("today", { role, counts, filters: {} }, {
+        nudge: Boolean(nudge),
+        // The nudge already asks "why are the late jobs late": the one chip asks something else.
+        exclude: (chip) => chip.id === "since-yesterday" || (chip.id === "late-why" && Boolean(nudge)) || (chip.id === "sales-month" && salesHidden),
+      })
     : [];
   const changesToggle = (
     <button

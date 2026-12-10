@@ -91,7 +91,7 @@ export const AssistantComposer = forwardRef<ComposerHandle, {
         submit();
       }}
     >
-      {large && mic ? <div className="flex flex-col items-center gap-1 pb-1">{mic}<span className="text-[12px] text-muted-foreground">{dictation.listening ? MIC_COPY.recording : MIC_COPY.idle}</span></div> : null}
+      {large && mic ? <div className="flex flex-col items-center gap-1 pb-1">{mic}<span className="text-[12px] text-muted-foreground">{/* The big mic is right above: the caption is words only, never a second 🎙. */}{dictation.listening ? MIC_COPY.recording : MIC_COPY.idle.replace(/^🎙\s*/, "")}</span></div> : null}
       <div className="flex items-end gap-2 rounded-lg border bg-card p-1.5 focus-within:ring-2 focus-within:ring-ring">
         {!large ? mic : null}
         <textarea

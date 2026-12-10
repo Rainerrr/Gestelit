@@ -26,6 +26,11 @@ export type TablePreview = {
    * row has the same value it adds nothing the headline does not already say and keeps its declared place.
    */
   varied?: string[];
+  /**
+   * Columns that always show next to the identity, whatever the width (the row's identity parts and the asked
+   * measure: date · supplier · item · amount on purchase lines). Text cells truncate to make room.
+   */
+  keep?: string[];
 };
 
 export type PreviewTable = AiTableArtifact & { preview?: TablePreview | null };
@@ -46,11 +51,26 @@ const KIND_PREVIEW: Record<string, TablePreview> = {
   supplier_summary: { columns: ["line_amount", "invoice_count"], sort: [{ key: "line_amount", dir: "desc" }] },
   // Lamination / paper lines: date · item · amount · invoice no. When the lines come from 2+ suppliers ("which
   // supplier?"), the supplier takes the place right after the amount.
-  purchase_lines: { identity: "invoice_at", columns: ["item_name", "line_amount", "invoice_no", "supplier", "quantity", "unit_price"], varied: ["supplier"] },
-  purchase_summary: { columns: ["line_amount", "amount", "item_name", "year", "quantity", "finish", "size", "supplier_name"] },
+  // Lamination / paper lines (§4.5 mock: date | supplier | item | qty | unit price | sum): the row is told apart by
+  // date, supplier and item, and the asked figure is the amount; these always show, quantity and price when room.
+  // Quantity is part of the line's answer (how much at what amount); text cells narrow to make room (fitColumns).
+  purchase_lines: { identity: "invoice_at", columns: ["supplier", "item_name", "quantity", "line_amount", "unit_price", "invoice_no"], keep: ["supplier", "item_name", "quantity", "line_amount"] },
+  // Grouped purchases ("לפי פריט, מידה וספק"): the group's parts that differ between rows, the amount, the quantity and
+  // the weighted price; a part with no value on any row (no size in the item text) adds nothing.
+  purchase_summary: {
+    columns: ["line_amount", "amount", "quantity", "avg_price", "item_name", "year", "finish", "size", "width", "thickness", "grammage", "supplier_name"],
+    varied: ["supplier_name", "width", "thickness", "grammage", "size", "year"],
+    keep: ["line_amount", "quantity"],
+  },
   jobs: { identity: "job_number", columns: ["days_late", "due_date", "current_station", "customer_name", "route_position"], sort: [{ key: "days_late", dir: "desc" }, { key: "due_date", dir: "asc" }] },
   work_orders_risk: { identity: "work_order_id", columns: ["days_late", "overdue_days", "due_date", "due_at", "customer_name"] },
-  release_candidates: { identity: "work_order_id", columns: ["due_at", "customer_name", "status_text", "title"], sort: [{ key: "due_at", dir: "asc" }] },
+  // Landed cost comparison: the per-ton figure (estimate and final) is the question; the file holds the rest.
+  landed_costs: { identity: "reference", columns: ["estimated.per_ton_ils", "final.per_ton_ils", "total_tons", "estimated.total_ils", "final.total_ils"], keep: ["estimated.per_ton_ils", "final.per_ton_ils"] },
+  weekly_compare: { identity: "metric", columns: ["w0", "w1", "diff"], keep: ["w0", "w1", "diff"] },
+  weekly_incoming: { identity: "work_order_id", columns: ["prepare", "material_state", "due_at", "customer_name"], keep: ["prepare", "material_state"] },
+  sales_inactive: { identity: "customer_name", columns: ["last_activity_at", "days_since_activity", "salesperson"], keep: ["last_activity_at"] },
+  material_readiness: { identity: "work_order_id", columns: ["material_state", "short_or_unknown_item_count", "purchase_requested_item_count"], keep: ["material_state"] },
+  release_candidates: { identity: "work_order_id", columns: ["due_at", "customer_name", "release_state", "title"], keep: ["release_state"], sort: [{ key: "due_at", dir: "asc" }] },
   floor_reports: { columns: ["downtime_minutes", "scrap", "scrap_pct", "good"] },
   job_time: { identity: "job_number", columns: ["net_share", "gross_hours", "net_hours", "station_list"] },
   sales_activity: { columns: ["activities", "invoiced_amount", "quote_sent", "won", "overdue"], sort: [{ key: "activities", dir: "desc" }] },
@@ -96,8 +116,11 @@ const normalizeText = (text: string) => text.replace(/\([^)]*\)/g, " ").replace(
 /** Does the question name this column? Its whole label, without units ("מהתקן", "ימי איחור", "סכום"). */
 export function questionNames(column: AiTableColumn, question?: string | null) {
   if (!question) return false;
-  const label = normalizeText(column.label);
-  return label.length >= 3 && normalizeText(question).includes(label);
+  const asked = normalizeText(question);
+  // "הערכה · עלות לטון (₪)" is named by "עלות לטון": the label's own last part counts too.
+  // "רוחב/מידה" is named by "מידה" ("לפי פריט, מידה וספק"): each part of a slashed label counts on its own.
+  const parts = [column.label, column.label.split(" · ").at(-1) ?? "", ...column.label.split("/")].map(normalizeText);
+  return parts.some((label) => label.length >= 3 && asked.includes(label));
 }
 
 /** How much a column matters in a narrow preview (higher = kept first). 0 = only when it tells rows apart. */
@@ -149,6 +172,19 @@ function disambiguator(columns: AiTableColumn[], rows: Array<Record<string, AiTa
 const repeats = (rows: Array<Record<string, AiTableCell>>, a: AiTableColumn, b: AiTableColumn) =>
   rows.length > 0 && rows.every((row) => cellKey(row[a.key]) === cellKey(row[b.key]));
 
+const CURRENCY_SUFFIX = /\s*\((?:₪|\$|€|£|ש״ח|ILS|USD|EUR|GBP)\)\s*$/;
+
+/** Money columns that are one measure split by currency ("סכום (₪)", "סכום ($)"): all of them, or none. */
+export function currencySplitColumns(columns: AiTableColumn[]): number[] {
+  const groups = new Map<string, number[]>();
+  columns.forEach((column, index) => {
+    if (column.type !== "money" || !CURRENCY_SUFFIX.test(column.label)) return;
+    const base = column.label.replace(CURRENCY_SUFFIX, "");
+    groups.set(base, [...(groups.get(base) ?? []), index]);
+  });
+  return [...groups.values()].filter((indexes) => indexes.length >= 2).flat();
+}
+
 export type FitInput = {
   table: PreviewTable;
   width: number;
@@ -193,8 +229,24 @@ export function chooseColumns({ table, width, widths, question, sample }: FitInp
 
   const keep: number[] = [identity];
   let used = widths[identity];
+  const hasValue = (index: number) => sample.length === 0 || sample.some((row) => cellKey(row[columns[index].key]) !== "");
+  // Always shown: the declared identity parts and measure, every column the question names, and the measure split by
+  // currency ("סכום (₪)" and "סכום ($)": a supplier paid in dollars is invisible without its column). A column with no
+  // value on any preview row is never forced in (a size the item texts do not carry).
+  const mandatory = [
+    ...(preview.keep ?? []).map((ref) => findColumn(columns, ref)),
+    ...columns.map((column, index) => (questionNames(column, question) ? index : -1)),
+    ...currencySplitColumns(columns),
+  ].filter((index, at, list) => index >= 0 && index !== identity && list.indexOf(index) === at && hasValue(index));
+  for (const index of mandatory) {
+    keep.push(index);
+    used += widths[index];
+  }
   for (const candidate of ranked) {
+    if (keep.includes(candidate.index)) continue;
     const column = columns[candidate.index];
+    // An empty column (no value on any preview row) never takes room, even when the question names it.
+    if (!hasValue(candidate.index)) continue;
     // A figure that only repeats a kept one on every row ("סכום" = "יתרה פתוחה") adds nothing.
     if (keep.some((index) => isNumericColumn(columns[index]) && repeats(sample, columns[index], column))) continue;
     // A text column with the same value on every row ("נייר אופסט 80 גרם" on all the lines of that item) only
@@ -223,7 +275,7 @@ export function chooseColumns({ table, width, widths, question, sample }: FitInp
       let at = -1;
       for (let i = keep.length - 1; i >= 2; i -= 1) {
         const column = columns[keep[i]];
-        if (isNumericColumn(column) && column.type !== "id") {
+        if (isNumericColumn(column) && column.type !== "id" && !mandatory.includes(keep[i])) {
           at = i;
           break;
         }

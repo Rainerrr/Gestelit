@@ -37,6 +37,36 @@ const filterHref = (action: Extract<AnswerAction, { kind: "filter_page" }>) => {
 
 const FOLD_LINES = 8;
 
+/**
+ * "נשמר בזיכרון: "…" · ביטול" (§4.5): the undo restores the memory page as it was before this answer (or deletes the
+ * page the answer created), through the same routes as "מה העוזר זוכר".
+ */
+function MemoryUndo({ action }: { action: Extract<AnswerAction, { kind: "memory_undo" }> }) {
+  const [state, setState] = useState<"idle" | "working" | "done" | "failed">("idle");
+  const handleUndo = async () => {
+    if (state === "working" || state === "done") return;
+    setState("working");
+    try {
+      const url = `/api/account/memory/${encodeURIComponent(action.pageId)}`;
+      const response = action.created || !action.previousBody
+        ? await fetch(url, { method: "DELETE", credentials: "include" })
+        : await fetch(url, { method: "PATCH", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ body: action.previousBody }) });
+      setState(response.ok ? "done" : "failed");
+    } catch {
+      setState("failed");
+    }
+  };
+  if (state === "done") return <span className="text-[13px] font-normal text-muted-foreground"> · בוטל</span>;
+  return (
+    <>
+      {" · "}
+      <button type="button" onClick={() => void handleUndo()} disabled={state === "working"} className={cn("text-[13px] font-normal text-primary hover:underline disabled:opacity-50", tokens.focusRing)}>
+        {state === "failed" ? "לא בוטל · נסו שוב" : "ביטול"}
+      </button>
+    </>
+  );
+}
+
 const normalize = (text: string) => text.replace(/[\s.,:;!?"'״׳·›✦()-]+/g, " ").trim().toLocaleLowerCase("he");
 
 /**
@@ -132,11 +162,15 @@ export function AssistantAnswerView({ answer, stages, question, onAsk, disabled,
     ...(answer.sources ?? []).map((source) => aiSourceLabel(source)),
   ]));
   const freshness = hebrewTimestamp(answer.freshness);
+  const memoryUndo = answer.actions?.find((action): action is Extract<AnswerAction, { kind: "memory_undo" }> => action.kind === "memory_undo") ?? null;
+  // The undo sits on the line that says what was saved: the headline, else the note.
+  const undoInHeadline = Boolean(memoryUndo && answer.headline?.startsWith("נשמר בזיכרון"));
+  const undoNote = memoryUndo && !undoInHeadline ? notes.findIndex((note) => note.startsWith("נשמר בזיכרון")) : -1;
 
   return (
     <div className={cn("min-w-0 space-y-3", className)}>
       <StagesSummary stages={stages} />
-      {answer.headline ? <p className="text-[15px] font-semibold leading-6 num"><BidiText text={shekelSign(answer.headline)} /></p> : null}
+      {answer.headline ? <p className="text-[15px] font-semibold leading-6 num"><BidiText text={shekelSign(answer.headline)} />{undoInHeadline && memoryUndo ? <MemoryUndo action={memoryUndo} /> : null}</p> : null}
       {/* Rows first: the table renders before any prose (A3). */}
       <AiTableArtifacts tables={answer.tables} question={question} />
       {shownText ? (
@@ -147,7 +181,7 @@ export function AssistantAnswerView({ answer, stages, question, onAsk, disabled,
       ) : null}
       {notes.length ? (
         <ul className="list-disc space-y-1 ps-5 text-[13px] leading-5 marker:text-ink-3">
-          {notes.map((note, index) => <li key={index}><BidiText text={note} /></li>)}
+          {notes.map((note, index) => <li key={index}><BidiText text={note} />{index === undoNote && memoryUndo ? <MemoryUndo action={memoryUndo} /> : null}</li>)}
         </ul>
       ) : null}
       {caveat ? <p className="text-[12px] text-muted-foreground"><BidiText text={caveat} /></p> : null}
@@ -161,9 +195,10 @@ export function AssistantAnswerView({ answer, stages, question, onAsk, disabled,
           ))}
         </div>
       ) : null}
-      {answer.actions?.length ? (
+      {answer.actions?.some((action) => action.kind !== "memory_undo") ? (
         <div className="flex flex-wrap gap-2">
           {answer.actions.map((action, index) => {
+            if (action.kind === "memory_undo") return null;
             if (action.kind === "save_report") {
               if (!onSaveReport) return null;
               const state = saveState[action.tableId];

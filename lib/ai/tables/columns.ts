@@ -7,7 +7,8 @@ import type { AiTableCell, AiTableColumn, AiTableColumnType } from "@/lib/ai/tab
  * Excel. Internal columns (ids, hashes, sync stamps, scores) are dropped. Client-safe: no server imports.
  */
 
-type FieldDef = { label: string; type?: AiTableColumnType; sum?: boolean; labels?: Record<string, string> };
+/** `currency`: the column is always in this currency whatever the row's own currency (landed cost is in ₪). */
+type FieldDef = { label: string; type?: AiTableColumnType; sum?: boolean; labels?: Record<string, string>; currency?: string };
 
 export const ENUM_LABELS: Record<string, Record<string, string>> = {
   kind: { customer_invoice: "חשבונית לקוח", supplier_invoice: "חשבונית ספק", debt: "חוב ספק" },
@@ -19,9 +20,10 @@ export const ENUM_LABELS: Record<string, Record<string, string>> = {
   flow_type: { purchase_request: "בקשת רכש", goods_receipt: "תעודת קליטה" },
   delivery_state: { returned_or_received: "התקבלה", sent_open: "נשלחה, פתוחה", draft_or_unknown: "טיוטה / לא ידוע" },
   supplier_role: { raw_material: "ספק חומר גלם", subcontractor: "קבלן משנה", import_forwarder: "שילוח ויבוא", other: "אחר", unassigned: "לא מסווג" },
-  material_state: { short_or_unknown: "חסר / לא ידוע", purchase_requested: "הוזמן ברכש", ready: "מוכן" },
+  material_state: { short_or_unknown: "לא מאושר במלאי", purchase_requested: "הוזמן ברכש", ready: "מוכן" },
   event_type: { meeting: "פגישה", call: "שיחה", lead: "ליד", sale: "מכירה", follow_up: "פולואפ", email: "מייל" },
-  status: { new: "חדש", open: "פתוח", follow_up: "צריך לחזור", won: "נסגר", lost: "לא נסגר", done: "בוצע", known: "ידועה", solved: "טופלה", approved: "אושר" },
+  status: { new: "חדש", open: "פתוח", follow_up: "צריך לחזור", won: "נסגר", lost: "לא נסגר", done: "בוצע", known: "ידועה", solved: "טופלה", approved: "אושר", estimated: "הערכה", final: "סופי", draft: "טיוטה", closed: "סגור", cancelled: "בוטל" },
+  prepare: { prepare: "להכין", skip_sent: "נשלחה", skip_cancelled: "בוטלה", skip_closed: "סגורה" },
   type: { malfunction: "תקלה", general: "כללי", scrap: "פסולים" },
 };
 
@@ -123,8 +125,8 @@ export const FIELD_DEFS: Record<string, FieldDef> = {
   estimated_revenue: { label: "הכנסה משוערת", type: "money", sum: true },
   actual_revenue: { label: "הכנסה בפועל", type: "money", sum: true },
   labour_cost: { label: "עלות עבודה", type: "money", sum: true },
-  total_ils: { label: "עלות כוללת", type: "money", sum: true },
-  per_ton_ils: { label: "עלות לטון", type: "unit_price" },
+  total_ils: { label: "עלות כוללת (₪)", type: "money", sum: true, currency: "ILS" },
+  per_ton_ils: { label: "עלות לטון (₪)", type: "money", currency: "ILS" },
   avg_price: { label: "מחיר ממוצע משוקלל", type: "unit_price" },
   latest_price: { label: "מחיר אחרון", type: "unit_price" },
   weighted_unit_price: { label: "מחיר ממוצע משוקלל", type: "unit_price" },
@@ -169,6 +171,22 @@ export const FIELD_DEFS: Record<string, FieldDef> = {
   idle_hours: { label: "לא מנוצל (ש׳)", type: "hours", sum: true },
   deviation_hours: { label: "חריגה (ש׳)", type: "hours" },
   downtime_minutes: { label: "השבתה (דק׳)", type: "integer", sum: true },
+  // material readiness (mart_bina_material_readiness)
+  required_item_count: { label: "פריטים נדרשים", type: "integer" },
+  ready_item_count: { label: "פריטים מוכנים", type: "integer" },
+  purchase_requested_item_count: { label: "בבקשת רכש", type: "integer" },
+  short_or_unknown_item_count: { label: "חסרים / לא ידוע", type: "integer" },
+  required_quantity: { label: "כמות נדרשת", type: "decimal" },
+  matched_stock_quantity: { label: "במלאי", type: "decimal" },
+  open_purchase_quantity: { label: "ברכש פתוח", type: "decimal" },
+  trust_note: { label: "הערה" },
+  prepare: { label: "הכנה", labels: ENUM_LABELS.prepare },
+  // sales inactivity
+  last_activity_at: { label: "פעילות אחרונה", type: "date" },
+  days_since_activity: { label: "ימים בלי פעילות", type: "integer" },
+  activity_count: { label: "פעילויות", type: "integer" },
+  invoice_revenue: { label: "מכירות (₪)", type: "money", currency: "ILS" },
+  customer_group: { label: "קבוצת לקוח" },
 };
 
 /** Fields that never become a column: internal keys, hashes, scores, sync stamps. */
@@ -230,9 +248,12 @@ export function inferColumns(rows: Array<Record<string, unknown>>, preferred: st
     const label = knownLabel(key, labels)!;
     const sample = rows.find((row) => row[key] !== null && row[key] !== undefined)?.[key];
     const type: AiTableColumnType = def?.type ?? (typeof sample === "number" ? "decimal" : looksDate(sample) ? "date" : "text");
-    return { key, label, type, ...(def?.sum ? { sum: true } : {}) };
+    return { key, label, type, ...(def?.sum ? { sum: true } : {}), ...(def?.currency ? { currency: def.currency, fixedCurrency: true } : {}) };
   });
 }
+
+/** Raw English enum words a tool may return in any status-like field: a reader never sees them (§3.7). */
+const COMMON_ENUMS: Record<string, string> = { ...ENUM_LABELS.status, short_or_unknown: "לא מאושר במלאי", purchase_requested: "הוזמן ברכש", ready: "מוכן", unknown: "לא ידוע", pending: "ממתין", active: "פעיל", inactive: "לא פעיל" };
 
 /** A cell for the browser and Excel: enums translated, booleans in words, unknown stays null (never 0). */
 export function normalizeCell(key: string, value: unknown): AiTableCell {
@@ -240,6 +261,7 @@ export function normalizeCell(key: string, value: unknown): AiTableCell {
   const tail = key.split(".").at(-1) ?? key;
   const labels = FIELD_DEFS[tail]?.labels ?? ENUM_LABELS[tail];
   if (typeof value === "string" && labels?.[value]) return labels[value];
+  if (typeof value === "string" && /^[a-z]+(?:_[a-z]+)*$/.test(value) && COMMON_ENUMS[value]) return COMMON_ENUMS[value];
   if (typeof value === "boolean") return value ? "כן" : "לא";
   if (typeof value === "number") return Number.isFinite(value) ? value : null;
   // A BINA stage by its name only: "3 . גרפיקה" → "גרפיקה" (same as display.binaStatus on the screens).
@@ -273,7 +295,7 @@ export function computeTotals(rows: Array<Record<string, AiTableCell>>, columns:
   let any = false;
   for (const column of columns) {
     if (!column.sum || !isNumericType(column.type)) continue;
-    if ((column.type === "money" || column.type === "unit_price") && options.currency === "mixed") continue;
+    if ((column.type === "money" || column.type === "unit_price") && options.currency === "mixed" && !column.fixedCurrency) continue;
     if ((column.type === "decimal" || column.type === "number") && column.key === "quantity" && options.unit === "mixed") continue;
     let sum = 0;
     let seen = false;
@@ -301,7 +323,8 @@ export function toXlsxColumns(columns: AiTableColumn[], options: { currency?: st
   const currencyKey = columns.some((column) => column.key === "currency") ? "currency" : null;
   return columns.map((column) => {
     const money = column.type === "money" || column.type === "unit_price";
-    const mixedMoney = money && options.currency === "mixed";
+    // A column with its own currency (landed cost in ₪) never follows the rows' currency.
+    const mixedMoney = money && options.currency === "mixed" && !column.fixedCurrency;
     const perRow = mixedMoney && currencyKey !== null;
     const mixedUnit = column.key === "quantity" && options.unit === "mixed";
     const type = column.key === "year" ? undefined : mixedMoney && !perRow ? "decimal" : column.type;

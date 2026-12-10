@@ -13,6 +13,7 @@ import { createAiSession, logAiMessage, logAiSecurityEvent, logAiToolCall, logAi
 import { saveTableExport } from "@/lib/ai/tables/store";
 import { boardRangeFromPlan, buildSalesActivitySpec, fromQueryResult, lastDays, runSalesActivityTable, salesActivityArtifact, SALES_TABLE_ROW_LIMIT, type SalesActivityTableSpec } from "@/lib/ai/tables/sales-activity-table";
 import type { AiTableArtifact } from "@/lib/ai/tables/types";
+import { DEFAULT_INACTIVE_DAYS, inactiveHeadline, inactivityDaysFromQuestion, isInactivityPlan, type InactiveCustomerRow } from "@/lib/ai/tables/sales-inactive";
 
 const SALES_CHAT_FORMAT: OpenAI.Responses.ResponseTextConfig["format"] = {
   type: "json_schema",
@@ -271,6 +272,7 @@ export async function runSalesChat(input: {
       "OUT-OF-SCOPE CUSTOMERS: when a customer or job is not among this viewer's assigned customers, say so without revealing any of its data, and tell the user to ask the customer's account manager or the sales manager.",
       `PERIODS: today is ${last30.to}. ב-30 הימים האחרונים / חודש אחרון = event_at gte ${last30.from} and lte ${last30.to} (the team board's חודש, today included); השבוע / 7 ימים = gte ${last7.from}. Use exactly these bounds so the numbers equal the board.`,
       "PER-SALESPERSON TABLES: activity per salesperson (טבלת פעילות לפי איש מכירות, מי עשה כמה) in team scope = query_sales_activity with groupBy [salesperson], measures [{op: count}] and only event_at filters for the period. The app then shows the team board per rep (calls, meetings, emails, outcomes, invoices) as a table with Excel under the answer. Never type the reps or their numbers as a list; say the total and who leads in one or two sentences.",
+      "INACTIVE CUSTOMERS: for customers without activity (לקוחות שלא קיבלו פעילות N יום, בלי פעילות, רדומים) query_sales_business dataset sales_customers with last_human_contact_at is_null, then lt the cutoff day. The app shows those customers as a table (customer, last activity, days, account manager) with Excel under the answer and writes the headline itself. Never type the customers as a list or bullets; add at most two short sentences: who holds most of them and one practical next step.",
       "TABLE CLAIMS: never write that a table, a file or an Excel download is attached or can be downloaded; the app shows one under the answer only when a query returned rows.",
       "ACTIVITY REPORTS: a request like דוח / מה רשמתי / מה דיברנו / מה עשיתי מול לקוח X בחודש Y (or a period) is a list of recorded activity. Call query_sales_activity with columns event_at, event_type, customer_name, raw_note, status, next_action_date (add salesperson in team scope), filters customer_name contains X and event_at gte the first day / lte the last day of that period, orderBy event_at desc, limit 200. Say how many entries were found and the main points; when there are more than 4 entries do not list them (the rows are shown as a table under the answer), otherwise give a short dated list (date, type, what was said, next step), newest first. If nothing was found, say that nothing was recorded in Gestelit for that customer and period, and that BINA CRM notes are not connected.",
       "DATA QUESTIONS NEED A QUERY: amounts, sales, invoices, won deals, jobs or shipments for a period (החודש, השבוע, היום) or a customer must be answered from a fresh query_sales_business / query_sales_activity call for exactly that period, never from the multi-month summary. 'כמה מכרתי' = BINA invoices to the viewer's customers (per currency) and deals recorded as won in Gestelit, labelled as two separate figures. Team questions from a manager use the team scope. If a query returns an error, correct the plan and try once more before saying the figure could not be checked.",
@@ -322,6 +324,8 @@ export async function runSalesChat(input: {
   }
 
   const tables: AiTableArtifact[] = [];
+  // §0.2(e)/A3: "אילו לקוחות לא קיבלו פעילות 60 יום" is answered by the table of THOSE customers (never typed rows).
+  let inactiveDays = input.memorySource === "whatsapp" ? null : inactivityDaysFromQuestion(message);
   const queryResults: SalesQueryResult[] = [];
   const queryFailures: string[] = [];
   const failedTools = new Set<string>();
@@ -343,6 +347,7 @@ export async function runSalesChat(input: {
         failedTools.delete(call.name);
         if (audit.sessionId) await bestEffort(() => logAiToolCall({ sessionId: audit.sessionId!, messageId: audit.userMessageId, toolName: call.name, params: plan, rowCount: Array.isArray((result as SalesQueryResult)?.rows) ? (result as SalesQueryResult).rows.length : 0, durationMs: Date.now() - started }));
         // A5: an activity listing also becomes a downloadable table (not on WhatsApp, where nothing can be downloaded).
+        if (call.name === "query_sales_business" && input.memorySource !== "whatsapp" && isInactivityPlan(plan)) inactiveDays ??= DEFAULT_INACTIVE_DAYS;
         if (call.name === "query_sales_activity" && input.memorySource !== "whatsapp" && tables.length < 3) {
           const table = await buildSalesTable(plan, result as SalesQueryResult, { id: input.salesUserId, scope }, input.signal);
           if (table && !tables.some((item) => item.id === table.id)) tables.push(table);
@@ -374,6 +379,15 @@ export async function runSalesChat(input: {
     throw new Error("SALES_AI_INVALID_RESPONSE");
   }
   const answer = validateAnswer(parsed);
+  // One table per answer (§4.5): the inactive customers replace any activity listing read on the way.
+  let headline: string | null = null;
+  if (inactiveDays !== null) {
+    const inactive = await buildInactiveTable(inactiveDays, { id: input.salesUserId, scope }, input.signal);
+    if (inactive) {
+      tables.splice(0, tables.length, ...(inactive.table ? [inactive.table] : []));
+      headline = inactive.headline;
+    }
+  }
   const final = {
     ...answer,
     confidence: summary.analytics.filteredCount === 0 && !queryResults.some((result) => result.scannedRows > 0) && !openFollowUps?.total && !staleQuotes?.length && !memory.used() ? "missing_data" as const : answer.confidence,
@@ -387,6 +401,7 @@ export async function runSalesChat(input: {
     dateFrom,
     dateTo,
     tables,
+    ...(headline ? { headline } : {}),
   };
   if (audit.sessionId)
     await bestEffort(() => logAiMessage({ sessionId: audit.sessionId!, role: "assistant", content: final.answer, metadata: {
@@ -469,6 +484,24 @@ async function buildSalesTable(plan: Record<string, unknown>, result: SalesQuery
     return salesActivityArtifact(table, saved);
   } catch (error) {
     console.warn("SALES_AI_TABLE_FAILED", error instanceof Error ? error.message.slice(0, 80) : "unknown");
+    return null;
+  }
+}
+
+/**
+ * The inactive-customers table for this viewer (their own customers, or the team's for a manager) and its headline.
+ * No rows = no table, only the headline. Never throws: a failed read leaves the model's answer as it is.
+ */
+async function buildInactiveTable(days: number, viewer: { id: string; scope: "personal" | "team" }, signal?: AbortSignal): Promise<{ table: AiTableArtifact | null; headline: string } | null> {
+  try {
+    const spec: SalesActivityTableSpec = { v: 3, inactive: { days }, scope: viewer.scope };
+    const result = await runSalesActivityTable(spec, { id: viewer.id, canViewTeam: viewer.scope === "team" }, signal);
+    const headline = inactiveHeadline(result.rows as InactiveCustomerRow[], days, result.scope);
+    if (!result.rows.length) return { table: null, headline };
+    const saved = await saveTableExport({ ownerUserId: viewer.id, kind: "sales_activity", spec: spec as unknown as Record<string, unknown> });
+    return { table: salesActivityArtifact(result, saved), headline };
+  } catch (error) {
+    console.warn("SALES_AI_INACTIVE_TABLE_FAILED", error instanceof Error ? error.message.slice(0, 80) : "unknown");
     return null;
   }
 }

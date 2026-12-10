@@ -123,3 +123,30 @@ describe("sales chat audit (same tables as the admin orchestrator)", () => {
     expect(mocks.create).not.toHaveBeenCalled();
   });
 });
+
+describe("sales chat: customers without activity (R7, §0.2(e))", () => {
+  const typed = { ...answer, answer: "8 לקוחות לא קיבלו פעילות.\n- גלריה בנמל 261 ימים\n- סטודיו קו ונייר 231 ימים\nרוב הלקוחות אצל רוני כהן." };
+  it("answers with the table of those customers and a deterministic headline, in the viewer's scope", async () => {
+    mocks.query.mockImplementation(async (plan: { dataset: string; filters?: Array<{ op: string }> }) =>
+      plan.dataset !== "sales_customers"
+        ? { rows: [], scannedRows: 0, sourceTruncated: false, outputTruncated: false, freshness: null, source: "x" }
+        : plan.filters?.[0]?.op === "is_null"
+          ? { rows: [{ customer_name: "מרכז הספורט עמק", customer_code: 7203, account_manager: "רוני כהן", last_human_contact_at: null }], scannedRows: 1, sourceTruncated: false, outputTruncated: false, freshness: null, source: "mart_sales_client_dormancy" }
+          : { rows: [{ customer_name: "גלריה בנמל", customer_code: 7205, account_manager: "אבי מזרחי", last_human_contact_at: "2026-03-24T10:00:00Z" }], scannedRows: 1, sourceTruncated: false, outputTruncated: false, freshness: null, source: "mart_sales_client_dormancy" });
+    mocks.create.mockResolvedValue({ id: "r", output: [], output_text: JSON.stringify(typed) });
+    const result = await runSalesChat({ ...input, canViewTeam: true, requestedScope: "team", message: "אילו לקוחות לא קיבלו פעילות 60 יום? טבלה + אקסל" });
+    expect(mocks.query).toHaveBeenCalledWith(expect.objectContaining({ dataset: "sales_customers" }), { id: USER, scope: "team" }, expect.anything());
+    expect(mocks.save).toHaveBeenCalledWith({ ownerUserId: USER, kind: "sales_activity", spec: { v: 3, inactive: { days: 60 }, scope: "team" } });
+    expect(result.tables).toHaveLength(1);
+    expect(result.tables[0]).toMatchObject({ title: "לקוחות בלי פעילות 60 יום", kind: "sales_inactive", totalRows: 2 });
+    expect(result.tables[0].previewRows.map((row) => row.customer_name)).toEqual(["מרכז הספורט עמק", "גלריה בנמל"]);
+    expect(result.headline).toBe("2 לקוחות BINA בלי פעילות מתועדת ב-60 הימים האחרונים, אחד מהם בלי פעילות מתועדת בכלל.");
+    expect(mocks.create.mock.calls[0][0].instructions).toContain("INACTIVE CUSTOMERS");
+  });
+  it("other questions get no inactivity table", async () => {
+    mocks.create.mockResolvedValue({ id: "r", output: [], output_text: JSON.stringify(answer) });
+    const result = await runSalesChat(input);
+    expect(result.tables).toEqual([]);
+    expect(result).not.toHaveProperty("headline");
+  });
+});

@@ -34,6 +34,9 @@ import { BINA_OPERATIONAL_START } from "@/lib/bina/operational-scope";
 import { CUSTOMER_DEBT_CAVEAT_HE } from "@/lib/ai/finance-caveats";
 import { stageLabel } from "@/lib/ai/screen-registry";
 import { hasTableIntent } from "@/lib/ai/tables/registry";
+import { compareAttached, isWeekPair, mergeAttached, type AttachedTable } from "@/lib/ai/tables/attach";
+import { pickTables, sameQueryShape, type TurnTable } from "@/lib/ai/tables/select";
+import { bodyNotesWithTable, emptyResultFollowups, tidyHeadline, tidyNotes } from "@/lib/ai/answer-prose";
 import { AI_TABLE_MAX_ROWS } from "@/lib/ai/tables/types";
 import { navItemsForRole, type NavKey } from "@/lib/nav/app-nav";
 
@@ -42,7 +45,8 @@ export type AiChatEvent =
   | { type: "stage"; tool: string; label: string }
   | { type: "stage_done"; tool: string; rows: number | null }
   | { type: "stage_failed"; tool: string; label: string }
-  | { type: "table"; artifact: AiTableArtifact };
+  /** `tables` = the tables the answer shows so far (one per answer, §4.5): the dock replaces its live list with it. */
+  | { type: "table"; artifact: AiTableArtifact; tables?: AiTableArtifact[] };
 
 export type AiChatRequest = {
   message: string;
@@ -62,7 +66,9 @@ export type AiChatRequest = {
 export type AiAnswerAction =
   | { kind: "open"; entity: "job" | "customer" | "supplier" | "invoice"; id: string; label: string }
   | { kind: "filter_page"; screen: NavKey; params: Record<string, string>; label: string }
-  | { kind: "save_report"; tableId: string };
+  | { kind: "save_report"; tableId: string }
+  /** "נשמר בזיכרון: … · ביטול" (§4.5): restores the page as it was (previousBody) or deletes a page this turn created. */
+  | { kind: "memory_undo"; pageId: string; previousBody: string | null; created: boolean };
 
 export type AiChatResponse = {
   sessionId: string;
@@ -216,7 +222,7 @@ export function composeAnswerText(parts: { headline?: string; body?: string; not
     .trim();
 }
 
-function normalizeAnswer(text: string, fallbackSources: string[], freshness: string | null): NormalizedAnswer {
+function normalizeAnswer(text: string, fallbackSources: string[], freshness: string | null, options: { hasTable?: boolean } = {}): NormalizedAnswer {
   const empty = { notes: [], caveat: null, scope: null, followups: [], rawActions: [], filtersUsed: {}, suggestedNextAction: null, couldNotVerify: [] };
   try {
     const parsed = JSON.parse(text) as Record<string, unknown>;
@@ -235,16 +241,20 @@ function normalizeAnswer(text: string, fallbackSources: string[], freshness: str
         couldNotVerify: Array.isArray(parsed.couldNotVerify) ? (parsed.couldNotVerify as string[]) : [],
       };
     }
-    const headline = clip(parsed.headline, 140);
     const body = clip(parsed.body, 6000);
-    const notes = (Array.isArray(parsed.notes) ? parsed.notes : []).map((note) => clip(note, 400)).filter(Boolean).slice(0, 3);
+    // With a table the answer is always headline → table → notes (A3): a model that put the answer in `body` gets
+    // its first sentence as the headline, typed rows dropped and short prose kept as notes.
+    const firstSentence = body.replace(/\*\*|__/g, "").split("\n").map((line) => line.trim()).find((line) => line && !/^\s*(?:[-*•|]|\d+[.)])/.test(line)) ?? "";
+    const headline = tidyHeadline(clip(parsed.headline, 140) || (options.hasTable ? firstSentence.slice(0, 140) : ""));
+    const modelNotes = (Array.isArray(parsed.notes) ? parsed.notes : []).map((note) => clip(note, 400)).filter(Boolean);
+    const notes = options.hasTable && body ? [...modelNotes, ...bodyNotesWithTable(body, 3 - modelNotes.length).filter((line) => line !== firstSentence)].slice(0, 3) : modelNotes.slice(0, 3);
     const caveat = clip(parsed.caveat, 240) || null;
     const followup = clip(parsed.followup, 120);
-    // A long text answer (a draft, a translation, an explanation) renders as text; the headline leads it.
-    const long = body.length > 0;
+    // A long text answer (a draft, a translation, an explanation) renders as text; the headline leads it. Never with a table.
+    const long = body.length > 0 && !options.hasTable;
     return {
       ...empty,
-      answer: composeAnswerText({ headline, body, notes, caveat }) || headline,
+      answer: composeAnswerText({ headline, body: long ? body : "", notes, caveat }) || headline,
       ...(long ? {} : { headline: headline || undefined }),
       notes: long ? [] : notes,
       caveat,
@@ -365,7 +375,9 @@ function answerShapeRules(role: PortalRole): string[] {
     "Never suggest an Excel limitation. If a tool returns rows, the file exists. Never describe the file's sheets, columns or summaries, and never say a file or table is attached unless a tool result says table.shownToUser.",
     "HEADLINE IS THE FINDING: never open with נבנתה טבלה, הנה, להלן or a caveat; state the figure or the answer (e.g. מכירות 1.12–10.12.2026: 31,953 ₪ מול 72,724 ₪ (−56%)). When a tool gives headlineSuggestion, use it. Never write about yourself (לא הוספתי, לא יכולתי, בדקתי).",
     `LAST PURCHASE: for when / from whom / at what price an item was last bought (מתי קנינו X לאחרונה, ממי, באיזה מחיר, מחיר אחרון), call build_purchase_table with preset custom, search_terms [the item words], no group_by, and date_from three years before today unless the question names a period. Its latestLines are the newest invoice lines: the headline names the supplier, the date, the unit price and the invoice number of latestLines[0] (e.g. אחרון: 18 בנובמבר 2026 מנוי למינציה, 9.46 ₪ ליחידה, חשבונית 3111). Never answer it from get_procurement_analysis, which has no per-line supplier and date.`,
-    "TABLE PREFERENCES: every table already has a totals row and a summary sheet. If the user asks to remember another table preference (default columns, column order), save it with memory_write and say in one line: אשמור, אבל הטבלה עדיין לא תומכת בזה.",
+    "TABLE PREFERENCES: save them on the page עליי with memory_write (append one short line). Every table already has a totals row and a summary sheet: for those, the headline is only נשמר בזיכרון: <the note> (the app adds that tables already do it). For other table preferences (default columns, column order) add one note: הטבלה עדיין לא מחילה את זה אוטומטית. Never contradict yourself in one answer.",
+    "ONE TABLE PER ANSWER: read the one tool whose rows answer the question (this week's incoming jobs → get_bina_weekly_snapshot incomingRows; customers without activity → build_sales_activity_table mode inactive_customers). Do not read a second list of the same things (all release candidates, readiness job by job) unless the user asks for it; the app shows one table.",
+    "EMPTY RESULT: when nothing was found, the headline says what was searched and that nothing was found in that period (e.g. לא נמצאו שורות רכש של שמפניה ורודה מתחילת 2026), with no cause and no table follow-ups; the app offers הרחיבו לשנה.",
   ];
 }
 
@@ -379,6 +391,13 @@ function emit(request: AiChatRequest, event: AiChatEvent) {
 }
 
 const compactDay = (iso: string) => iso.split("-").reverse().map((part, index) => (index < 2 ? String(Number(part)) : part)).join(".");
+
+/** True when the memory the model was given already holds this note (same words, punctuation and dates aside). */
+export function alreadyRemembered(note: string, memoryContext: unknown): boolean {
+  const plain = (text: string) => text.replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const key = plain(note);
+  return key.length >= 3 && typeof memoryContext === "string" && plain(memoryContext).includes(key);
+}
 
 export async function runBinaAiChat(
   request: AiChatRequest,
@@ -458,10 +477,10 @@ export async function runBinaAiChat(
     "For questions about Gestelit manufacturing overview, open local jobs, station routes or the screen queue, call get_gestelit_manufacturing_overview FIRST. It reads the actual application data, unlike BINA ERP tools. Keep saved Gestelit job counts distinct from BINA cache coverage. Do not infer stoppage from absence of active sessions.",
     "The purchasing workspace /purchasing displays SUPPLIER INVOICE LINES (grain חשבונית ספק) from mart_procurement_invoice_lines. For their totals, prices, quantities, or the ambiguous phrase שורות רכש, call get_procurement_analysis FIRST with the explicitly requested dates (or the current screen filters only when the question is about this screen). Its sourceRows is the screen line count. query_analytics dataset purchasing is a DIFFERENT grain: purchase requests (בקשת רכש) and goods-receipt headers (תעודת קליטה), not invoice lines; never substitute its count for invoice or screen totals. Use that dataset only for explicit questions about בקשות רכש or תעודות קליטה and clearly label that grain. If meaning is unclear, explain the distinction or ask.",
     // ── Procurement answer rules (plan 0.5 R1/G5/G7/G10, 1.6, 3.1 R3, 3.2 D, G6). Owner: p3-procurement-ai. ──
-    "PROCUREMENT RANGE: every procurement answer OPENS with the date range actually queried, in Hebrew (the tool's range.label, e.g. 1 בינואר 2026 עד 9 בדצמבר 2026), and says when it is a default (range.note). When the user names a period (מתחילת 2026, השנה, ברבעון האחרון) pass it explicitly as from/to, e.g. מתחילת 2026 = from 2026-01-01 to today. With no period in the question the default is year to date (1 January of the current year to today); the exceptions are get_paper_analysis and build_purchase_table group_by family_year (per-year questions), whose default is five calendar years (the range.note says so), and LAST PURCHASE questions (three years). Never present a range you did not query.",
+    "PROCUREMENT RANGE: the date range actually queried goes in scope_label (e.g. רכש · למינציה · 1.1–9.12.2026); the dock header shows it. Do not open the headline with the range and never write (ברירת מחדל); when the user named no period, one short note may say which period was used (e.g. מתחילת השנה). When the user names a period (מתחילת 2026, השנה, ברבעון האחרון) pass it explicitly as from/to, e.g. מתחילת 2026 = from 2026-01-01 to today. With no period in the question the default is year to date (1 January of the current year to today); the exceptions are get_paper_analysis and build_purchase_table group_by family_year (per-year questions), whose default is five calendar years (the range.note says so), and LAST PURCHASE questions (three years). Never present a range you did not query.",
     "PROCUREMENT COUNTS: report invoice counts only from invoice_count / invoiceCount (distinct supplier invoices). line_count and sourceRows count invoice LINES; write them as שורות, never as חשבוניות, e.g. 12 חשבוניות (19 שורות).",
     "PROCUREMENT COMPARISONS: for an item compared across suppliers (e.g. למינציה מט מנוי לעומת גטר) search by the ITEM, not by the supplier names, and report every supplier in itemSuppliers for that item. List suppliers the user did not name under the heading ספק שלא צוין בשאלה. Compare only rows with the same item, unit and currency.",
-    "PROCUREMENT GRAINS: label the grain of every figure as בקשת רכש, תעודת קליטה or חשבונית ספק. NEVER call requests, receipts or invoices הזמנות, הזמנות רכש or הזמנות ישירות. Purchase orders (הזמנת רכש) are not synced from BINA yet: when asked about orders, say so and offer the closest grain with its label. A goods-receipt header's status text (in item_name of goods_receipt rows) is not an item and not an order type.",
+    "PROCUREMENT GRAINS: invoice lines are the default grain and need no label; name the grain (בקשת רכש, תעודת קליטה) only for requests or receipts, or when the answer mixes grains. Never write (חשבונית ספק) in parentheses. NEVER call requests, receipts or invoices הזמנות, הזמנות רכש or הזמנות ישירות. Purchase orders (הזמנת רכש) are not synced from BINA yet: when asked about orders, say so and offer the closest grain with its label. A goods-receipt header's status text (in item_name of goods_receipt rows) is not an item and not an order type.",
     "PROCUREMENT QUANTITIES: goods-receipt line and purchase-order quantities are not available yet. Use invoice-line quantity only where the unit is recorded and identical, labelled חשבונית ספק. When units are blank or quantity is missing, say אי אפשר לקבוע כמות מהנתונים הנוכחיים and give the gap with numbers (unknown_quantity_lines, coverage.unknownUnitLines, or get_procurement_data_check). Never invent a quantity or a unit, and never treat a line count as a quantity.",
     "PROCUREMENT DATA CHECK: for questions about missing data, data quality, coverage or בדיקת נתוני רכש, call get_procurement_data_check and report per grain with numbers (rows, date range, missing %, recent-window sample). not_mapped means the BINA column is not identified yet; not_synced means no data at all.",
     "SUPPLIER ROLES: supplier_role is a manual classification. ספקי גלילים / חומר גלם = raw_material; עבודות למינציה / קבלני משנה / עבודות חוץ = subcontractor; שילוח ויבוא = import_forwarder. Filter with supplier_role when the question is about a kind of supplier. A supplier without a role is לא מסווג; never infer a role from the supplier name.",
@@ -550,7 +569,40 @@ export async function runBinaAiChat(
   });
 
   const toolCalls: AiChatResponse["toolCalls"] = [];
-  const tables: AiTableArtifact[] = [];
+  // Every table built this turn; the answer shows the one that answers the question (pickTables, §4.5).
+  const turnTables: TurnTable[] = [];
+  const question = `${request.message} ${label ?? ""}`;
+  const emitTables = (latest: AiTableArtifact) => {
+    const shown = pickTables(turnTables, question).map((entry) => entry.artifact);
+    // Rows first (A3): the table reaches the browser before the model writes a word.
+    emit(request, { type: "table", artifact: shown.includes(latest) ? latest : shown[0] ?? latest, tables: shown });
+  };
+  const addTable = async (artifact: AiTableArtifact, attached?: AttachedTable) => {
+    if (turnTables.some((entry) => entry.artifact.id === artifact.id)) return;
+    // The same list read again for another entity (readiness of the next job): one merged table.
+    const same = attached ? turnTables.findIndex((entry) => entry.attached && sameQueryShape(entry.attached, attached)) : -1;
+    if (same >= 0) {
+      const merged = await mergeAttached(turnTables[same].attached!, attached!, request.identity);
+      if (merged) {
+        turnTables[same] = { ...turnTables[same], artifact: merged.artifact, attached: merged.attached };
+        emitTables(merged.artifact);
+        return;
+      }
+    }
+    // Two weeks read for "השבוע מול שבוע שעבר": one comparison table instead of two week lists.
+    const week = attached ? turnTables.findIndex((entry) => entry.attached && isWeekPair(entry.attached, attached)) : -1;
+    if (week >= 0) {
+      const compared = await compareAttached(turnTables[week].attached!, attached!, request.identity);
+      if (compared) {
+        turnTables[week] = { ...turnTables[week], artifact: compared.artifact, attached: compared.attached };
+        emitTables(compared.artifact);
+        return;
+      }
+    }
+    if (turnTables.length >= 8) return;
+    turnTables.push({ artifact, attached, order: turnTables.length });
+    emitTables(artifact);
+  };
   const sources = new Set<string>();
   const citations: AiToolCitation[] = [];
   const queryWarnings = new Set<string>();
@@ -595,13 +647,9 @@ export async function runBinaAiChat(
           request.signal!,
         );
         // The table artifact goes to the browser only; the model sees the tool's summary.
-        const { table, ...modelResult } = result;
+        const { table, attached, ...modelResult } = result;
         emit(request, { type: "stage_done", tool: call.name, rows: Number.isFinite(result.rowCount) ? result.rowCount : null });
-        if (table && tables.length < 5 && !tables.some((item) => item.id === table.id)) {
-          tables.push(table);
-          // Rows first (A3): the table reaches the browser before the model writes a word.
-          emit(request, { type: "table", artifact: table });
-        }
+        if (table) await addTable(table, attached);
         if (
           call.name === "query_analytics" &&
           result.data &&
@@ -718,8 +766,12 @@ export async function runBinaAiChat(
   // changed the user's memory did use evidence: cite it and do not mark it missing data.
   const memoryUsed = memory.used();
   if (memoryUsed) sources.add(MEMORY_SOURCE);
+  const allTables = pickTables(turnTables, question).map((entry) => entry.artifact);
+  // §4.8 "No rows": an empty table is not shown (the headline says nothing was found); its templates go too.
+  const tables = allTables.filter((table) => table.totalRows > 0);
+  const emptyResult = !tables.length && toolCalls.length > 0 && !toolCalls.some((call) => call.rowCount > 0);
   const guarded = applyProcurementAnswerGuards(
-    normalizeAnswer(extractText(currentResponse), Array.from(sources), freshness),
+    normalizeAnswer(extractText(currentResponse), Array.from(sources), freshness, { hasTable: tables.length > 0 }),
     {
       ranges: procurementRanges,
       toolNames: toolCalls.map((call) => call.name),
@@ -746,16 +798,58 @@ export async function runBinaAiChat(
   if (scopeLabel && range && !/\d/.test(scopeLabel)) scopeLabel = `${scopeLabel} · ${compactDay(range.from)}–${compactDay(range.to)}`;
   normalized.scope = scopeLabel ? { label: scopeLabel.slice(0, 120) } : null;
 
-  // Follow-ups: ≤1 from the model, the rest from the table kind's templates (§4.5), never repeated.
-  normalized.followups = [...new Set([...normalized.followups, ...tables.flatMap((table) => table.followups ?? [])])].slice(0, 3);
+  // Notes: no system wording, no range restating, nothing the table footer already says (A8).
+  normalized.notes = tidyNotes(normalized.notes, { tableNotes: tables.map((table) => table.note ?? "").filter(Boolean), headline: normalized.headline, tableRows: tables.flatMap((table) => table.previewRows) });
+  if (normalized.caveat && tidyNotes([normalized.caveat], { tableNotes: tables.map((table) => table.note ?? "").filter(Boolean) }).length === 0) normalized.caveat = null;
+
+  // Follow-ups: ≤1 from the model, the rest from the table kind's templates (§4.5), never repeated. Nothing found:
+  // widen the period (and, for a purchase search, search by supplier) instead of templates for an empty table.
+  normalized.followups = emptyResult
+    ? emptyResultFollowups({ procurementSearch: toolCalls.some((call) => PROCUREMENT_TOOL_NAMES.has(call.name)) })
+    : [...new Set([...normalized.followups, ...tables.flatMap((table) => table.followups ?? [])])].slice(0, 3);
+
+  // Memory (§4.5): one coherent line, "נשמר בזיכרון: "{text}"" with an inline ביטול, whatever the model wrote.
+  const memoryWrites = memory.writes ?? [];
+  // The model said "נשמר בזיכרון" without writing (the note is already in the memory it was given): say so, quoted,
+  // with no ביטול, never a second "saved".
+  const claimed = !memoryWrites.length ? /^נשמר בזיכרון:?\s*"?([^"\n]{3,140})"?\.?$/.exec(normalized.headline?.trim() ?? "") : null;
+  if (claimed && alreadyRemembered(claimed[1], memory.context)) {
+    normalized.headline = `כבר שמור בזיכרון: "${claimed[1].trim()}"`;
+    normalized.notes = [];
+    normalized.caveat = null;
+    normalized.followups = [];
+    normalized.answer = composeAnswerText({ headline: normalized.headline, notes: [] });
+  }
+  const memoryOnly = memoryWrites.length > 0 && toolCalls.length === 0;
+  if (memoryWrites.length) {
+    const last = memoryWrites[memoryWrites.length - 1];
+    const saved = last.already ? `כבר שמור בזיכרון: "${last.text.slice(0, 110)}"` : `נשמר בזיכרון: "${last.text.slice(0, 110)}"`;
+    if (memoryOnly) {
+      // A totals row / summary sheet is already in every table; another table preference (sort, columns) is kept but
+      // not applied automatically yet (§4.9) — said once, never as a contradiction of "saved".
+      const already = /שורת סיכום|שורת סה״כ|סה"כ|גיליון סיכום|סיכום לפי/.test(last.text)
+        ? ["כל טבלה כבר כוללת שורת סיכום וגיליון סיכום."]
+        : /טבל|עמוד|מיון|ממוין|אקסל/.test(last.text) ? ["הטבלאות עדיין לא מחילות את זה אוטומטית."] : [];
+      normalized.headline = saved;
+      normalized.notes = last.already ? [] : [...already, ...(last.replaced ? [`עודכן במקום: "${last.replaced.slice(0, 90)}"`] : [])].slice(0, 2);
+      normalized.caveat = null;
+      normalized.followups = [];
+      normalized.answer = composeAnswerText({ headline: saved, notes: normalized.notes });
+    } else if (!last.already && !normalized.notes.some((note) => note.includes("נשמר בזיכרון"))) {
+      normalized.notes = [...normalized.notes.slice(0, 2), saved];
+    }
+  }
 
   // Actions: validated against the nav config and this turn's evidence; save_report for the first table (Q6).
   const evidence = new Set<string>([
     ...citations.map((citation) => String(citation.key)),
     ...tables.flatMap((table) => table.previewRows.flatMap((row) => Object.values(row).filter((value) => value !== null).map(String))),
   ]);
+  // ביטול only for a write that changed memory (a note that was already there has nothing to undo).
+  const lastWrite = memoryWrites.filter((write) => !write.already).at(-1);
   const actions: AiAnswerAction[] = [
-    ...validateActions(rawActions, request.role, evidence),
+    ...(lastWrite ? [{ kind: "memory_undo" as const, pageId: lastWrite.pageId, previousBody: lastWrite.previousBody, created: lastWrite.created }] : []),
+    ...(memoryOnly ? [] : validateActions(rawActions, request.role, evidence)),
     ...(tables[0] ? [{ kind: "save_report" as const, tableId: tables[0].id }] : []),
   ];
 

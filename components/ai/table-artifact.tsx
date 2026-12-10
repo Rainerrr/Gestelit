@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Check, Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import * as display from "@/lib/format/display";
 import { copyTextToClipboard } from "@/lib/utils/copy-to-clipboard";
@@ -50,6 +51,10 @@ const rowCurrency = (columns: AiTableColumn[], row: Record<string, AiTableCell>,
   }
   return fallback;
 };
+
+/** A column with its own currency (landed cost in ₪) ignores the row's currency column. */
+const cellCurrency = (columns: AiTableColumn[], column: AiTableColumn, row: Record<string, AiTableCell>, fallback: string) =>
+  column.fixedCurrency && column.currency ? column.currency : rowCurrency(columns, row, column.currency ?? fallback);
 
 /**
  * One cell through lib/format/display.ts. Unknown is "—", never 0. Money reads like the page's cells: whole shekels
@@ -116,7 +121,7 @@ export function fitColumns(table: AiTableArtifact, width: number, currency = "IL
     const label = column.label + (column.derived ? " *" : "");
     let longest = Math.max(...label.split(/\s+/).map((word) => word.length), Math.ceil(label.length / 2));
     const agorot = agorotIn(table, column);
-    for (const row of sample) longest = Math.max(longest, formatAiCell(column, row[column.key], rowCurrency(table.columns, row, column.currency ?? currency), { agorot }).length);
+    for (const row of sample) longest = Math.max(longest, formatAiCell(column, row[column.key], cellCurrency(table.columns, column, row, currency), { agorot }).length);
     if (totals && totals[column.key] !== null && totals[column.key] !== undefined) longest = Math.max(longest, formatAiCell(column, totals[column.key], column.currency ?? currency, { agorot }).length);
     // The identity column also carries the totals label ("סה״כ" when fitted; the row count is in the footer).
     if (index === identity && totals) longest = Math.max(longest, 4);
@@ -125,6 +130,32 @@ export function fitColumns(table: AiTableArtifact, width: number, currency = "IL
   };
   const widths = table.columns.map(estimate);
   return chooseColumns({ table: extras, width, widths, question, sample });
+}
+
+/** The identity cell may grow to this width when the figures leave room ("יבוא-2026-02 (דמה)" whole, not "(ד…"). */
+const IDENTITY_CAP = 168;
+/** Text cells never narrow below this (about 8 Hebrew letters before the "…"). */
+const TEXT_MIN = 64;
+
+/**
+ * Max px per text cell in a fitted preview: the room the figures, dates and codes leave, shared by the text columns,
+ * so a preview that must keep 5 columns (date · supplier · item · quantity · amount) narrows its text instead of
+ * scrolling sideways. The identity text gets up to IDENTITY_CAP, the others up to TEXT_CAP.
+ */
+export function fittedTextCaps(table: AiTableArtifact, columns: AiTableColumn[], width: number, currency = "ILS"): Record<string, number> {
+  const sample = table.previewRows.slice(0, PREVIEW);
+  const isText = (column: AiTableColumn) => !isNumeric(column) && column.type !== "id" && !isDateColumn(column);
+  const fixed = columns.filter((column) => !isText(column)).reduce((sum, column) => {
+    const agorot = agorotIn(table, column);
+    let longest = Math.max(...column.label.split(/\s+/).map((word) => word.length), Math.ceil(column.label.length / 2));
+    for (const row of sample) longest = Math.max(longest, formatAiCell(column, row[column.key], cellCurrency(table.columns, column, row, currency), { agorot }).length);
+    return sum + longest * CHAR_PX + CELL_PAD;
+  }, 0);
+  const texts = columns.filter(isText);
+  if (!texts.length) return {};
+  // 12px for the section border, the sticky identity edge and the browser's rounding of wrapped headers.
+  const share = Math.floor((width - fixed - 12) / texts.length);
+  return Object.fromEntries(texts.map((column, index) => [column.key, Math.max(TEXT_MIN, Math.min(index === 0 && column === columns[0] ? IDENTITY_CAP : TEXT_CAP, share))]));
 }
 
 const toTsv = (table: AiTableArtifact) =>
@@ -137,16 +168,19 @@ const toTsv = (table: AiTableArtifact) =>
  * Table links no longer expire (P7: the store keeps the owner and hash checks and ignores expires_at), so a table
  * from an older conversation still downloads; `expiresAt` on stored answers is ignored. `now` is kept for callers.
  */
-export function AiTableArtifactView({ table, openHref, question, className }: {
+export function AiTableArtifactView({ table, openHref, question, className, full = false }: {
   table: AiTableArtifact;
   now?: number;
   openHref?: string | null;
   /** The question this table answers: a column it names is always in the narrow preview. */
   question?: string | null;
   className?: string;
+  /** The "⤢ פתיחה כטבלה" view of a table without its own page (sales): every column and every loaded row. */
+  full?: boolean;
 }) {
-  const [showAll, setShowAll] = useState(false);
-  const [allColumns, setAllColumns] = useState(false);
+  const [showAll, setShowAll] = useState(full);
+  const [allColumns, setAllColumns] = useState(full);
+  const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
   const [width, setWidth] = useState<number | null>(null);
   const surfaceRef = useRef<HTMLElement>(null);
@@ -165,6 +199,11 @@ export function AiTableArtifactView({ table, openHref, question, className }: {
   // An empty result has nothing to fit, open or download: it is one line, not a table frame with "0 שורות".
   const fitted = !allColumns && width && loaded > 0 ? fitColumns(table, width, currency, question) : null;
   const columns = fitted ?? table.columns;
+  const textCaps = fitted && width ? fittedTextCaps(table, fitted, width, currency) : {};
+  // A fit that kept every column has nothing more to offer under "כל העמודות".
+  const columnsHidden = Boolean(fitted && fitted.length < table.columns.length);
+  // The phone sheet (≈356px): tighter cell padding so a 4-column comparison fits without clipping its last column.
+  const narrowPad = Boolean(fitted && width && width < 380);
   const agorot = Object.fromEntries(table.columns.map((column) => [column.key, agorotIn(table, column)]));
   // The preview reads in the order that answers the question (most late first, lowest % of standard first …).
   const { rows: ordered, sortedBy } = sortPreviewRows(extras);
@@ -195,6 +234,9 @@ export function AiTableArtifactView({ table, openHref, question, className }: {
           <Button asChild variant="ghost" size="sm" className="h-8 px-2 text-[12px]">
             <Link href={tableHref}>⤢ פתיחה כטבלה</Link>
           </Button>
+        ) : !full && loaded > 0 ? (
+          // A table without its own page (the sales chat): the same "⤢ פתיחה כטבלה", as a wide view of every column.
+          <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-[12px]" onClick={() => setExpanded(true)}>⤢ פתיחה כטבלה</Button>
         ) : null}
         {loaded > 0 ? (
           <Button asChild variant="ghost" size="sm" className="h-8 gap-1.5 px-2 text-[12px]">
@@ -215,7 +257,7 @@ export function AiTableArtifactView({ table, openHref, question, className }: {
                     key={column.key}
                     scope="col"
                     title={column.derived ? "נגזר מתיאור הפריט" : undefined}
-                    className={cn("h-8 text-[12px] font-semibold text-muted-foreground", fitted ? "px-2 py-1 leading-4" : "whitespace-nowrap px-2.5", isNumeric(column) ? "text-end" : "text-start", index === 0 && "sticky start-0 bg-sunken")}
+                    className={cn("h-8 text-[12px] font-semibold text-muted-foreground", fitted ? cn(narrowPad ? "px-1.5" : "px-2", "py-1 leading-4") : "whitespace-nowrap px-2.5", isNumeric(column) ? "text-end" : "text-start", index === 0 && "sticky start-0 bg-sunken")}
                   >
                     {/* Hours read h:mm on screen, so the unit in the header says so ("השבתה (ש:ד)"); the file keeps (ש׳). */}
                     {column.type === "hours" ? column.label.replace(/\((?:ש׳|שעות)\)/, "(ש:ד)") : column.label}{column.derived ? " *" : ""}
@@ -229,13 +271,14 @@ export function AiTableArtifactView({ table, openHref, question, className }: {
                 <tr key={rowIndex} className="h-9 hover:bg-sunken">
                   {columns.map((column, index) => {
                     const value = row[column.key];
-                    const text = formatAiCell(column, value, rowCurrency(table.columns, row, column.currency ?? currency), { agorot: agorot[column.key] });
+                    const text = formatAiCell(column, value, cellCurrency(table.columns, column, row, currency), { agorot: agorot[column.key] });
                     const jobHref = adminTable && text !== display.DASH ? cellHref(column.key, value) : null;
                     return (
                       <td
                         key={column.key}
                         title={typeof value === "string" ? value : undefined}
-                        className={cn(fitted ? "px-2" : "px-2.5", isNumeric(column) ? "whitespace-nowrap text-end num" : cn(fitted ? "max-w-[7.5rem]" : "max-w-[16rem]", "truncate text-start"), index === 0 && "sticky start-0 bg-card", text === display.DASH && "text-ink-3")}
+                        style={fitted && textCaps[column.key] ? { maxWidth: textCaps[column.key] } : undefined}
+                        className={cn(fitted ? (narrowPad ? "px-1.5" : "px-2") : "px-2.5", isNumeric(column) ? "whitespace-nowrap text-end num" : cn(fitted ? (textCaps[column.key] ? "" : "max-w-[7.5rem]") : "max-w-[16rem]", "truncate text-start"), index === 0 && "sticky start-0 bg-card", text === display.DASH && "text-ink-3")}
                       >
                         {jobHref ? (
                           <Link href={jobHref} className="text-primary hover:underline"><bdi dir="ltr">{text}</bdi></Link>
@@ -250,7 +293,7 @@ export function AiTableArtifactView({ table, openHref, question, className }: {
               <tfoot className="rule-double bg-sunken font-semibold">
                 <tr className="h-9">
                   {columns.map((column, index) => (
-                    <td key={column.key} className={cn(fitted ? "px-2" : "px-2.5", isNumeric(column) ? "whitespace-nowrap text-end num" : "whitespace-nowrap text-start", index === 0 && "sticky start-0 bg-sunken")}>
+                    <td key={column.key} className={cn(fitted ? (narrowPad ? "px-1.5" : "px-2") : "px-2.5", isNumeric(column) ? "whitespace-nowrap text-end num" : "whitespace-nowrap text-start", index === 0 && "sticky start-0 bg-sunken")}>
                       {index === 0 && (totals[column.key] === undefined || totals[column.key] === null)
                         ? (fitted ? "סה״כ" : `סה״כ (${rowsText})`)
                         : totals[column.key] === undefined || totals[column.key] === null
@@ -271,7 +314,7 @@ export function AiTableArtifactView({ table, openHref, question, className }: {
         {hidden > 0 ? (
           <button type="button" onClick={() => setShowAll(true)} className="text-primary hover:underline">עוד {display.int(hidden)} ›</button>
         ) : null}
-        {fitted ? (
+        {columnsHidden && fitted ? (
           <button type="button" onClick={() => setAllColumns(true)} className="text-primary hover:underline">
             {display.int(fitted.length)} מתוך {display.int(table.columns.length)} עמודות · כל העמודות ›
           </button>
@@ -292,7 +335,19 @@ export function AiTableArtifactView({ table, openHref, question, className }: {
         {table.note ? <p className="basis-full"><BidiText text={table.note.replace(/(^|[^\d.,])1 שורות/g, "$1שורה אחת")} /></p> : null}
         {hasDerived && !table.note?.includes("*") ? <p className="basis-full">עמודות עם * נגזרו מתיאור הפריט.</p> : null}
       </footer> : null}
+      {expanded ? <ExpandedTable table={table} open={expanded} onOpenChange={setExpanded} /> : null}
     </section>
+  );
+}
+
+function ExpandedTable({ table, open, onOpenChange }: { table: AiTableArtifact; open: boolean; onOpenChange: (open: boolean) => void }) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent dir="rtl" className="max-h-[90vh] w-[min(96vw,72rem)] max-w-none overflow-y-auto p-4">
+        <DialogTitle className="sr-only">{table.title}</DialogTitle>
+        <AiTableArtifactView table={table} openHref={null} full />
+      </DialogContent>
+    </Dialog>
   );
 }
 

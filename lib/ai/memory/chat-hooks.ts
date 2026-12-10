@@ -1,7 +1,7 @@
 import type { MemorySource } from "./core";
 import { memoryContextInput, MEMORY_PROMPT_RULES } from "./prompt";
 import { getMemoryService, type MemoryService } from "./service";
-import { isMemoryTool, memoryToolDefinitions, runMemoryTool } from "./tools";
+import { isMemoryTool, memoryToolDefinitions, runMemoryTool, type MemoryWriteRecord } from "./tools";
 
 /**
  * One chat turn's view of the user's memory, for any chat (admin/purchasing orchestrator, sales chat, WhatsApp):
@@ -25,6 +25,8 @@ export type MemoryTurn = {
   runJson: (name: string, rawArgs: string | Record<string, unknown> | null | undefined) => Promise<string>;
   /** Pages written during this turn (titles), e.g. for a small "saved to memory" note in the UI. */
   written: string[];
+  /** The writes of this turn (page, text, what it replaced), for "נשמר בזיכרון: … · ביטול". Never sent to the model. */
+  writes: MemoryWriteRecord[];
   /**
    * True once a memory call in this turn returned content or changed memory (a page found,
    * read, written or forgotten). Lets a chat skip the "missing data" downgrade on a turn
@@ -66,18 +68,21 @@ export const openMemoryTurn = async (input: {
   let calls = 0;
   let used = false;
   const written: string[] = [];
+  const writes: MemoryWriteRecord[] = [];
   return {
     rules: `\n${MEMORY_PROMPT_RULES}`,
     context: memoryContextInput(context),
     tools: memoryToolDefinitions.map((tool) => ({ ...tool, strict: false as const })),
     handles: isMemoryTool,
     written,
+    writes,
     used: () => used,
     async runJson(name, rawArgs) {
       if (++calls > MEMORY_CALLS_PER_TURN) return JSON.stringify({ error: "MEMORY_CALL_LIMIT_REACHED" });
       try {
         if (!service) service = await getMemoryService();
-        const result = await runMemoryTool(name, parseArgs(rawArgs), actor, service);
+        const { write, ...result } = await runMemoryTool(name, parseArgs(rawArgs), actor, service);
+        if (write) writes.push(write);
         if (result.rowCount > 0 || result.wrote) used = true;
         if (result.wrote && result.data && typeof result.data === "object" && "title" in result.data) written.push(String(result.data.title));
         if (result.wrote && result.data && typeof result.data === "object" && "page" in result.data && typeof result.data.page === "string") written.push(result.data.page);

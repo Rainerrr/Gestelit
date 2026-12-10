@@ -15,6 +15,8 @@ export type AskAnswer = {
   suggestedQuestions?: string[];
   couldNotVerify?: string[];
   tables?: AiTableArtifact[];
+  /** The server's own headline for a table answer (e.g. the inactive customers count), shown before the table. */
+  headline?: string | null;
   scope?: AskScope;
   dateFrom?: string | null;
   dateTo?: string | null;

@@ -34,7 +34,8 @@ describe("no raw English headers (§1.9 kill list, §3.7 enums)", () => {
   it("release candidates: Hebrew labels only, internal codes, counts and the creation stamp dropped", () => {
     const table = buildTable("get_new_bina_job_candidates", {}, [workOrder, { ...workOrder, work_order_id: 91041 }])!;
     const keys = table.columns.map((column) => column.key);
-    expect(keys).toEqual(["work_order_id", "customer_name", "title", "customer_order_ref", "received_at", "due_at", "status_text", "bina_quantity"]);
+    // R7: the release decision reads first (state, delivery date), the order ref and receipt date after.
+    expect(keys).toEqual(["work_order_id", "customer_name", "title", "due_at", "status_text", "bina_quantity", "customer_order_ref", "received_at"]);
     expect(table.columns.find((column) => column.key === "customer_order_ref")?.label).toBe("הזמנת לקוח");
     for (const column of table.columns) expect(isReadableHeader(column.label), column.label).toBe(true);
   });

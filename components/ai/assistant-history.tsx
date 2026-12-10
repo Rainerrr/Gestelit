@@ -5,14 +5,13 @@ import { cn } from "@/lib/utils";
 import { relative } from "@/lib/format/display";
 import { tokens } from "@/components/kit/tokens";
 import { EmptyLine, InlineError, SkeletonRows } from "@/components/kit/data/states";
-import { loadHistory, type HistoryRow } from "@/components/ai/assistant-transport";
+import { loadHistoryPage, type HistoryRow } from "@/components/ai/assistant-transport";
 import { NAV_ITEMS, PAGE_ENTRIES } from "@/lib/nav/app-nav";
 
 /**
  * ✦ dock › היסטוריה (admin spec §4.9): a search field, the chips עם טבלה · השבוע · במסך הזה, and rows
- * "{label} · מסך {screen} · {relative date} · טבלה" ("טבלה" marks a conversation that built a table; its file
- * downloads from the conversation, and links no longer expire). Empty "שיחה חדשה" rows are hidden; there is no 8-thread local cap:
- * the list is the server's (last 30 conversations of this user and role).
+ * "{label} · מסך {screen} · {relative date} · ⤓" (⤓ downloads the conversation's newest table, re-run for its owner).
+ * Empty "שיחה חדשה" rows are hidden; there is no cap: 30 conversations per page, "עוד שיחות ›" loads the next page.
  */
 export type AssistantHistoryProps = {
   /** Open a past conversation in the שיחה tab. */
@@ -81,6 +80,8 @@ export function filterHistory(rows: HistoryRow[], options: { q: string; chips: S
 
 export function AssistantHistory({ onOpen, screen }: AssistantHistoryProps) {
   const [rows, setRows] = useState<HistoryRow[] | null>(null);
+  const [next, setNext] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [q, setQ] = useState("");
@@ -88,9 +89,10 @@ export function AssistantHistory({ onOpen, screen }: AssistantHistoryProps) {
 
   useEffect(() => {
     const controller = new AbortController();
-    loadHistory(controller.signal)
-      .then((list) => {
-        setRows(list);
+    loadHistoryPage(null, controller.signal)
+      .then((page) => {
+        setRows(page.rows);
+        setNext(page.next);
         setError(false);
       })
       .catch(() => {
@@ -98,6 +100,20 @@ export function AssistantHistory({ onOpen, screen }: AssistantHistoryProps) {
       });
     return () => controller.abort();
   }, [attempt]);
+
+  const handleMore = async () => {
+    if (!next || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const page = await loadHistoryPage(next);
+      setRows((previous) => [...(previous ?? []), ...page.rows.filter((row) => !previous?.some((known) => known.id === row.id))]);
+      setNext(page.next);
+    } catch {
+      setError(true);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   const shown = useMemo(() => (rows ? filterHistory(rows, { q, chips, screen }) : []), [rows, q, chips, screen]);
   const toggle = (chip: Chip) => setChips((previous) => {
@@ -141,23 +157,30 @@ export function AssistantHistory({ onOpen, screen }: AssistantHistoryProps) {
       ) : (
         <ul className="divide-y">
           {shown.map((row) => (
-            <li key={row.id}>
+            <li key={row.id} className="flex items-center hover:bg-sunken">
               <button
                 type="button"
                 onClick={() => onOpen(row.id)}
-                className={cn("flex min-h-11 w-full items-center gap-2 px-4 py-1.5 text-start text-[13px] hover:bg-sunken", tokens.focusRing)}
+                className={cn("flex min-h-11 min-w-0 flex-1 items-center gap-2 py-1.5 ps-4 text-start text-[13px]", row.tableUrl ? "pe-1" : "pe-4", tokens.focusRing)}
               >
                 <span className="min-w-0 flex-1 truncate" title={row.label}>{row.label}</span>
                 {/* "מסך היום", so the screen never reads as the relative date "היום 01:30" beside it. */}
                 {row.screen ? <span className="max-w-[8rem] shrink-0 truncate text-[12px] text-muted-foreground">מסך {row.screen}</span> : null}
                 {row.startedAt ? <span className="shrink-0 num text-[12px] text-ink-3">{relative(row.startedAt)}</span> : null}
-                {/* A marker, not a download (the file downloads from the opened conversation): a word, never "⤓". */}
-                {row.hasTable ? <span className="shrink-0 rounded border px-1 text-[11px] text-ink-2" title="השיחה כוללת טבלה לאקסל">טבלה</span> : null}
               </button>
+              {/* ⤓ only when the conversation built a table: its newest table, as Excel (re-run for the owner). */}
+              {row.tableUrl ? (
+                <a href={row.tableUrl} download aria-label={`הורדה ל-Excel: ${row.label}`} title="הורדה ל-Excel" className={cn("me-2 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded text-[14px] text-ink-2 hover:bg-card", tokens.focusRing)}>⤓</a>
+              ) : null}
             </li>
           ))}
         </ul>
       )}
+      {rows && next && !error ? (
+        <button type="button" onClick={() => void handleMore()} disabled={loadingMore} className={cn("mx-4 my-2 h-8 self-start rounded px-2 text-[13px] text-primary hover:underline disabled:opacity-50", tokens.focusRing)}>
+          {loadingMore ? "טוען…" : "עוד שיחות ›"}
+        </button>
+      ) : null}
     </div>
   );
 }

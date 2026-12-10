@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, type ReactNode } from "react";
+import { Suspense, useEffect, useSyncExternalStore, type ReactNode } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useSalesSession } from "@/lib/sales/use-sales-session";
 import { reportHref } from "@/lib/sales/overlay-links";
@@ -66,6 +66,17 @@ function useTodayQueueCount(enabled: boolean, fallback: number) {
   return queue.data ?? fallback;
 }
 
+const wideQuery = "(min-width: 1280px)";
+const subscribeWide = (listener: () => void) => {
+  const media = window.matchMedia(wideQuery);
+  media.addEventListener("change", listener);
+  return () => media.removeEventListener("change", listener);
+};
+/** ≥1280px: room for the sidebar, the page and the 440px ask sheet side by side. */
+function useIsWide() {
+  return useSyncExternalStore(subscribeWide, () => window.matchMedia(wideQuery).matches, () => true);
+}
+
 function OfflineBar() {
   const online = useOnline();
   if (online) return null;
@@ -85,6 +96,9 @@ export function SalesChrome({ children, portalNav }: { children: ReactNode; port
   const meta = usePageMeta();
   const { todayCount: reminderCount } = useSalesNotifications();
   const todayCount = useTodayQueueCount(Boolean(session.user), reminderCount);
+  // The ✦ ask sheet (?ask=1) pushes the page (A2); below 1280 the sidebar rails so the page keeps its width.
+  const wide = useIsWide();
+  const askRail = searchParams?.get("ask") === "1" && !wide;
 
   const navUser = { isManager: session.isManager };
   const badges = todayCount ? { today: todayCount } : {};
@@ -123,11 +137,13 @@ export function SalesChrome({ children, portalNav }: { children: ReactNode; port
             canReport={session.canWrite || session.loading}
             // The customer page's header "דווח" is that screen's one filled button.
             reportVariant={customerRef ? "outline" : "default"}
+            rail={askRail}
             // /account and /account/memory have no nav item: the footer account row is their highlighted home.
             accountActive={pathname === "/account" || pathname.startsWith("/account/")}
           />
         )}
-        <div className="flex min-w-0 flex-1 flex-col">
+        {/* The open ✦ ask sheet (440px, left edge) pushes the content instead of covering it (A2); see AskSheet. */}
+        <div className="flex min-w-0 flex-1 flex-col" style={{ paddingLeft: "var(--ask-push, 0px)" }}>
           <TopBar />
           <OfflineBar />
           <main id="sales-main" className="min-w-0 flex-1">{children}</main>

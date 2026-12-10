@@ -315,7 +315,9 @@ function addTotalsRows(sheet: ExcelJS.Worksheet, sheetSpec: XlsxSheet, firstData
       if (!column.sum || !isNumericColumn(column)) return;
       const letter = columnLetter(index + 1);
       const cell = totals.getCell(index + 1);
-      if (column.currencyKey === key) {
+      // Quantities and other sums are split by the same currency rows too, so a "סה״כ ₪" row never counts the
+      // quantity of the $ lines (each total row covers exactly the rows of its currency).
+      if (column.currencyKey === key || !column.currencyKey) {
         if (keyIndex >= 0) {
           const currencyRange = range(columnLetter(keyIndex + 1));
           const label = String(cellValue(columns[keyIndex], code) ?? code).replace(/"/g, '""');
@@ -329,10 +331,8 @@ function addTotalsRows(sheet: ExcelJS.Worksheet, sheetSpec: XlsxSheet, firstData
             return rowCurrency(row[key]) === code && Number.isFinite(value) ? sum + value : sum;
           }, 0);
         }
-        cell.numFmt = numFmtFor({ type: column.type, currency: code }) ?? "";
-      } else if (!column.currencyKey && rowIndex === 0) {
-        // Quantities and other single-unit sums: once, on the first total row.
-        cell.value = { formula: `SUBTOTAL(109,${range(letter)})` };
+        if (column.currencyKey === key) cell.numFmt = numFmtFor({ type: column.type, currency: code }) ?? "";
+        else if (column.currency && (column.type === "money" || column.type === "unit_price")) cell.numFmt = numFmtFor(column) ?? "";
       }
     });
     style(totals, rowIndex === 0);

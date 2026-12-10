@@ -20,7 +20,7 @@ import { InCellBar } from "@/components/kit/data/in-cell-bar";
 import { useBinaFreshness } from "@/components/kit/shell/freshness-chip";
 import { AskChip } from "@/components/ai/ask-chip";
 import { usePortal } from "@/contexts/PortalContext";
-import { chipsForScreen } from "@/lib/ai/screen-registry";
+import { headerChipsForScreen } from "@/lib/ai/screen-registry";
 import { israelDate } from "@/lib/manufacturing/overview";
 import { xlsxFilename } from "@/lib/export/xlsx-filename";
 import { DASH, binaStatus, date, freshness, int, money, shortDate, time, toneTextClass, weekdayDate } from "@/lib/format/display";
@@ -403,8 +403,9 @@ export function WeeklyView() {
       ? `השווה בין התחנות ${topStations.join(", ")} ברצפה בתקופה ${periodText} (get_production_table, view scrap, מ-${start} עד ${addIsraelDays(start, days - 1)}): משמרות, יחידות תקינות ופסולים לכל תחנה. טבלה.`
       : `לגבי עבודות BINA שהתקבלו בתקופה ${periodText}, השווה בין התחנות ${topStations.join(", ")}: מספר עבודות, שורות מסלול ותאריכי סיום מתועדים בתקופה. טבלה.`,
   };
+  // §4.2: one ✦ chip on the page (the caption row); "השבוע מול שבוע שעבר" and the station comparison are in the dock.
   const chips = role
-    ? chipsForScreen("weekly", { role, counts, filters: topStations.length >= 2 ? { topStations: topStations.join(", ") } : {} }).filter((chip) => chip.kind !== "export")
+    ? headerChipsForScreen("weekly", { role, counts, filters: topStations.length >= 2 ? { topStations: topStations.join(", ") } : {} })
     : [];
   // No header nudge here: its question is the first ✦ chip below and its numbers are the strip and the chart; one ✦
   // entry per question keeps the page to ≤5 purple accents (§8.1) and the header on one line with the dock open.

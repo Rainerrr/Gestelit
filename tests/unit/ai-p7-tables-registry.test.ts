@@ -99,7 +99,7 @@ describe("buildTable: Hebrew columns, enum words, R7-safe totals", () => {
   });
   it("infers any other list (landed costs with nested estimate / final)", () => {
     const table = buildTable("get_landed_costs", {}, { files: [{ id: "f", reference: "IMP-7", supplier_name: "Sappi", total_tons: 25, estimated: { total_ils: 100000, per_ton_ils: 4000 }, final: { total_ils: null, per_ton_ils: null } }] })!;
-    expect(table.columns.map((column) => column.label)).toEqual(expect.arrayContaining(["תיק", "ספק", "טונות", "הערכה · עלות כוללת", "הערכה · עלות לטון"]));
+    expect(table.columns.map((column) => column.label)).toEqual(expect.arrayContaining(["תיק", "ספק", "טונות", "הערכה · עלות כוללת (₪)", "הערכה · עלות לטון (₪)"]));
     expect(table.rows[0]["final.total_ils"]).toBeUndefined();
     // Unknown keys never become English headers (§1.9): they are dropped; known ones keep their types.
     expect(inferColumns([{ a_b: 1, when: "2026-01-02" }])).toEqual([]);

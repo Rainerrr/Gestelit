@@ -54,6 +54,8 @@ export async function runProcurementExtraTool(name: string, args: Record<string,
         defaults: data.defaults,
         formula: data.formula,
         units: "ILS; per_ton_ils = total_ils / total_tons",
+        // R7: the table shows "—" in the final columns of a file still at הערכה; the answer must agree with it.
+        statusNote: "A file with status estimated has no actual amounts yet: its final block only repeats the estimate and the table shows — there. Quote such a file's per-ton cost as הערכה, never as סופי or final cost; compare files as 'X סופי מול Y בהערכה'.",
       }),
       rowCount: files.length,
       sources: ["import_files", "import_cost_lines", "landed_cost_defaults"],

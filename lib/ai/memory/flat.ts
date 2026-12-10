@@ -44,7 +44,8 @@ export function flattenMemoryPage(page: { id: string; title: string; kind: Memor
     const trimmed = raw.trim();
     if (!trimmed || trimmed.startsWith("#") || trimmed === "…") return [];
     const match = BULLET.exec(trimmed);
-    const text = plain(match ? match[2] : trimmed);
+    // A date the model typed into the note itself ("10.12.2026: …") is not shown twice next to "נשמר 10.12.2026".
+    const text = plain(match ? match[2] : trimmed).replace(/^\d{1,2}[./]\d{1,2}[./]\d{2,4}\s*[:\-–·]?\s*/, "");
     if (!text) return [];
     const lineGroup = group === "about" && TABLE_PREF.test(text) ? "prefs" : group;
     return [{ key: `${page.id}:${line}`, pageId: page.id, pageTitle: page.title, kind: page.kind, group: lineGroup, text, savedOn: match?.[1] ?? null, line }];

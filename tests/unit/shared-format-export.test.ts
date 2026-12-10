@@ -37,9 +37,9 @@ describe("xlsx: mixed currencies (§3.7)", () => {
     expect((ws.getCell("C5").value as { formula: string }).formula).toContain('--(E2:E4="ש״ח")');
     expect((ws.getCell("C6").value as { formula: string }).formula).toContain('--(E2:E4="דולר")');
     expect(ws.getCell("C6").numFmt).toBe('#,##0.00 "$"');
-    // Quantities are one unit: summed once, on the first total row.
-    expect((ws.getCell("B5").value as { formula: string }).formula).toBe("SUBTOTAL(109,B2:B4)");
-    expect(ws.getCell("B6").value).toBeNull();
+    // Quantities split by the same currency rows: the ₪ total never counts the $ line's quantity.
+    expect((ws.getCell("B5").value as { formula: string }).formula).toContain('--(E2:E4="ש״ח")');
+    expect((ws.getCell("B6").value as { formula: string }).formula).toContain('--(E2:E4="דולר")');
   });
 
   it("keeps the single SUBTOTAL row when every row has one currency", () => {

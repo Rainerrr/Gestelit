@@ -261,7 +261,9 @@ describe("table download re-runs the stored spec", () => {
     const book = new ExcelJS.Workbook();
     await book.xlsx.load((download as { body: Uint8Array }).body as unknown as ArrayBuffer);
     expect(book.worksheets[0].name).toBe("פעילויות");
-    expect(book.worksheets[0].getCell("B3").value).toBe("שיחה");
+    // §3.7: row 1 is the header (the note moved to the פרטים sheet), so the first row of data is row 2.
+    expect(book.worksheets[0].getCell("B2").value).toBe("שיחה");
+    expect(book.worksheets.at(-1)?.name).toBe("פרטים");
   });
   it("only row listings become sales tables", () => {
     expect(isSalesListingPlan({ dataset: "sales_activity", columns: ["event_at"] })).toBe(true);

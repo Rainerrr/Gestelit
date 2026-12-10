@@ -389,7 +389,8 @@ const ANNUAL_COLUMNS: AiTableColumn[] = [
 function annualRowValues(row: AnnualRow): Record<string, AiTableCell> {
   return {
     family: row.family,
-    finish: row.finish ?? "לא צוין",
+    // Unknown finish is an empty cell ("—" on screen), never a made-up value.
+    finish: row.finish ?? null,
     size: row.size ?? "לא זוהה",
     // A number (Excel General: "2026"); a line without a date has no year (blank, never text in a number column).
     year: row.year && /^\d{4}$/.test(row.year) ? Number(row.year) : null,
@@ -447,9 +448,27 @@ function caveats(result: PurchaseTableResult): string[] {
     result.spec.preset === "paper" && result.excludedLines ? `הוצאו פריטי למינציה, פילם ונייר שאינו נייר הדפסה (${result.excludedLines} שורות).` : "",
     result.spec.preset === "lamination" && result.excludedLines ? (result.excludedLines === 1 ? "הוצאה שורה אחת שאינה פריט למינציה (נמצאה לפי שם הספק)." : `הוצאו ${result.excludedLines} שורות שאינן פריטי למינציה (נמצאו לפי שם הספק).`) : "",
     "סכומים וכמויות אינם מאוחדים בין מטבעות או יחידות; כמות בשורה ללא יחידה אינה מוצגת.",
-    derivedShown ? DERIVED_COLUMNS_NOTE : "",
+    derivedShown ? derivedNote(result) : "",
     result.truncated ? `הרשימה נחתכה: נכללו ${result.lines.length} השורות הראשונות מתוך ${result.totalMatches}. צמצמו טווח או חיפוש לקבלת הכול.` : "",
   ].filter(Boolean);
+}
+
+/** The derived-columns note names only the * columns this workbook has (no "משפחה" on a lamination file). */
+function derivedNote(result: PurchaseTableResult): string {
+  const columns = [
+    ...purchaseLineColumns({ ...result.spec, columns: detailColumnKeys(result.spec) }),
+    ...(result.annual ? ANNUAL_COLUMNS : []),
+    ...(result.grouped && result.spec.group_by && result.spec.group_by !== "family_year" ? groupColumns(GROUP_KEYS[result.spec.group_by]) : []),
+  ];
+  const labels = [...new Set(columns.filter((column) => column.derived).map((column) => column.label))];
+  if (!labels.length) return DERIVED_COLUMNS_NOTE;
+  return `עמודות עם * (${labels.join(", ")}) נגזרו מתיאור הפריט לפי כללי טקסט, ואינן שדה ב-BINA. פריט שלא זוהה נשאר ריק.`;
+}
+
+/** A quantity that is whole on every row (kg, sheets) reads 1,525, not 1,525.00. */
+function wholeQuantities(columns: AiTableColumn[], rows: Array<Record<string, AiTableCell>>): AiTableColumn[] {
+  const whole = rows.every((row) => row.quantity === null || row.quantity === undefined || (typeof row.quantity === "number" && Number.isInteger(row.quantity)));
+  return whole ? columns.map((column) => (column.key === "quantity" && column.type === "decimal" ? { ...column, type: "integer" as const } : column)) : columns;
 }
 
 /** Sheets in §3.7 order: פירוט שורות → the group_by sheet → סיכום לפי ספק. Row 1 is always the header. */
@@ -461,8 +480,10 @@ export function purchaseTableSheets(result: PurchaseTableResult): XlsxSheet[] {
   const detailKeys = detailColumnKeys(result.spec);
   const lineColumns = purchaseLineColumns({ ...result.spec, columns: detailKeys }).map((column) => (column.key === "quantity" ? { ...column, sum: true } : column));
   const sheets: XlsxSheet[] = [{ name: "פירוט שורות", columns: toXlsxColumns(lineColumns, { currency, unit }), rows: lineRows(result, detailKeys) }];
-  if (result.annual)
-    sheets.push({ name: "צריכה שנתית לפי משפחה", columns: toXlsxColumns(ANNUAL_COLUMNS, { currency, unit }), rows: result.annual.map(annualRowValues) });
+  if (result.annual) {
+    const annualRows = result.annual.map(annualRowValues);
+    sheets.push({ name: "צריכה שנתית לפי משפחה", columns: toXlsxColumns(wholeQuantities(ANNUAL_COLUMNS, annualRows), { currency, unit }), rows: annualRows });
+  }
   if (result.grouped && result.spec.group_by && result.spec.group_by !== "family_year")
     sheets.push({ name: GROUP_SHEET_NAMES[result.spec.group_by], columns: toXlsxColumns(groupColumns(GROUP_KEYS[result.spec.group_by]), { currency, unit }), rows: result.grouped });
   if (result.spec.group_by !== "supplier")
@@ -471,7 +492,7 @@ export function purchaseTableSheets(result: PurchaseTableResult): XlsxSheet[] {
 }
 
 /** The workbook with its "פרטים" sheet (§3.7). */
-export function purchaseTableWorkbook(result: PurchaseTableResult, meta: { generatedBy?: string | null; now?: Date } = {}): XlsxWorkbookSpec {
+export function purchaseTableWorkbook(result: PurchaseTableResult, meta: { generatedBy?: string | null; now?: Date; freshness?: string | null } = {}): XlsxWorkbookSpec {
   const filters: Array<[string, string]> = [];
   if (result.spec.search_terms.length) filters.push(["חיפוש", result.spec.search_terms.join(", ")]);
   if (result.spec.supplier_code) filters.push(["ספק", result.spec.supplier_code]);
@@ -483,6 +504,7 @@ export function purchaseTableWorkbook(result: PurchaseTableResult, meta: { gener
     generatedAt: meta.now ?? new Date(),
     generatedBy: meta.generatedBy ?? null,
     source: "שורות חשבוניות ספק מ-BINA",
+    freshness: meta.freshness ?? null,
     rowCount: result.lines.length,
     caveats: caveats(result),
   };

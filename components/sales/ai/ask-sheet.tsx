@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import { X } from "lucide-react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { usePathname } from "next/navigation";
@@ -32,6 +33,9 @@ export function askContextLine(pathname: string | null, scope: string | null | u
   return [screen, scopeLabel].filter(Boolean).join(" · ");
 }
 
+/** The desktop sheet width; the shell pushes its content by the same amount. */
+export const ASK_SHEET_WIDTH = 440;
+
 export type AskSheetProps = {
   open: boolean;
   /** Question to send right away (from "שאלו את הנתונים: '{q}'"). */
@@ -46,6 +50,16 @@ export type AskSheetProps = {
 export function AskSheet({ open, q, scope, client, onClose }: AskSheetProps) {
   const pathname = usePathname();
   const context = askContextLine(pathname, scope);
+  // A2 "never cover data": while the sheet is open the sales shell pads its content by the sheet's width (the
+  // shell reads --ask-push), so the page's figures and the reps table move beside the sheet instead of under it.
+  useEffect(() => {
+    if (!open) return;
+    const root = document.documentElement;
+    root.style.setProperty("--ask-push", `${ASK_SHEET_WIDTH}px`);
+    return () => {
+      root.style.removeProperty("--ask-push");
+    };
+  }, [open]);
   return (
     <Dialog.Root open={open} modal={false} onOpenChange={(next) => !next && onClose()}>
       <Dialog.Portal>

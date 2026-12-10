@@ -70,7 +70,8 @@ export function periodFromQuestion(question: string, today = israelDate()): Link
 /* ---------- The activity table in the answer ---------- */
 
 /** Activity tables from the sales chat download from /api/sales/ai/tables/… */
-export const isActivityTable = (table: AiTableArtifact) => table.downloadUrl.includes("/api/sales/ai/tables/");
+/** An activity listing from the sales chat (not the inactive-customers table, which is not an activity view). */
+export const isActivityTable = (table: AiTableArtifact) => table.downloadUrl.includes("/api/sales/ai/tables/") && table.kind !== "sales_inactive";
 
 const TITLE_SEPARATOR = " · ";
 

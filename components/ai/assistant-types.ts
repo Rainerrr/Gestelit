@@ -10,7 +10,9 @@ import type { NavKey } from "@/lib/nav/app-nav";
 export type AnswerAction =
   | { kind: "open"; entity: "job" | "customer" | "supplier" | "invoice"; id: string; label: string }
   | { kind: "filter_page"; screen: NavKey; params: Record<string, string>; label: string }
-  | { kind: "save_report"; tableId: string };
+  | { kind: "save_report"; tableId: string }
+  /** Inline "ביטול" of a memory write: restore the page body, or delete a page the turn created. */
+  | { kind: "memory_undo"; pageId: string; previousBody: string | null; created: boolean };
 
 export type AssistantAnswer = {
   /** Legacy markdown body (always present; the full text when the new fields are absent). */
@@ -63,6 +65,6 @@ export type AssistantStreamEvent =
   | { type: "stage"; tool: string; label: string }
   | { type: "stage_done"; tool: string; rows?: number | null }
   | { type: "stage_failed"; tool: string; label?: string }
-  | { type: "table"; artifact: AiTableArtifact }
+  | { type: "table"; artifact: AiTableArtifact; tables?: AiTableArtifact[] }
   | { type: "answer"; answer: AssistantAnswer }
   | { type: "error"; error: string };

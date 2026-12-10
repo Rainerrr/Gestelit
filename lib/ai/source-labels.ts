@@ -51,6 +51,7 @@ export const AI_SOURCE_LABELS: Record<string, string> = {
   mart_sales_job_status: "פקודות עבודה ומצב ברצפה",
   mart_sales_bina_invoices: "חשבוניות לקוחות",
   mart_sales_client_activity: "פעילות לפי לקוח",
+  mart_sales_client_activity_scoped: "פעילות לפי לקוח",
   mart_sales_client_dormancy: "תיק לקוחות והיסטוריית פנייה",
   sales_activity_logs: "יומן מכירות",
   // Overview, quality and sync

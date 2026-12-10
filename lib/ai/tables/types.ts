@@ -19,6 +19,8 @@ export type AiTableColumn = {
   sum?: boolean;
   /** money / unit_price column currency (ISO), when the whole column has one. */
   currency?: string;
+  /** The column is always in `currency`, whatever the row's own currency column says (landed cost in ₪). */
+  fixedCurrency?: boolean;
 };
 export type AiTableCell = string | number | null;
 export type AiTableArtifact = {

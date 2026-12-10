@@ -273,7 +273,8 @@ export function AssistantDockProvider({ children, enabled = true }: { children: 
       setState((previous) => ({
         ...previous,
         stages: [...stages],
-        liveTables: event.type === "table" ? [...previous.liveTables, event.artifact] : previous.liveTables,
+        // The server sends the tables the answer shows so far (one per answer): replace, never pile up.
+        liveTables: event.type === "table" ? (event.tables?.length ? event.tables : [...previous.liveTables.filter((table) => table.id !== event.artifact.id), event.artifact]) : previous.liveTables,
       }));
     };
 

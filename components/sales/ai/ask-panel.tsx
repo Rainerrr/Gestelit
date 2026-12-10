@@ -21,6 +21,7 @@ import { useRecentCustomers } from "@/lib/sales/data/recent-customers";
 import { askSuggestions, type AskScope } from "./ai-suggestions";
 import { claimAskConversation, retryAskQuestion, sendAskQuestion, useAskState, type AskTurn } from "./ask-store";
 import { useDictation } from "./use-dictation";
+import { repeatsTableNote, tidyHeadline, tidyNotes } from "@/lib/ai/answer-prose";
 
 /**
  * The chat of "שאלו את הנתונים" (spec §4.10), shared by the desktop AskSheet (variant "sheet") and /sales/ai
@@ -83,9 +84,34 @@ function Suggestion({ text, onPick, disabled }: { text: string; onPick: (text: s
   );
 }
 
-/** The sales answer in the shared ✦ answer shape (§4.5); the legacy markdown is the body until headlines arrive. */
+/**
+ * A sales answer with a table reads like the admin one (§4.5, A3): headline → table → ≤3 short notes. The sales chat
+ * still returns one markdown text, so its first sentence becomes the headline and the next sentences the notes;
+ * list lines (typed rows) are dropped because the table has them. Without a table the text stays as it is.
+ */
+export function salesAnswerShape(content: string, hasTable: boolean, serverHeadline?: string | null): Pick<AssistantAnswer, "headline" | "notes"> {
+  if (!hasTable && !serverHeadline) return {};
+  const plain = content.replace(/\*\*|__/g, "").split("\n").map((line) => line.trim()).filter((line) => line && !/^(?:[-*•|]|\d+[.)]|#)/.test(line) && !/:$/.test(line));
+  const sentences = plain.flatMap((line) => line.split(/(?<=[.!?])\s+(?=\S)/)).map((sentence) => sentence.trim()).filter(Boolean);
+  // The server's headline (a deterministic count) leads; the model's own sentences that restate it are dropped.
+  const [first, ...rest] = serverHeadline ? [serverHeadline, ...sentences.filter((sentence) => !restatesHeadline(sentence, serverHeadline))] : sentences;
+  if (!first) return {};
+  const headline = tidyHeadline(first.length > 140 ? `${first.slice(0, 137).replace(/\s+\S*$/, "")}…` : first);
+  return { headline, notes: tidyNotes(rest.filter((sentence) => sentence.length <= 240 && !/^המשמעות:?$/.test(sentence)), { headline }) };
+}
+
+/** A model sentence that says the headline's count again ("8 לקוחות לא קיבלו פעילות"), in its own words. */
+function restatesHeadline(sentence: string, headline: string) {
+  if (repeatsTableNote(sentence, [headline])) return true;
+  const numbers = (text: string) => new Set(text.match(/\d[\d,]*/g)?.map((value) => value.replace(/,/g, "")) ?? []);
+  const lead = [...numbers(headline)][0];
+  return Boolean(lead) && numbers(sentence).has(lead) && /לקוח/.test(sentence);
+}
+
+/** The sales answer in the shared ✦ answer shape (§4.5); the legacy markdown is the body when there is no table. */
 const toAssistantAnswer = (turn: AskTurn): AssistantAnswer => ({
   answer: turn.content,
+  ...salesAnswerShape(turn.content, Boolean(turn.answer?.tables?.length), turn.answer?.headline),
   suggestedQuestions: turn.answer?.suggestedQuestions,
   tables: turn.answer?.tables,
   sessionId: turn.answer?.sessionId,

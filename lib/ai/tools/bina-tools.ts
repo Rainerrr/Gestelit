@@ -1,4 +1,5 @@
 import { BINA_OPERATIONAL_START } from "@/lib/bina/operational-scope";
+import { blockerWord, releaseBlockers, type WorkOrderRow } from "@/app/admin/release/_components/release-data";
 import {fetchProcurementAnalysis,procurementSearchFeedback} from "@/lib/data/operations";
 import {fetchMaintenanceStations} from "@/lib/data/maintenance";
 import {createServiceSupabase} from "@/lib/supabase/client";
@@ -36,7 +37,7 @@ import { PROCUREMENT_GRAIN_LABELS } from "@/lib/ai/tools/procurement-tools";
 import type { SupplierRole } from "@/lib/procurement/supplier-roles";
 import { sanitizeToolText } from "@/lib/ai/safety";
 import { CUSTOMER_DEBT_CAVEAT_HE, CUSTOMER_DEBT_NOTE } from "@/lib/ai/finance-caveats";
-import { attachTable } from "@/lib/ai/tables/attach";
+import { attachTable, type AttachedTable } from "@/lib/ai/tables/attach";
 import type { ServerSupplierRow } from "@/lib/procurement/ledger";
 import { mergeSupplierSpend, spendText, supplierSpendLines } from "@/lib/ai/tools/procurement-supplier-rows";
 
@@ -49,6 +50,8 @@ export type AiToolResult = {
   freshness?: string | null;
   /** A table for the browser (B5). Never sent to the model; the orchestrator strips it. */
   table?: AiTableArtifact;
+  /** The built rows behind `table`, kept server-side so the orchestrator can merge two calls into one table. */
+  attached?: AttachedTable;
 };
 
 export type AiToolCitation = {
@@ -101,6 +104,58 @@ function citationsFromRows(source: string, rows: unknown[]): AiToolCitation[] {
     .filter((row): row is Record<string, unknown> => Boolean(row && typeof row === "object" && !Array.isArray(row)))
     .slice(0, 20)
     .map((row, index) => citationFromRow(source, row, index));
+}
+
+const SKIP_STATUS = /נשלח|נשלחה|בוטל|בוטלה|הושלם|הושלמה|סגור|סגורה|shipped|sent|complete|cancel/i;
+
+/**
+ * This week's incoming jobs as table rows (the weekly chip "מה נכנס השבוע ומה להכין"): one row per job, whether it
+ * is still to prepare, and its material readiness, so one table answers the question (no 1-row readiness tables).
+ */
+export async function weeklyIncomingRows(orders: Array<{ id: number; customer: string; title: string; received: string; due: string | null; quantity: number | null; status: string }>, readiness: (id: number) => Promise<string | null> = async (id) => {
+  const { rows } = await fetchBinaMaterialReadiness({ workOrderId: id, limit: 1 });
+  return (rows[0] as { material_state?: string } | undefined)?.material_state ?? null;
+}) {
+  const list = orders.slice(0, 60);
+  const states = await Promise.all(list.map((order) => readiness(order.id).catch(() => null)));
+  const prepare = (status: string) => (!SKIP_STATUS.test(status) ? "prepare" : /בוטל|cancel/i.test(status) ? "skip_cancelled" : /נשלח|shipped|sent/i.test(status) ? "skip_sent" : "skip_closed");
+  return list
+    .map((order, index) => ({
+      work_order_id: order.id,
+      customer_name: order.customer,
+      title: order.title,
+      due_at: order.due,
+      prepare: prepare(order.status),
+      material_state: states[index],
+      status_text: order.status,
+      bina_quantity: order.quantity,
+      received_at: order.received,
+    }))
+    .sort((a, b) => Number(a.prepare !== "prepare") - Number(b.prepare !== "prepare") || String(a.due_at ?? "9999").localeCompare(String(b.due_at ?? "9999")));
+}
+
+/**
+ * The release screen's own words (§5.6): a waiting order is "מוכנה לשחרור" when its BINA header has no blocker
+ * (quantity, customer, description, not closed, files not flagged missing), else the blockers. The answer and the
+ * table use the same split as the page's "מוכנות" / "חסרות הגדרה" figures, so the page and the answer never disagree.
+ */
+export function releaseCandidatesResult(name: string, rows: WorkOrderRow[]): AiToolResult {
+  const withState = rows.map((row) => {
+    const blockers = releaseBlockers(row);
+    return { ...row, release_state: blockers.length ? blockers.map(blockerWord).join(" · ") : "מוכנה לשחרור" };
+  });
+  const ready = withState.filter((row) => row.release_state === "מוכנה לשחרור").length;
+  const result = rowsResult(name, withState, ["mart_bina_incoming_work_orders"]);
+  return {
+    ...result,
+    data: {
+      rows: result.data,
+      waiting: withState.length,
+      ready,
+      missingSetup: withState.length - ready,
+      note: "Use the release screen's words. ready = no blocker in the BINA header (quantity, customer, description, status), the screen's 'מוכנות לשחרור'; the others 'חסרות הגדרה' with release_state naming the blocker. Headline: 'X מוכנות לשחרור, Y חסרות הגדרה'. Files and materials are confirmed in the release preview: at most one short note, never call the ready ones unconfirmed or candidates. The user sees the rows as a table; never list them.",
+    },
+  };
 }
 
 function rowsResult(name: string, rows: unknown[], sources: string[], freshness?: string | null): AiToolResult {
@@ -633,7 +688,8 @@ async function runAiToolCore(name: string, args: ToolArgs, context?: AiToolConte
     }
     case "get_bina_weekly_snapshot": {
       const snapshot = await fetchBinaWeekly(stringArg(args, "start"));
-      return { name, data: sanitizeToolText({ ...snapshot, metricDefinitions: { stations: "distinctOrderCount counts distinct incoming work orders; rows counts route operations, NOT jobs or completed production", preparation: "Never recommend sent/shipped/completed/cancelled orders for preparation. Remaining candidates still need file, material and station checks." }, preparationCandidates: snapshot.orders.filter((order) => !/נשלח|נשלחה|בוטל|בוטלה|הושלם|הושלמה|סגור|סגורה|shipped|sent|complete|cancel/i.test(order.status)).slice(0, 100), orders: snapshot.orders.slice(0, 100), purchases: snapshot.purchases.slice(0, 100), detailTruncated: snapshot.orders.length > 100 || snapshot.purchases.length > 100 }), rowCount: snapshot.orderCount + snapshot.purchaseCount, sources: ["bina_dfhazmrashi", "bina_dfshelita", "mart_bina_purchase_flow"], freshness: snapshot.latestSync };
+      const incomingRows = await weeklyIncomingRows(snapshot.orders);
+      return { name, data: sanitizeToolText({ ...snapshot, incomingRows, incomingRowsNote: "incomingRows = this week's incoming jobs, one row each, with prepare (prepare = still to prepare; skip_* = sent, cancelled or closed) and material_state from material readiness. The user sees them as a table: do not call get_material_readiness or get_new_bina_job_candidates for them, and never list them in text.", metricDefinitions: { stations: "distinctOrderCount counts distinct incoming work orders; rows counts route operations, NOT jobs or completed production", preparation: "Never recommend sent/shipped/completed/cancelled orders for preparation. Remaining candidates still need file, material and station checks." }, preparationCandidates: snapshot.orders.filter((order) => !/נשלח|נשלחה|בוטל|בוטלה|הושלם|הושלמה|סגור|סגורה|shipped|sent|complete|cancel/i.test(order.status)).slice(0, 100), orders: snapshot.orders.slice(0, 100), purchases: snapshot.purchases.slice(0, 100), detailTruncated: snapshot.orders.length > 100 || snapshot.purchases.length > 100 }), rowCount: snapshot.orderCount + snapshot.purchaseCount, sources: ["bina_dfhazmrashi", "bina_dfshelita", "mart_bina_purchase_flow"], freshness: snapshot.latestSync };
     }
     case "get_gestelit_manufacturing_overview": {
       const snapshot = buildOverview(await fetchActiveJobsWithProgress({ includeWaiting: true }), israelDate());
@@ -899,7 +955,7 @@ async function runAiToolCore(name: string, args: ToolArgs, context?: AiToolConte
     }
     case "get_new_bina_job_candidates": {
       const { rows } = await fetchBinaWorkOrders({ limit, dateFrom: BINA_OPERATIONAL_START, incomingOnly: true });
-      return rowsResult(name, rows, ["mart_bina_incoming_work_orders"]);
+      return releaseCandidatesResult(name, rows as unknown as WorkOrderRow[]);
     }
     case "get_late_or_risky_work_orders": {
       const { rows } = await fetchBinaWorkOrders({ limit: 200, dateFrom: BINA_OPERATIONAL_START });

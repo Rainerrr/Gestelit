@@ -63,7 +63,7 @@ describe("procurement prompt rules (owner p3-procurement-ai)", () => {
     await run(fixture.cases[0], "x");
     const instructions = String(mocks.create.mock.calls[0][0].instructions);
     for (const rule of [
-      "OPENS with the date range actually queried", "מתחילת 2026 = from 2026-01-01",
+      "the date range actually queried goes in scope_label", "מתחילת 2026 = from 2026-01-01",
       "invoice_count / invoiceCount", "never as חשבוניות",
       "search by the ITEM", "ספק שלא צוין בשאלה",
       "בקשת רכש, תעודת קליטה or חשבונית ספק", "NEVER call requests, receipts or invoices הזמנות",

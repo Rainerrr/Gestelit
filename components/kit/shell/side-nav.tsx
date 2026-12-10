@@ -158,26 +158,37 @@ export function SideNav({
   const renderSalesItem = (item: SideNavItem) => {
     const active = item.key === activeKey;
     const Icon = item.icon;
-    return (
-      <li key={item.key}>
+    // Rail (the ✦ ask sheet open below 1280): icon only, the label in a tooltip, the badge as a dot-sized count.
+    const link = (
         <Link
           href={item.href}
           aria-current={active ? "page" : undefined}
+          aria-label={rail ? item.label : undefined}
           className={cn(
-            "relative flex h-10 items-center gap-3 rounded-md px-3 text-[14px]",
+            "relative flex h-10 items-center gap-3 rounded-md text-[14px]",
+            rail ? "justify-center px-0" : "px-3",
             tokens.focusRing,
             active ? "bg-primary-tint font-semibold text-foreground" : item.secondary ? "text-muted-foreground hover:bg-sunken hover:text-foreground" : "text-foreground/80 hover:bg-sunken hover:text-foreground",
           )}
         >
           {active ? <span aria-hidden className="absolute inset-y-1.5 start-0 w-[3px] rounded-full bg-primary" /> : null}
           <Icon className={cn("h-4 w-4 shrink-0", active ? "text-primary" : "text-muted-foreground")} aria-hidden />
-          <span className="flex-1">{item.label}</span>
+          {rail ? null : <span className="flex-1">{item.label}</span>}
           {item.badge ? (
-            <span className="min-w-5 rounded-full bg-primary-tint px-1.5 text-center text-[12px] font-medium num text-primary" aria-label={`${item.badge} לטיפול`}>
+            <span className={cn("rounded-full bg-primary-tint text-center font-medium num text-primary", rail ? "absolute -top-0.5 end-0.5 min-w-4 px-1 text-[10px]" : "min-w-5 px-1.5 text-[12px]")} aria-label={`${item.badge} לטיפול`}>
               <bdi dir="ltr">{badgeCount(item.badge)}</bdi>
             </span>
           ) : null}
         </Link>
+    );
+    return (
+      <li key={item.key}>
+        {rail ? (
+          <Tooltip>
+            <TooltipTrigger asChild>{link}</TooltipTrigger>
+            <TooltipContent side="left">{item.label}</TooltipContent>
+          </Tooltip>
+        ) : link}
       </li>
     );
   };
@@ -200,10 +211,10 @@ export function SideNav({
           ) : null}
         </div>
         {onReport && canReport && !groups ? (
-          <div className="px-3 pb-3">
-            <Button type="button" variant={reportVariant} onClick={onReport} className="h-11 w-full gap-2 text-[15px]" aria-label="דיווח מהיר">
+          <div className={rail ? "px-2 pb-3" : "px-3 pb-3"}>
+            <Button type="button" variant={reportVariant} onClick={onReport} className={cn("h-11 w-full gap-2 text-[15px]", rail && "px-0")} aria-label="דיווח מהיר" title={rail ? "דיווח מהיר" : undefined}>
               <Plus aria-hidden />
-              דיווח מהיר
+              {rail ? null : "דיווח מהיר"}
             </Button>
           </div>
         ) : null}

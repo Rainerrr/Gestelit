@@ -6,6 +6,7 @@ import {
   MEMORY_SOURCES,
   PAGE_CHARS,
   appendBullet,
+  bulletText,
   buildGraph,
   clip,
   isMemoryKind,
@@ -17,12 +18,16 @@ import {
   rewriteLinks,
   searchPages,
   slugify,
+  withoutSimilarBullets,
   type MemoryKind,
   type MemoryPage,
   type MemoryPageIndex,
   type MemorySource,
 } from "./core";
 import { MemorySlugTakenError, type MemoryStore } from "./store";
+
+/** Pages that hold the user's own preferences: a preference said again elsewhere is merged, never kept twice. */
+const PREFERENCE_KINDS = new Set<MemoryKind>(["about_me", "preference", "rule"]);
 
 /**
  * The memory operations. Every one takes the actor — the signed-in user's id, taken from the session by the caller
@@ -93,6 +98,32 @@ export const createMemoryService = (store: MemoryStore) => {
     };
   };
 
+  /**
+   * A preference said again on another page ("העדפות טבלאות רכש" and "עליי"): the older wording leaves that page, so
+   * the list holds one line per preference. Only preference-like pages (עליי, preference, rule). Returns the text it
+   * replaced, if any. Never fails the write.
+   */
+  const mergeAcrossPages = async (actor: MemoryActor, pageId: string, kind: MemoryKind, append: string | undefined): Promise<string | null> => {
+    if (!append?.trim() || !PREFERENCE_KINDS.has(kind)) return null;
+    try {
+      const others = ownAll(actor, await store.list(actor.userId)).filter((page) => page.id !== pageId && (PREFERENCE_KINDS.has(page.kind) || /העדפ/.test(page.title))).slice(0, 12);
+      let replaced: string | null = null;
+      for (const other of others) {
+        const full = own(actor, await store.getById(actor.userId, other.id));
+        if (!full) continue;
+        const body = withoutSimilarBullets(full.body, append);
+        if (body === null) continue;
+        replaced ??= full.body.split("\n").map(bulletText).find((line) => line && !body.includes(line)) ?? null;
+        const { links, linkSlugs } = linkTargets(body, full.title);
+        await store.update(actor.userId, full.id, { body, links, link_slugs: linkSlugs });
+        await store.logEvent({ userId: actor.userId, pageId: full.id, pageTitle: full.title, action: "replace", source: actor.source });
+      }
+      return replaced;
+    } catch {
+      return null;
+    }
+  };
+
   const write = async (actor: MemoryActor, input: MemoryWriteInput) => {
     assertActor(actor);
     const title = normalizeTitle(input.title);
@@ -102,9 +133,13 @@ export const createMemoryService = (store: MemoryStore) => {
     const current = own(actor, await store.getBySlug(actor.userId, slug));
     let body = current?.body ?? "";
     let action: "create" | "append" | "replace" | "update" = current ? "update" : "create";
+    // What the page held before this write ("ביטול" restores it) and the note a similar one replaced.
+    const previousBody = current?.body ?? null;
+    let replaced: string | null = null;
     if (typeof input.append === "string" && input.append.trim()) {
       const next = appendBullet(body, input.append, input.now);
-      if (next.already && current) return { page: current, created: false, already: true };
+      if (next.already && current) return { page: current, created: false, already: true, previousBody, replaced };
+      replaced = next.replaced;
       body = next.body;
       if (current) action = "append";
     } else if (typeof input.body === "string") {
@@ -129,13 +164,15 @@ export const createMemoryService = (store: MemoryStore) => {
       const page = own(actor, await store.update(actor.userId, current.id, fields));
       if (!page) throw new Error("MEMORY_NOT_FOUND");
       await store.logEvent({ userId: actor.userId, pageId: page.id, pageTitle: page.title, action, source: actor.source });
-      return { page, created: false, already: false };
+      replaced = (await mergeAcrossPages(actor, page.id, kind, input.append)) ?? replaced;
+      return { page, created: false, already: false, previousBody, replaced };
     }
     if ((await store.count(actor.userId)) >= MAX_PAGES) throw new Error("MEMORY_FULL");
     try {
       const page = own(actor, await store.insert({ ...fields, user_id: actor.userId, slug }))!;
       await store.logEvent({ userId: actor.userId, pageId: page.id, pageTitle: page.title, action: "create", source: actor.source });
-      return { page, created: true, already: false };
+      const replaced = await mergeAcrossPages(actor, page.id, kind, input.append);
+      return { page, created: true, already: false, previousBody: null, replaced };
     } catch (error) {
       if (!(error instanceof MemorySlugTakenError)) throw error;
       return write(actor, input); // written at the same moment from elsewhere: now it exists, so this updates it

@@ -100,7 +100,7 @@ const REGISTRY: Partial<Record<NavKey, ChipDef[]>> = {
     exportChip("תור העבודה לאקסל", "טבלה של כל העבודות הפתוחות (תור העבודה) עם תאריך אספקה, תחנה נוכחית ותקינות מול יעד, לאקסל"),
   ],
   weekly: [
-    { id: "week-incoming", label: "מה נכנס השבוע ומה להכין", prompt: "אילו עבודות נכנסו מ-BINA השבוע, ומה צריך להכין להן (קבצים, חומרים, תחנות)? טבלה.", requires: "get_bina_weekly_snapshot" },
+    { id: "week-incoming", label: "מה נכנס השבוע ומה להכין", prompt: "אילו עבודות נכנסו מ-BINA השבוע, ומה צריך להכין להן (חומרים, קבצים)? טבלה אחת של העבודות שנכנסו (get_bina_weekly_snapshot: incomingRows).", requires: "get_bina_weekly_snapshot" },
     { id: "week-vs-last", label: "השבוע מול שבוע שעבר", prompt: "השוואה בין השבוע לשבוע שעבר: עבודות שנכנסו, כמויות ותחנות.", requires: "get_bina_weekly_snapshot" },
     {
       id: "week-stations",
@@ -180,7 +180,7 @@ const REGISTRY: Partial<Record<NavKey, ChipDef[]>> = {
   salesTeam: [
     { id: "due", count: "due", label: "למי לחזור היום ({n})", prompt: "למי צריך לחזור היום ומי באיחור? טבלה לפי איש מכירות.", requires: "get_sales_followups_due" },
     { id: "by-rep", label: "טבלת פעילות לפי איש מכירות + אקסל", prompt: "טבלת פעילות המכירות לפי איש מכירות ב-30 הימים האחרונים כולל היום (אותה תקופה כמו \"חודש\" בלוח הצוות), לאקסל.", requires: "build_sales_activity_table" },
-    { id: "dormant", label: "לקוחות BINA בלי פעילות 60 יום", prompt: "אילו לקוחות BINA לא קיבלו פעילות מכירה 60 יום? טבלה.", requires: "get_sales_client_activity" },
+    { id: "dormant", label: "לקוחות BINA בלי פעילות 60 יום", prompt: "אילו לקוחות BINA לא קיבלו פעילות מכירה ב-60 הימים האחרונים? טבלה (build_sales_activity_table mode inactive_customers, days 60).", requires: "build_sales_activity_table" },
   ],
 };
 REGISTRY.salesActivity = REGISTRY.salesTeam;
@@ -220,6 +220,21 @@ export function chipsForScreen(screen: NavKey | null, context: ScreenChipContext
   const live = chips.filter((chip) => chip.kind !== "export").slice(0, 3);
   const exportOne = chips.find((chip) => chip.kind === "export");
   return exportOne ? [...live, exportOne] : live;
+}
+
+/**
+ * Page-header chips (admin spec §4.2: the page header carries at most ONE ✦ chip, beside the muted nudge line): the
+ * first live ✦ chip the page does not exclude. Every other chip stays in the dock's empty state (chipsForScreen), so
+ * the header row never scrolls, overflows or cuts a chip mid-word, also at 1093 with the dock open.
+ * `nudge: "only"` = the page keeps the nudge alone (no chip at all).
+ */
+export function headerChipsForScreen(
+  screen: NavKey | null,
+  context: ScreenChipContext,
+  options: { nudge?: boolean | "only"; exclude?: (chip: ScreenChip) => boolean } = {},
+): ScreenChip[] {
+  if (options.nudge === "only") return [];
+  return chipsForScreen(screen, context).filter((chip) => chip.kind === "ask" && !options.exclude?.(chip)).slice(0, 1);
 }
 
 /** "כאן אפשר לבקש: {cap1} · {cap2} · {cap3}" for the first open on a screen; null without capabilities. */
