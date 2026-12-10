@@ -37,6 +37,8 @@ export type ExportButtonProps<R> = {
   /** Label: admin "ייצוא" (default) · sales "ייצוא ל-Excel". */
   label?: string;
   disabled?: boolean;
+  /** Only the ⤓ glyph is visible; the label becomes the accessible name and the hover title (chart cards). */
+  iconOnly?: boolean;
   className?: string;
 };
 
@@ -64,7 +66,7 @@ export function sheetFromColumns<R>(name: string, columns: DataColumn<R>[], rows
 }
 
 export function ExportButton<R>({
-  filename, details, sheets, columns, rows, sheetName = "פירוט", fetchAll, total, href, label = "ייצוא", disabled, className,
+  filename, details, sheets, columns, rows, sheetName = "פירוט", fetchAll, total, href, label = "ייצוא", disabled, iconOnly, className,
 }: ExportButtonProps<R>) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState(false);
@@ -101,9 +103,9 @@ export function ExportButton<R>({
 
   return (
     <span className="inline-flex items-center gap-2">
-      <Button type="button" variant="ghost" size="sm" disabled={disabled || Boolean(busy)} onClick={() => void handleExport()} className={cn("gap-1.5", className)}>
+      <Button type="button" variant="ghost" size="sm" disabled={disabled || Boolean(busy)} onClick={() => void handleExport()} title={iconOnly ? label : undefined} className={cn("gap-1.5", className)}>
         <span aria-hidden>⤓</span>
-        {label}
+        {iconOnly ? <span className="sr-only">{label}</span> : label}
       </Button>
       {busy ? <span role="status" className="num text-[12px] text-muted-foreground">{busy}</span> : null}
       {error ? <span role="alert" className="text-[12px] text-late">הייצוא נכשל. נסו שוב.</span> : null}

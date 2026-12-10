@@ -54,6 +54,21 @@
     --tooltip-border: 240 6% 80%;
     --tooltip-text: 240 11% 11%;
     --tooltip-text-muted: 240 5% 34%;
+
+    /* Dashboard chart kit (components/kit/chart): validated with the dataviz checks (ordinal aging ramp passes
+       monotone L, step gaps and light-end contrast in both modes). Neutrals are "the rest"; purple = this period. */
+    --chart-current: 271 53% 37%;
+    --chart-previous: 240 6% 82%;
+    --chart-rest: 240 5% 62%;
+    --chart-bar: 240 5% 40%;
+    --chart-due-fill: 34 88% 50%;
+    --chart-late-fill: 0 70% 48%;
+    --chart-track: 240 8% 95%;
+    --chart-age-0: 240 5% 74%;
+    --chart-age-1: 0 70% 76%;
+    --chart-age-2: 0 64% 63%;
+    --chart-age-3: 0 64% 50%;
+    --chart-age-4: 0 74% 37%;
   }
 
   .dark {
@@ -103,6 +118,19 @@
     --tooltip-border: 240 6% 24%;
     --tooltip-text: 240 5% 92%;
     --tooltip-text-muted: 240 5% 70%;
+
+    --chart-current: 271 76% 76%;
+    --chart-previous: 240 5% 30%;
+    --chart-rest: 240 5% 52%;
+    --chart-bar: 240 5% 66%;
+    --chart-due-fill: 38 90% 58%;
+    --chart-late-fill: 0 80% 64%;
+    --chart-track: 240 7% 14%;
+    --chart-age-0: 240 5% 40%;
+    --chart-age-1: 0 42% 38%;
+    --chart-age-2: 0 54% 50%;
+    --chart-age-3: 0 72% 62%;
+    --chart-age-4: 0 92% 76%;
   }
 
   * {

@@ -4,6 +4,7 @@ import {
   CalendarRange,
   Clock,
   Factory,
+  Gauge,
   IdCard,
   Inbox,
   Layers,
@@ -14,7 +15,6 @@ import {
   RefreshCw,
   Route,
   Ship,
-  Sun,
   TriangleAlert,
   Truck,
   UserCog,
@@ -89,7 +89,7 @@ const ADMIN_PURCH: NavRole[] = ["admin", "purchasing"];
 const ADMIN_OFFICE: NavRole[] = ["admin", "office"];
 
 export const NAV_ITEMS: NavItem[] = [
-  { key: "today", label: "היום", href: "/admin", icon: Sun, group: "top", roles: ADMIN, badge: "todayExceptions", badgeTone: "late", phoneTab: { admin: 1 } },
+  { key: "today", label: "תמונת מצב", href: "/admin", icon: Gauge, group: "top", roles: ADMIN, badge: "todayExceptions", badgeTone: "late", phoneTab: { admin: 1 } },
   { key: "weekly", label: "השבוע", href: "/admin/weekly", icon: CalendarRange, group: "top", roles: ["admin", "production"] },
 
   { key: "jobs", label: "עבודות", href: "/admin/jobs", icon: Package, group: "production", roles: ADMIN_PROD, match: ["/admin/session"], badge: "lateJobs", badgeTone: "late", phoneTab: { admin: 2, production: 1 } },
@@ -128,6 +128,8 @@ export const PAGE_ENTRIES: PageEntry[] = [
   { path: "/account/memory", label: "מה העוזר זוכר", roles: "all" },
   { path: "/account", label: "החשבון שלי", roles: "all" },
   { path: "/admin/ask/table", label: "שאלו", roles: ["admin", "purchasing"] },
+  // The operational "היום" board (admin spec §5.2), one click from תמונת מצב ("דורש טיפול היום ›").
+  { path: "/admin/today", label: "היום", roles: ADMIN, highlight: "today" },
   { path: "/admin/session", label: "משמרת", roles: ADMIN_PROD, highlight: "jobs" },
   { path: "/admin/stations/posters", label: "תחנות", roles: ADMIN_PROD, highlight: "stations" },
   { path: "/admin/messages", label: "הודעות לרצפה", roles: ADMIN },
