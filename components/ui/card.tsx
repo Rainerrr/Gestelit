@@ -1,20 +1,34 @@
+"use client"
+
 import * as React from "react"
 
 import { cn } from "@/lib/utils"
 
+/** Dev-only: a Card inside a Card is a nested surface (spec R10 / H5). */
+const CardNesting = React.createContext(false)
+
 const Card = React.forwardRef<
   HTMLDivElement,
   React.HTMLAttributes<HTMLDivElement>
->(({ className, ...props }, ref) => (
-  <div
-    ref={ref}
-    className={cn(
-      "rounded-xl border bg-card text-card-foreground shadow-sm",
-      className
-    )}
-    {...props}
-  />
-))
+>(({ className, ...props }, ref) => {
+  const nested = React.useContext(CardNesting)
+  React.useEffect(() => {
+    if (nested && process.env.NODE_ENV === "development")
+      console.warn("Card nested inside a Card: use a section heading + hairline instead (spec R10).")
+  }, [nested])
+  return (
+    <CardNesting.Provider value>
+      <div
+        ref={ref}
+        className={cn(
+          "rounded-lg border bg-card text-card-foreground",
+          className
+        )}
+        {...props}
+      />
+    </CardNesting.Provider>
+  )
+})
 Card.displayName = "Card"
 
 const CardHeader = React.forwardRef<

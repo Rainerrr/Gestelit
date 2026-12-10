@@ -22,7 +22,7 @@ function query(params: Record<string, string | number | boolean | null | undefin
   return text ? `?${text}` : "";
 }
 
-export type SalesJobsResponse = { rows: SalesJobRow[]; truncated: boolean; scope: SalesViewScope; canViewTeam: boolean; search: string };
+export type SalesJobsResponse = { rows: SalesJobRow[]; truncated: boolean; scope: SalesViewScope; canViewTeam: boolean; search: string; /** A rep's exact pk"a search matched only another rep's customer. */ otherOwner?: boolean };
 
 export async function fetchSalesJobsApi(params: { q?: string; customerCode?: number | null; open?: boolean; scope?: SalesViewScope; limit?: number }, signal?: AbortSignal) {
   return json<SalesJobsResponse>(await fetch(`/api/sales/jobs${query({

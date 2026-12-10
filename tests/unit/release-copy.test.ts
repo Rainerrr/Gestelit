@@ -8,22 +8,24 @@ import { describe, expect, it } from "vitest";
  */
 const ROOT = path.resolve(__dirname, "../..");
 const SCREENS = [
-  "app/admin/bina",
+  "app/admin/release",
   "app/admin/jobs",
   "app/admin/workflows",
   "app/admin/manage",
+  "app/admin/stations",
+  "app/admin/weekly",
   "app/admin/_components",
   "components/admin",
   "app/(worker)",
   "components/work",
   "components/worker",
   "lib/i18n",
-  // Procurement screen (also rendered at /purchasing) and AI drafts the user sees.
-  "app/admin/operations",
+  // Procurement screens and AI drafts the user sees.
+  "app/purchasing",
   "lib/ai/tools",
 ];
 // AI prompt text that tells the model NOT to present load; not visible copy.
-const PROMPT_EXCEPTIONS = new Set(["app/admin/bina/weekly/page.tsx"]);
+const PROMPT_EXCEPTIONS = new Set<string>([]);
 const BANNED = /תכנון|תוכנית ייצור|תוכנית הייצור|עומס|יצירת עבודה/;
 
 const walk = (dir: string): string[] =>
@@ -48,11 +50,20 @@ describe("release wording on production screens", () => {
     expect(hits).toEqual([]);
   });
 
+  // The release flow left the retired BINA screen (P4) for /admin/release (P2a).
+  const RELEASE_DIRS = ["app/admin/release", "components/admin"].map((dir) => path.join(ROOT, dir));
+  const releaseFiles = RELEASE_DIRS.flatMap((dir) => {
+    try {
+      return walk(dir);
+    } catch {
+      return [];
+    }
+  });
   it("states that the PKA itself is unchanged in BINA and that every route station sees it", () => {
-    const bina = readFileSync(path.join(ROOT, "app/admin/bina/_components/bina-dashboard.tsx"), "utf8");
-    expect(bina).toContain("הפק״ע קיימת ב-BINA ואינה משתנה; כאן רק בוחרים מסלול תחנות ומשחררים לעובדים");
-    expect(bina).toContain("כל התחנות במסלול יראו את העבודה");
-    expect(bina).toContain("שחרור לרצפה – העובדים יראו בתחנות");
-    expect(bina).not.toContain("בתחנה הראשונה");
+    const release = releaseFiles.map((file) => readFileSync(file, "utf8")).join("\n");
+    // One context line (spec §5.6): every route station sees the job, BINA is not changed.
+    expect(release).toContain("ב-BINA לא משתנה דבר");
+    expect(release).toContain("כל התחנות במסלול יראו את העבודה");
+    expect(release).not.toContain("בתחנה הראשונה");
   });
 });

@@ -55,7 +55,9 @@ const IDENTITY_KEYS = ["user_id", "userId", "user", "email", "owner", "owner_id"
 const str = (value: unknown) => (typeof value === "string" ? value : undefined);
 const MEMORY_SOURCE_LABEL = "הזיכרון שלי";
 
-export type MemoryToolResult = { name: string; data: unknown; rowCount: number; sources: string[]; freshness: null; wrote?: boolean };
+/** One memory write of a turn, for the inline "נשמר בזיכרון: … · ביטול" (never sent to the model). */
+export type MemoryWriteRecord = { pageId: string; title: string; text: string; created: boolean; previousBody: string | null; replaced: string | null; /** The note was already in memory: nothing was written, nothing to undo. */ already?: boolean };
+export type MemoryToolResult = { name: string; data: unknown; rowCount: number; sources: string[]; freshness: null; wrote?: boolean; write?: MemoryWriteRecord };
 
 /** Runs one memory tool for the actor (from the session). Throws a MEMORY_* code on a refused or invalid call. */
 export const runMemoryTool = async (
@@ -101,17 +103,22 @@ export const runMemoryTool = async (
         aliases: args.aliases,
         ref: str(args.ref),
       });
-      return done(
+      const written = done(
         {
           saved: !result.already,
           already: result.already,
           created: result.created,
           title: result.page.title,
-          next: result.already ? "Already in memory; no need to mention it." : "Tell the user briefly: שמרתי בזיכרון.",
+          ...(result.replaced ? { replacedSimilar: result.replaced } : {}),
+          next: result.already ? "Already in memory; no need to mention it." : "Say it once, in one line: נשמר בזיכרון: <the note>. Never add that it cannot be applied or is already so.",
         },
         1,
         !result.already,
       );
+      const text = (append?.trim() ? append : body ?? "").replace(/\s+/g, " ").replace(/^\d{1,2}[./]\d{1,2}[./]\d{2,4}\s*[:\-–·]?\s*/, "").trim().slice(0, 200);
+      // Already noted: the answer says so (quoted, no ביטול: nothing changed), never a second "נשמר".
+      if (result.already) return { ...written, write: { pageId: result.page.id, title: result.page.title, text, created: false, previousBody: null, replaced: null, already: true } };
+      return { ...written, write: { pageId: result.page.id, title: result.page.title, text, created: result.created, previousBody: result.previousBody ?? null, replaced: result.replaced ?? null } };
     }
     case "memory_forget": {
       const result = await memory.forget(actor, { title: str(args.title) ?? "", text: str(args.text) });

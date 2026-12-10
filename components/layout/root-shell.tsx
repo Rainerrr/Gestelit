@@ -3,15 +3,20 @@
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 
-export function RootShell({ children }: { children: ReactNode }) {
-  const pathname = usePathname();
+/**
+ * Routes that render their own full-bleed chrome: every portal area under AppShell (admin, purchasing, sales,
+ * alerts, account) and the bare auth pages. Prefix match, so every sub-route (/purchasing/finance, /alerts/…) is
+ * edge to edge too. Everything else (the worker flow, /complaints, /status) keeps the centred container.
+ */
+const FULL_BLEED_PREFIXES = ["/admin", "/sales", "/purchasing", "/alerts", "/account", "/sign-in", "/activate"];
 
-  if (
-    pathname.startsWith("/sales") ||
-    pathname.startsWith("/admin") ||
-    ["/purchasing", "/sign-in", "/activate", "/account"].includes(pathname) ||
-    pathname.startsWith("/account/")
-  ) {
+const isFullBleed = (pathname: string) =>
+  FULL_BLEED_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
+
+export function RootShell({ children }: { children: ReactNode }) {
+  const pathname = usePathname() || "/";
+
+  if (isFullBleed(pathname)) {
     return <>{children}</>;
   }
 

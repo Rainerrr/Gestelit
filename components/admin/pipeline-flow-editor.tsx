@@ -17,24 +17,9 @@ import {
   rectSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import {
-  ArrowDown,
-  ArrowLeft,
-  ArrowUp,
-  Check,
-  ClipboardCheck,
-  Flag,
-  GripVertical,
-  LockKeyhole,
-  Plus,
-  Search,
-  Trash2,
-  Undo2,
-  Workflow,
-} from "lucide-react";
+import { Check, GripVertical, LockKeyhole, Plus, Search, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import type { PipelinePresetWithSteps, Station } from "@/lib/types";
 import { MAX_WORKFLOW_STEPS, type WorkflowPlan } from "@/lib/workflows/plan";
@@ -42,16 +27,16 @@ import { WorkflowAgentSetup } from "./workflow-agent-config";
 import type { WorkflowAgentConfig } from "@/lib/workflows/agent";
 import { WorkflowAiPanel } from "./workflow-ai-panel";
 import { filterHebrew } from "@/lib/search/hebrew";
+import { int } from "@/lib/format/display";
+import { EmptyLine } from "@/components/kit/data/states";
+import { stationTypeLabel } from "@/app/admin/stations/_components/station-labels";
+import { ConfirmDialog, RowMenu } from "@/app/admin/stations/_components/floor-ui";
 
-const stationTypes: Record<string, string> = {
-  digital_press: "דפוס דיגיטלי",
-  cutting: "חיתוך",
-  binding: "כריכה וגימור",
-  folding: "קיפול",
-  lamination: "למינציה",
-  shrink: "אריזה בשרינק",
-  other: "כללי",
-};
+/**
+ * Route editor (admin spec §5.8): the stations as chips in reading order (drag to reorder), each with its target
+ * rate (the station's rated speed, יח׳/שעה). Move, first-product approval and removal live in the chip's ⋯; removal
+ * asks first. One flat section, no nested cards; purple only on the selected chip and ✦.
+ */
 export type PipelineStation = {
   id: string;
   station: Station;
@@ -93,7 +78,13 @@ type NodeProps = {
   onRemove: () => void;
   onApprove: () => void;
 };
-const StationNode = ({
+
+const rateText = (station: Station) => {
+  const rate = Number(station.rated_units_per_hour);
+  return rate > 0 ? `${int(rate)} לשעה` : "—";
+};
+
+const StationChip = ({
   item,
   index,
   total,
@@ -106,140 +97,66 @@ const StationNode = ({
   onRemove,
   onApprove,
 }: NodeProps) => {
-  const {
-    attributes,
-    listeners,
-    setNodeRef,
-    transform,
-    transition,
-    isDragging,
-  } = useSortable({ id: item.id, disabled });
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: item.id, disabled });
+  const rate = Number(item.station.rated_units_per_hour);
   return (
     <li
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
-      className={cn(
-        "relative flex w-full shrink-0 items-center gap-3 md:w-auto",
-        isDragging && "z-20",
-      )}
+      className={cn("flex items-center gap-1.5", isDragging && "z-20")}
     >
       <div
         className={cn(
-          "w-full rounded-xl border bg-card shadow-sm md:w-60",
-          selected ? "border-primary ring-2 ring-primary/15" : "border-border",
-          isDragging && "shadow-xl",
-          !item.station.is_active && "border-amber-500",
+          "inline-flex h-9 max-w-full items-center rounded-md border bg-background text-[13px]",
+          selected ? "border-primary ring-1 ring-primary/30" : "border-border",
+          !item.station.is_active && "border-due",
+          isDragging && "opacity-80",
         )}
       >
-        <div className="flex items-center gap-2 border-b border-border/60 px-3 py-2">
-          <span className="flex h-6 w-6 items-center justify-center rounded-md bg-primary/10 text-xs font-bold text-primary">
-            {index + 1}
-          </span>
-          <span className="text-xs text-muted-foreground">
-            {index === 0
-              ? "תחנה ראשונה"
-              : index === total - 1
-                ? "תחנה אחרונה"
-                : "שלב בתהליך"}
-          </span>
-          <button
-            type="button"
-            {...attributes}
-            {...listeners}
-            disabled={disabled}
-            aria-label={`גרירת תחנה ${item.station.name}`}
-            className="mr-auto flex h-8 w-8 touch-none items-center justify-center rounded-md text-muted-foreground hover:bg-muted disabled:opacity-30"
-          >
-            <GripVertical className="h-4 w-4" />
-          </button>
-        </div>
+        <button
+          type="button"
+          {...attributes}
+          {...listeners}
+          disabled={disabled}
+          aria-label={`גרירת תחנה ${item.station.name}`}
+          className="flex h-full w-6 touch-none items-center justify-center text-muted-foreground disabled:hidden"
+        >
+          <GripVertical className="h-3.5 w-3.5" />
+        </button>
         <button
           type="button"
           onClick={onSelect}
           aria-pressed={selected}
           aria-label={`בחירת תחנה ${item.station.name}`}
-          className="block min-h-20 w-full px-4 py-3 text-right focus-visible:outline-primary"
+          title={`${item.station.code} · ${stationTypeLabel(item.station.station_type)}${!item.station.is_active ? " · תחנה מושבתת" : ""}`}
+          className={cn("flex h-full min-w-0 items-center gap-1.5 px-1.5 text-start", disabled && "pr-2.5")}
         >
-          <span className="block text-sm font-semibold leading-relaxed">
-            {item.station.name}
-          </span>
-          <span className="mt-1 block text-xs text-muted-foreground">
-            {item.station.code} ·{" "}
-            {stationTypes[item.station.station_type] ??
-              item.station.station_type}
-          </span>
-          {item.agent_config && (
-            <span className="mt-2 block text-xs font-medium text-slate-500">
-              ✦ {item.agent_config.name}
-            </span>
-          )}
-        </button>
-        {!item.station.is_active && (
-          <p className="px-3 pb-2 text-xs text-amber-700 dark:text-amber-300">
-            תחנה לא פעילה, בחרו תחנה חלופית
-          </p>
-        )}
-        {canApprove && (
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={onApprove}
-            aria-pressed={approval}
-            aria-label={`אישור מוצר ראשון בתחנה ${item.station.name}`}
-            className={cn(
-              "flex min-h-10 w-full items-center gap-2 border-t px-3 text-xs disabled:opacity-60",
-              approval
-                ? "bg-primary/10 text-primary"
-                : "text-muted-foreground hover:bg-muted",
-            )}
+          <span className="num text-[12px] text-muted-foreground">{int(index + 1)}</span>
+          <span className="truncate font-medium">{item.station.name}</span>
+          <span
+            className="num shrink-0 text-[12px] text-muted-foreground"
+            title={rate > 0 ? `קצב יעד: ${int(rate)} יח׳ לשעה (מהגדרות התחנה)` : "לא הוגדר קצב יעד לתחנה"}
           >
-            <ClipboardCheck className="h-4 w-4" />
-            אישור מוצר ראשון{approval && <Check className="mr-auto h-4 w-4" />}
-          </button>
-        )}
-        {!disabled && (
-          <div className="flex items-center justify-between border-t border-border/60 px-2 py-1">
-            <div className="flex">
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                disabled={index === 0}
-                onClick={() => onMove(-1)}
-                aria-label={`הקדמת ${item.station.name}`}
-              >
-                <ArrowUp className="h-4 w-4" />
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                disabled={index === total - 1}
-                onClick={() => onMove(1)}
-                aria-label={`דחיית ${item.station.name}`}
-              >
-                <ArrowDown className="h-4 w-4" />
-              </Button>
-            </div>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={onRemove}
-              aria-label={`הסרת ${item.station.name}`}
-              className="text-muted-foreground hover:text-destructive"
-            >
-              <Trash2 className="h-4 w-4" />
-            </Button>
-          </div>
-        )}
+            {rateText(item.station)}
+          </span>
+          {approval ? <span className="shrink-0 text-[12px] text-muted-foreground" title="אישור מוצר ראשון">· מוצר ראשון</span> : null}
+          {item.agent_config ? <span className="max-w-[10rem] truncate text-[12px] text-muted-foreground" title="סוכן AI בתחנה">· ✦ {item.agent_config.name}</span> : null}
+          {!item.station.is_active ? <span className="shrink-0 text-[12px] text-due">· מושבתת</span> : null}
+        </button>
+        {!disabled ? (
+          <RowMenu
+            label={`פעולות לתחנה ${item.station.name}`}
+            className="h-8 w-7 lg:h-8 lg:w-7"
+            items={[
+              { label: "הקדמה", onSelect: () => onMove(-1), disabled: index === 0 },
+              { label: "דחייה", onSelect: () => onMove(1), disabled: index === total - 1 },
+              { label: approval ? "ביטול אישור מוצר ראשון" : "אישור מוצר ראשון", onSelect: onApprove, hidden: !canApprove },
+              { label: "הסרה מהמסלול…", onSelect: onRemove, danger: true },
+            ]}
+          />
+        ) : null}
       </div>
-      {index < total - 1 && (
-        <ArrowLeft
-          aria-hidden
-          className="hidden h-5 w-5 shrink-0 text-primary/50 md:block"
-        />
-      )}
+      {index < total - 1 ? <span aria-hidden className="text-muted-foreground">←</span> : null}
     </li>
   );
 };
@@ -279,6 +196,7 @@ export const PipelineFlowEditor = ({
     expected: string;
   } | null>(null);
   const [notice, setNotice] = useState("");
+  const [removing, setRemoving] = useState<PipelineStation | null>(null);
   const locked = disabled || isLocked;
   const fingerprint = stateKey(stations, firstProductFlags);
   const sensors = useSensors(
@@ -355,13 +273,17 @@ export const PipelineFlowEditor = ({
     (s) => [s.name, s.code],
   );
   const selectedNode = stations.find((s) => s.id === selected);
+  const handleRemove = (item: PipelineStation) => {
+    const flags = { ...firstProductFlags };
+    delete flags[item.id];
+    handleChange(stations.filter((s) => s.id !== item.id), flags);
+    if (selected === item.id) setSelected(null);
+  };
+  const approvals = stations.filter((s) => firstProductFlags[s.id]).length;
   return (
     <div className={cn("min-w-0 space-y-4", className)} dir="rtl">
       {isLocked && (
-        <p
-          role="status"
-          className="flex items-center gap-2 rounded-lg bg-amber-500/10 p-3 text-sm"
-        >
+        <p role="status" className="flex items-center gap-2 text-[13px] text-due">
           <LockKeyhole className="h-4 w-4" />
           התהליך נעול כי הייצור התחיל. אפשר לצפות בתחנות ובנקודות האישור.
         </p>
@@ -402,113 +324,73 @@ export const PipelineFlowEditor = ({
           </Button>
         </div>
       )}
-      <div className="overflow-hidden rounded-xl border border-border bg-muted/20">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-4 py-3">
-          <div className="flex items-center gap-2">
-            <Workflow className="h-4 w-4 text-primary" />
-            <h4 className="text-sm font-semibold">מפת תהליך הייצור</h4>
-            <Badge variant="secondary">{stations.length} תחנות</Badge>
-          </div>
-          {!locked && (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              disabled={!undo || undo.expected !== fingerprint}
-              onClick={() => {
-                if (undo) {
-                  applyFlags(undo.flags);
-                  onStationsChange(undo.stations);
-                  setUndo(null);
-                  setNotice("השינוי האחרון בוטל.");
-                }
-              }}
-            >
-              <Undo2 className="ml-1 h-4 w-4" />
-              ביטול שינוי
-            </Button>
-          )}
-        </div>
-        <div
-          className="max-w-full overflow-x-auto p-4 md:p-6"
-          tabIndex={0}
-          aria-label="מפת תחנות, ניתן לגלול אופקית"
-        >
-          {stations.length === 0 ? (
-            <div className="flex min-h-44 flex-col items-center justify-center text-center">
-              <Workflow className="mb-3 h-8 w-8 text-primary/60" />
-              <p className="font-medium">כל תהליך מתחיל בתחנה אחת</p>
-              <p className="mt-2 max-w-sm text-sm text-muted-foreground">
-                בחרו תחנה מהספרייה למטה, טענו תבנית או תארו לעוזר AI מה מייצרים.
-              </p>
-            </div>
-          ) : (
-            <DndContext
-              sensors={sensors}
-              collisionDetection={closestCenter}
-              onDragEnd={handleDragEnd}
-            >
-              <SortableContext
-                items={stations.map((s) => s.id)}
-                strategy={rectSortingStrategy}
-                disabled={locked}
+      <section aria-label="תחנות במסלול" className="space-y-3">
+        <div className="flex min-h-8 flex-wrap items-center justify-between gap-2 border-b pb-1.5">
+          <h4 className="text-[13px] font-semibold">
+            תחנות במסלול <span className="num font-normal text-muted-foreground">({int(stations.length)})</span>
+          </h4>
+          <div className="flex items-center gap-3 text-[12px] text-muted-foreground">
+            {stations.length > 0 ? (
+              <span>
+                נספר בתחנה האחרונה: <span className="text-foreground">{stations[stations.length - 1].station.name}</span>
+                {approvals ? <> · <span className="num">{int(approvals)}</span> אישורי מוצר ראשון</> : null}
+              </span>
+            ) : null}
+            {!locked && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-7 px-2"
+                disabled={!undo || undo.expected !== fingerprint}
+                onClick={() => {
+                  if (undo) {
+                    applyFlags(undo.flags);
+                    onStationsChange(undo.stations);
+                    setUndo(null);
+                    setNotice("השינוי האחרון בוטל.");
+                  }
+                }}
               >
-                <ol className="flex flex-col gap-3 md:w-max md:flex-row md:items-center">
-                  {stations.map((item, i) => (
-                    <StationNode
-                      key={item.id}
-                      item={item}
-                      index={i}
-                      total={stations.length}
-                      selected={selected === item.id}
-                      disabled={locked}
-                      approval={!!firstProductFlags[item.id]}
-                      canApprove={!!onToggleFirstProductQA}
-                      onSelect={() =>
-                        setSelected(selected === item.id ? null : item.id)
-                      }
-                      onApprove={() => {
-                        if (!locked)
-                          handleChange(stations, {
-                            ...firstProductFlags,
-                            [item.id]: !firstProductFlags[item.id],
-                          });
-                      }}
-                      onMove={(offset) =>
-                        handleChange(arrayMove(stations, i, i + offset))
-                      }
-                      onRemove={() => {
-                        const flags = { ...firstProductFlags };
-                        delete flags[item.id];
-                        handleChange(
-                          stations.filter((s) => s.id !== item.id),
-                          flags,
-                        );
-                        if (selected === item.id) setSelected(null);
-                      }}
-                    />
-                  ))}
-                </ol>
-              </SortableContext>
-            </DndContext>
-          )}
-        </div>
-        {stations.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2 border-t border-border px-4 py-3 text-xs text-muted-foreground">
-            <Flag className="h-4 w-4" />
-            <span>
-              התוצר נספר בתחנה האחרונה:{" "}
-              <strong className="text-foreground">
-                {stations[stations.length - 1].station.name}
-              </strong>
-            </span>
-            <span className="mr-auto">
-              {stations.filter((s) => firstProductFlags[s.id]).length} נקודות
-              אישור מוצר ראשון
-            </span>
+                <Undo2 className="ml-1 h-3.5 w-3.5" />
+                ביטול שינוי
+              </Button>
+            )}
           </div>
+        </div>
+        {stations.length === 0 ? (
+          <EmptyLine text="עדיין אין תחנות במסלול. הוסיפו תחנה מהרשימה למטה או בקשו ✦ הצעת מסלול." />
+        ) : (
+          <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+            <SortableContext items={stations.map((s) => s.id)} strategy={rectSortingStrategy} disabled={locked}>
+              <ol className="flex flex-wrap items-center gap-x-1.5 gap-y-2" aria-label="סדר התחנות, מימין לשמאל">
+                {stations.map((item, i) => (
+                  <StationChip
+                    key={item.id}
+                    item={item}
+                    index={i}
+                    total={stations.length}
+                    selected={selected === item.id}
+                    disabled={locked}
+                    approval={!!firstProductFlags[item.id]}
+                    canApprove={!!onToggleFirstProductQA}
+                    onSelect={() => setSelected(selected === item.id ? null : item.id)}
+                    onApprove={() => {
+                      if (!locked)
+                        handleChange(stations, {
+                          ...firstProductFlags,
+                          [item.id]: !firstProductFlags[item.id],
+                        });
+                    }}
+                    onMove={(offset) => handleChange(arrayMove(stations, i, i + offset))}
+                    onRemove={() => setRemoving(item)}
+                  />
+                ))}
+              </ol>
+            </SortableContext>
+          </DndContext>
         )}
-      </div>
+      </section>
       {showAgentSetup && selectedNode && (
         <WorkflowAgentSetup
           stationName={selectedNode.station.name}
@@ -523,81 +405,65 @@ export const PipelineFlowEditor = ({
           }
         />
       )}
-      {showAgentSetup && !selectedNode && stations.length > 0 && !locked && (
-        <p className="text-xs text-muted-foreground">
-          בחרו תחנה במפה כדי להגדיר לה סוכן AI.
-        </p>
-      )}
       {showStationAdder && !locked && (
-        <section className="space-y-3" aria-label="ספריית תחנות">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h4 className="text-sm font-semibold">הוספת תחנה לתהליך</h4>
-            <p className="text-xs text-muted-foreground">
-              {selectedNode
-                ? `התחנה תתווסף אחרי ${selectedNode.station.name}`
-                : "התחנה תתווסף בסוף הרצף"}
+        <section className="space-y-2" aria-label="הוספת תחנה לתהליך">
+          <div className="flex min-h-8 flex-wrap items-center justify-between gap-2 border-b pb-1.5">
+            <h4 className="text-[13px] font-semibold">הוספת תחנה</h4>
+            <p className="text-[12px] text-muted-foreground">
+              {selectedNode ? `תתווסף אחרי ${selectedNode.station.name}` : "תתווסף בסוף המסלול"}
             </p>
           </div>
           <div className="flex flex-col gap-2 sm:flex-row">
             <div className="relative flex-1">
-              <Search className="absolute right-3 top-3 h-4 w-4 text-muted-foreground" />
+              <Search className="absolute right-3 top-2.5 h-4 w-4 text-muted-foreground" />
               <Input
                 aria-label="חיפוש תחנה"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="חיפוש לפי שם או קוד תחנה"
-                className="pr-9"
+                className="h-9 pr-9"
               />
             </div>
             <select
               aria-label="סינון סוג תחנה"
               value={type}
               onChange={(e) => setType(e.target.value)}
-              className="h-10 rounded-md border border-input bg-background px-3 text-sm"
+              className="h-9 rounded-md border border-input bg-background px-3 text-sm"
             >
               <option value="">כל סוגי התחנות</option>
               {[...new Set(active.map((s) => s.station_type))]
-                .sort()
+                .sort((a, b) => stationTypeLabel(a).localeCompare(stationTypeLabel(b), "he"))
                 .map((t) => (
                   <option key={t} value={t}>
-                    {stationTypes[t] ?? t}
+                    {stationTypeLabel(t)}
                   </option>
                 ))}
             </select>
           </div>
-          <div className="grid max-h-52 grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2 xl:grid-cols-3">
+          <ul className="flex flex-wrap gap-1.5">
             {filtered.map((s) => {
               const added = stations.some((n) => n.id === s.id);
               return (
-                <button
-                  key={s.id}
-                  type="button"
-                  disabled={added || stations.length >= MAX_WORKFLOW_STEPS}
-                  onClick={() => handleAdd(s)}
-                  aria-label={`הוספת תחנה ${s.name}`}
-                  className="flex min-h-14 items-center gap-3 rounded-lg border border-border bg-card px-3 py-2 text-right transition-colors hover:border-primary hover:bg-primary/5 disabled:opacity-45"
-                >
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-sm font-medium">{s.name}</span>
-                    <span className="block text-xs text-muted-foreground">
-                      {s.code} ·{" "}
-                      {stationTypes[s.station_type] ?? s.station_type}
-                    </span>
-                  </span>
-                  {added ? (
-                    <Check className="h-4 w-4 text-primary" />
-                  ) : (
-                    <Plus className="h-4 w-4" />
-                  )}
-                </button>
+                <li key={s.id}>
+                  <button
+                    type="button"
+                    disabled={added || stations.length >= MAX_WORKFLOW_STEPS}
+                    onClick={() => handleAdd(s)}
+                    aria-label={`הוספת תחנה ${s.name}`}
+                    title={`${s.code} · ${stationTypeLabel(s.station_type)}`}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5 text-[13px] hover:bg-muted disabled:opacity-50"
+                  >
+                    {added ? <Check className="h-3.5 w-3.5 text-muted-foreground" /> : <Plus className="h-3.5 w-3.5 text-muted-foreground" />}
+                    <span>{s.name}</span>
+                    {!s.name.includes(stationTypeLabel(s.station_type)) ? (
+                      <span className="text-[12px] text-muted-foreground">{stationTypeLabel(s.station_type)}</span>
+                    ) : null}
+                  </button>
+                </li>
               );
             })}
-          </div>
-          {!filtered.length && (
-            <p className="py-3 text-sm text-muted-foreground">
-              לא נמצאו תחנות פעילות שמתאימות לחיפוש.
-            </p>
-          )}
+          </ul>
+          {!filtered.length && <EmptyLine text="לא נמצאו תחנות פעילות שמתאימות לחיפוש." />}
           {stations.length >= MAX_WORKFLOW_STEPS && (
             <p className="text-xs text-muted-foreground">
               ניתן להוסיף עד {MAX_WORKFLOW_STEPS} תחנות לתהליך.
@@ -605,12 +471,24 @@ export const PipelineFlowEditor = ({
           )}
         </section>
       )}
-      <p className="text-xs text-muted-foreground" role="status">
+      <p className="text-[12px] text-muted-foreground" role="status">
         {notice ||
           (locked
             ? "תצוגת הרצף השמור"
-            : "גררו את ידית התחנה או השתמשו בחצים לשינוי הסדר. השינויים נשמרים רק בשמירה.")}
+            : "גררו תחנה כדי לשנות את הסדר, או השתמשו ב-⋯. השינויים נשמרים רק בשמירה.")}
       </p>
+      <ConfirmDialog
+        open={Boolean(removing)}
+        onOpenChange={(next) => !next && setRemoving(null)}
+        title={`להסיר את "${removing?.station.name ?? ""}" מהמסלול?`}
+        description="התחנה תוסר מהטיוטה. השינוי נשמר רק בשמירת המסלול, ואפשר לבטל אותו."
+        confirmLabel="הסרה"
+        danger
+        onConfirm={() => {
+          if (removing) handleRemove(removing);
+          setRemoving(null);
+        }}
+      />
     </div>
   );
 };

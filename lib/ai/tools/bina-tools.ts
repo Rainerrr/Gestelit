@@ -1,4 +1,5 @@
 import { BINA_OPERATIONAL_START } from "@/lib/bina/operational-scope";
+import { blockerWord, releaseBlockers, type WorkOrderRow } from "@/app/admin/release/_components/release-data";
 import {fetchProcurementAnalysis,procurementSearchFeedback} from "@/lib/data/operations";
 import {fetchMaintenanceStations} from "@/lib/data/maintenance";
 import {createServiceSupabase} from "@/lib/supabase/client";
@@ -30,10 +31,15 @@ import {
   fetchBinaWorkOrders,
 } from "@/lib/data/bina";
 import { fetchAvailableMetrics } from "@/lib/ai/semantic-catalog";
-import { aiToolExtensions, findAiToolExtension } from "@/lib/ai/tools/registry";
+import { aiToolExtensions, findAiToolExtension, type AiToolContext } from "@/lib/ai/tools/registry";
+import type { AiTableArtifact } from "@/lib/ai/tables/types";
 import { PROCUREMENT_GRAIN_LABELS } from "@/lib/ai/tools/procurement-tools";
 import type { SupplierRole } from "@/lib/procurement/supplier-roles";
 import { sanitizeToolText } from "@/lib/ai/safety";
+import { CUSTOMER_DEBT_CAVEAT_HE, CUSTOMER_DEBT_NOTE } from "@/lib/ai/finance-caveats";
+import { attachTable, type AttachedTable } from "@/lib/ai/tables/attach";
+import type { ServerSupplierRow } from "@/lib/procurement/ledger";
+import { mergeSupplierSpend, spendText, supplierSpendLines } from "@/lib/ai/tools/procurement-supplier-rows";
 
 export type AiToolResult = {
   name: string;
@@ -42,6 +48,10 @@ export type AiToolResult = {
   sources: string[];
   citations?: AiToolCitation[];
   freshness?: string | null;
+  /** A table for the browser (B5). Never sent to the model; the orchestrator strips it. */
+  table?: AiTableArtifact;
+  /** The built rows behind `table`, kept server-side so the orchestrator can merge two calls into one table. */
+  attached?: AttachedTable;
 };
 
 export type AiToolCitation = {
@@ -96,6 +106,58 @@ function citationsFromRows(source: string, rows: unknown[]): AiToolCitation[] {
     .map((row, index) => citationFromRow(source, row, index));
 }
 
+const SKIP_STATUS = /נשלח|נשלחה|בוטל|בוטלה|הושלם|הושלמה|סגור|סגורה|shipped|sent|complete|cancel/i;
+
+/**
+ * This week's incoming jobs as table rows (the weekly chip "מה נכנס השבוע ומה להכין"): one row per job, whether it
+ * is still to prepare, and its material readiness, so one table answers the question (no 1-row readiness tables).
+ */
+export async function weeklyIncomingRows(orders: Array<{ id: number; customer: string; title: string; received: string; due: string | null; quantity: number | null; status: string }>, readiness: (id: number) => Promise<string | null> = async (id) => {
+  const { rows } = await fetchBinaMaterialReadiness({ workOrderId: id, limit: 1 });
+  return (rows[0] as { material_state?: string } | undefined)?.material_state ?? null;
+}) {
+  const list = orders.slice(0, 60);
+  const states = await Promise.all(list.map((order) => readiness(order.id).catch(() => null)));
+  const prepare = (status: string) => (!SKIP_STATUS.test(status) ? "prepare" : /בוטל|cancel/i.test(status) ? "skip_cancelled" : /נשלח|shipped|sent/i.test(status) ? "skip_sent" : "skip_closed");
+  return list
+    .map((order, index) => ({
+      work_order_id: order.id,
+      customer_name: order.customer,
+      title: order.title,
+      due_at: order.due,
+      prepare: prepare(order.status),
+      material_state: states[index],
+      status_text: order.status,
+      bina_quantity: order.quantity,
+      received_at: order.received,
+    }))
+    .sort((a, b) => Number(a.prepare !== "prepare") - Number(b.prepare !== "prepare") || String(a.due_at ?? "9999").localeCompare(String(b.due_at ?? "9999")));
+}
+
+/**
+ * The release screen's own words (§5.6): a waiting order is "מוכנה לשחרור" when its BINA header has no blocker
+ * (quantity, customer, description, not closed, files not flagged missing), else the blockers. The answer and the
+ * table use the same split as the page's "מוכנות" / "חסרות הגדרה" figures, so the page and the answer never disagree.
+ */
+export function releaseCandidatesResult(name: string, rows: WorkOrderRow[]): AiToolResult {
+  const withState = rows.map((row) => {
+    const blockers = releaseBlockers(row);
+    return { ...row, release_state: blockers.length ? blockers.map(blockerWord).join(" · ") : "מוכנה לשחרור" };
+  });
+  const ready = withState.filter((row) => row.release_state === "מוכנה לשחרור").length;
+  const result = rowsResult(name, withState, ["mart_bina_incoming_work_orders"]);
+  return {
+    ...result,
+    data: {
+      rows: result.data,
+      waiting: withState.length,
+      ready,
+      missingSetup: withState.length - ready,
+      note: "Use the release screen's words. ready = no blocker in the BINA header (quantity, customer, description, status), the screen's 'מוכנות לשחרור'; the others 'חסרות הגדרה' with release_state naming the blocker. Headline: 'X מוכנות לשחרור, Y חסרות הגדרה'. Files and materials are confirmed in the release preview: at most one short note, never call the ready ones unconfirmed or candidates. The user sees the rows as a table; never list them.",
+    },
+  };
+}
+
 function rowsResult(name: string, rows: unknown[], sources: string[], freshness?: string | null): AiToolResult {
   const citations = citationsFromRows(sources[0] ?? name, rows);
   return {
@@ -110,7 +172,7 @@ function rowsResult(name: string, rows: unknown[], sources: string[], freshness?
 }
 
 export const aiToolDefinitions = [
-  {type:"function" as const,name:"get_procurement_analysis",description:"Read verified SUPPLIER-INVOICE lines (grain label: חשבונית ספק; never call them הזמנות, orders or receipts). Default range = last 24 months; the result's range.label / range.note state the period used and whether it is a default: open every answer with it. COUNTS: invoice_count / invoiceCount count distinct supplier invoices (invoice number + work year + supplier); line_count and sourceRows count invoice LINES, never invoices. Never report a line count as a number of invoices. items = whole-range totals per exact item code + description + unit + currency (invoice_count, line_count, quantity, line_amount, supplier_count, unknown_quantity_lines). itemSuppliers = the same per supplier: use it for item comparisons and list EVERY supplier of the item, including suppliers the user did not name. quarters = per quarter x item x supplier with weighted/min/max unit price. suppliers = per supplier and currency with supplier_role. Search by the ITEM (e.g. למינציה מט), not by supplier name, when comparing suppliers of an item; use supplier_code only to narrow to one known supplier. supplier_role filters by the manual supplier classification: raw_material (ספק חומר גלם, e.g. roll suppliers), subcontractor (קבלן משנה, e.g. lamination work), import_forwarder, other, or unassigned. Quantity: invoice-line units are often blank (coverage.unknownUnitLines) and quantity may be missing (unknown_quantity_lines); never sum quantities across different or unknown units, never invent a unit, and say when quantity cannot be determined from this data. Never compare different items/units/currencies or unknown units/currencies. Weighted unit_price is historical recorded price, not an approved current quote. Quarterly baseline = positive purchased quantity / days * 91.3125; excludes returns, stock, open orders, seasonality or demand, never an automatic purchase recommendation. appliedFilters defines the scope of ALL counts; never label item-filtered counts as screen totals. coverage.excludedNonFinancialLines counts blank/underscore-code rows with zero/missing quantity, price and amount, excluded as annotations, not missing purchases. Results may be truncated (…Truncated flags); narrow search when truncated. Do not sum currencies. search is a SINGLE LITERAL SUBSTRING in the source language, e.g. נייר; never use OR, AND, regex or SQL syntax. Coverage contracts for BakashaNigrar/Tovin do not describe these HeshSapak supplier invoices.",parameters:{type:"object",properties:{from:{type:"string",description:"YYYY-MM-DD"},to:{type:"string",description:"YYYY-MM-DD"},search:{type:"string"},supplier_code:{type:"number",description:"Optional exact BINA supplier code"},supplier_role:{type:"string",enum:["raw_material","subcontractor","import_forwarder","other","unassigned"]}},additionalProperties:false}},
+  {type:"function" as const,name:"get_procurement_analysis",description:"Read verified SUPPLIER-INVOICE lines (grain label: חשבונית ספק; never call them הזמנות, orders or receipts). Default range = year to date (1 January of the current year to today); the result's range.label / range.note state the period used and whether it is a default: open every answer with it. COUNTS: invoice_count / invoiceCount count distinct supplier invoices (invoice number + work year + supplier); line_count and sourceRows count invoice LINES, never invoices. Never report a line count as a number of invoices. items = whole-range totals per exact item code + description + unit + currency (invoice_count, line_count, quantity, line_amount, supplier_count, unknown_quantity_lines). itemSuppliers = the same per supplier: use it for item comparisons and list EVERY supplier of the item, including suppliers the user did not name. quarters = per quarter x item x supplier with weighted/min/max unit price. suppliers = ONE row per supplier with supplier_role, its spend split by currency into amount_ils / amount_usd / amount_eur … (never add currencies together) and invoice_count = distinct invoices of that supplier; quote money exactly as spend_text / supplierSpendTotal write it (to the agora, e.g. 68,127.50 ₪ · 2,689.50 $). Search by the ITEM (e.g. למינציה מט), not by supplier name, when comparing suppliers of an item; use supplier_code only to narrow to one known supplier. supplier_role filters by the manual supplier classification: raw_material (ספק חומר גלם, e.g. roll suppliers), subcontractor (קבלן משנה, e.g. lamination work), import_forwarder, other, or unassigned. Quantity: invoice-line units are often blank (coverage.unknownUnitLines) and quantity may be missing (unknown_quantity_lines); never sum quantities across different or unknown units, never invent a unit, and say when quantity cannot be determined from this data. Never compare different items/units/currencies or unknown units/currencies. Weighted unit_price is historical recorded price, not an approved current quote. Quarterly baseline = positive purchased quantity / days * 91.3125; excludes returns, stock, open orders, seasonality or demand, never an automatic purchase recommendation. appliedFilters defines the scope of ALL counts; never label item-filtered counts as screen totals. coverage.excludedNonFinancialLines counts blank/underscore-code rows with zero/missing quantity, price and amount, excluded as annotations, not missing purchases. Results may be truncated (…Truncated flags); narrow search when truncated. Do not sum currencies. search is a SINGLE LITERAL SUBSTRING in the source language, e.g. נייר; never use OR, AND, regex or SQL syntax. Coverage contracts for BakashaNigrar/Tovin do not describe these HeshSapak supplier invoices.",parameters:{type:"object",properties:{from:{type:"string",description:"YYYY-MM-DD"},to:{type:"string",description:"YYYY-MM-DD"},search:{type:"string"},supplier_code:{type:"number",description:"Optional exact BINA supplier code"},supplier_role:{type:"string",enum:["raw_material","subcontractor","import_forwarder","other","unassigned"]}},additionalProperties:false}},
   {type:"function" as const,name:"get_operations_workspace",description:"Read management tasks including completed tasks, manually maintained subcontractor capabilities/price lists and station maintenance schedules. Optional search filters task title, responsible person or details. No writes or notifications. Price list entries may be expired; check valid_until and currency. Named responsibility is a task assignment label, not authorization. Compressor maintenance appears only if configured in stations. Never infer completed service from a planned date.",parameters:{type:"object",properties:{search:{type:"string",description:"Optional task title, owner or detail search"}},additionalProperties:false}},
   {
     type: "function" as const,
@@ -443,11 +505,14 @@ export const aiToolDefinitions = [
   {
     type: "function" as const,
     name: "get_open_debts",
-    description: "Get finance rows including open supplier debts and invoices.",
+    description: `Get open finance rows: customer invoices not marked paid and open supplier debts. For a collection list (גבייה) or "what is overdue", pass party_type=customer and overdue_only=true. For debt by age (גיל חוב), pass view=aging: the user then sees one row per age bucket with totals, and the file holds every invoice. ${CUSTOMER_DEBT_NOTE}`,
     parameters: {
       type: "object",
       properties: {
         search: { type: "string" },
+        party_type: { type: "string", enum: ["customer", "supplier"], description: "customer = receivables (customer invoices); supplier = payables" },
+        overdue_only: { type: "boolean", description: "only rows past their due date (valid due date)" },
+        view: { type: "string", enum: ["list", "aging"], description: "aging = shown as debt by age bucket (שוטף · 1–30 · 31–60 · 61–90 · 90+)" },
         limit: { type: "number" },
       },
       additionalProperties: false,
@@ -470,7 +535,7 @@ export const aiToolDefinitions = [
   {
     type: "function" as const,
     name: "get_sales_invoice_summary",
-    description: "Get BINA customer invoice/sales summary rows.",
+    description: `Get BINA customer invoice/sales summary rows. paid_flag (Shulam) is not a reliable receipt record: ${CUSTOMER_DEBT_NOTE}`,
     parameters: {
       type: "object",
       properties: {
@@ -576,10 +641,23 @@ export const aiToolDefinitions = [
   ...aiToolExtensions.map((tool) => tool.definition),
 ];
 
-export async function runAiTool(name: string, args: ToolArgs): Promise<AiToolResult> {
+/**
+ * Runs one approved tool. When the caller is known (identity) and the rows map to a table kind (admin spec §4.6),
+ * the rows are attached as a table for the browser (lib/ai/tables/attach.ts); the model keeps a summary.
+ * `noAttach` is set by re-runs of a stored table spec (download, table page), which build their own table.
+ */
+export async function runAiTool(name: string, args: ToolArgs, context?: AiToolContext & { noAttach?: boolean }): Promise<AiToolResult> {
+  const result = await runAiToolCore(name, args, context);
+  if (result.table || !context?.identity || context.noAttach) return result;
+  return attachTable(name, args, result, { identity: context.identity, tableIntent: Boolean(context.tableIntent) });
+}
+
+async function runAiToolCore(name: string, args: ToolArgs, context?: AiToolContext): Promise<AiToolResult> {
   const extension = findAiToolExtension(name);
-  if (extension) return extension.run(args);
-  const limit = Math.max(1, Math.min(Math.floor(numberArg(args, "limit", 20)), Number(process.env.AI_MAX_ROWS ?? 50)));
+  if (extension) return extension.run(args, context);
+  // A table request (or a table re-run) reads up to maxRows; a plain chat question stays at AI_MAX_ROWS.
+  const cap = context?.maxRows ?? Number(process.env.AI_MAX_ROWS ?? 50);
+  const limit = Math.max(1, Math.min(Math.floor(numberArg(args, "limit", context?.maxRows && context.tableIntent ? cap : 20)), cap));
 
   switch (name) {
     case "get_procurement_analysis": {
@@ -592,7 +670,12 @@ export async function runAiTool(name: string, args: ToolArgs): Promise<AiToolRes
       const data=await fetchProcurementAnalysis({from:stringArg(args,"from"),to:stringArg(args,"to"),search,supplierCode:supplierCode>0?Math.floor(supplierCode):undefined,supplierRole:role as SupplierRole|"unassigned"|undefined});
       const items=(data as {items?:unknown[]}).items??[];
       const itemSuppliers=(data as {itemSuppliers?:unknown[]}).itemSuppliers??[];
-      return {name,data:sanitizeToolText({...data,quarters:data.quarters.slice(0,60),items:items.slice(0,40),itemSuppliers:itemSuppliers.slice(0,60),suppliers:data.suppliers.slice(0,30),forecast:data.forecast.slice(0,60),quartersTruncated:data.quartersTruncated||data.quarters.length>60,itemsTruncated:Boolean((data as {itemsTruncated?:boolean}).itemsTruncated)||items.length>40,itemSuppliersTruncated:Boolean((data as {itemSuppliersTruncated?:boolean}).itemSuppliersTruncated)||itemSuppliers.length>60,suppliersTruncated:data.suppliers.length>30,forecastTruncated:data.forecastTruncated||data.forecast.length>60,toolOutputLimits:{quarters:60,items:40,itemSuppliers:60,suppliers:30,forecast:60},grainLabel:PROCUREMENT_GRAIN_LABELS.supplier_invoice_line,sourceTables:["HeshSapakRashi","HeshSapakNigrar"],coverageInterpretation:"Only supplier-invoice lines joined to unambiguous headers, excluding blank/underscore-code annotations with zero/missing quantity, price and amount. The exclusion count is in coverage.excludedNonFinancialLines; these records remain in the raw source. matchedInvoiceLines equals sourceRows plus excludedNonFinancialLines: it is the before-exclusion count, not a conflicting count or missing-data warning. Completeness against BINA is not established by this query. Contracts for purchase requests (BakashaNigrar) or goods receipts (Tovin) do not establish supplier-invoice coverage. Goods-receipt line quantities are not available yet; for quantity gaps call get_procurement_data_check."}),rowCount:data.sourceRows,sources:["mart_procurement_invoice_lines"],freshness:data.freshness};
+      // Spend by supplier: one row per supplier, each currency in its own amount_* column, distinct invoices (the RPC
+      // rows are per supplier × currency, which doubled a ₪+$ supplier and its shared invoice).
+      const serverSuppliers=(data.suppliers??[]) as ServerSupplierRow[];
+      const spendLines=serverSuppliers.length?await supplierSpendLines({from:data.range.from,to:data.range.to,search,supplierCode:supplierCode>0?Math.floor(supplierCode):undefined}):null;
+      const suppliers=mergeSupplierSpend(serverSuppliers,spendLines);
+      return {name,data:sanitizeToolText({...data,quarters:data.quarters.slice(0,60),items:items.slice(0,40),itemSuppliers:itemSuppliers.slice(0,60),suppliers:suppliers.slice(0,30),supplierSpendTotal:spendText(serverSuppliers),forecast:data.forecast.slice(0,60),quartersTruncated:data.quartersTruncated||data.quarters.length>60,itemsTruncated:Boolean((data as {itemsTruncated?:boolean}).itemsTruncated)||items.length>40,itemSuppliersTruncated:Boolean((data as {itemSuppliersTruncated?:boolean}).itemSuppliersTruncated)||itemSuppliers.length>60,suppliersTruncated:suppliers.length>30,forecastTruncated:data.forecastTruncated||data.forecast.length>60,toolOutputLimits:{quarters:60,items:40,itemSuppliers:60,suppliers:30,forecast:60},grainLabel:PROCUREMENT_GRAIN_LABELS.supplier_invoice_line,sourceTables:["HeshSapakRashi","HeshSapakNigrar"],coverageInterpretation:"Only supplier-invoice lines joined to unambiguous headers, excluding blank/underscore-code annotations with zero/missing quantity, price and amount. The exclusion count is in coverage.excludedNonFinancialLines; these records remain in the raw source. matchedInvoiceLines equals sourceRows plus excludedNonFinancialLines: it is the before-exclusion count, not a conflicting count or missing-data warning. Completeness against BINA is not established by this query. Contracts for purchase requests (BakashaNigrar) or goods receipts (Tovin) do not establish supplier-invoice coverage. Goods-receipt line quantities are not available yet; for quantity gaps call get_procurement_data_check."}),rowCount:data.sourceRows,sources:["mart_procurement_invoice_lines"],freshness:data.freshness};
     }
     case "get_operations_workspace": {
       const db=createServiceSupabase();
@@ -605,7 +688,8 @@ export async function runAiTool(name: string, args: ToolArgs): Promise<AiToolRes
     }
     case "get_bina_weekly_snapshot": {
       const snapshot = await fetchBinaWeekly(stringArg(args, "start"));
-      return { name, data: sanitizeToolText({ ...snapshot, metricDefinitions: { stations: "distinctOrderCount counts distinct incoming work orders; rows counts route operations, NOT jobs or completed production", preparation: "Never recommend sent/shipped/completed/cancelled orders for preparation. Remaining candidates still need file, material and station checks." }, preparationCandidates: snapshot.orders.filter((order) => !/נשלח|נשלחה|בוטל|בוטלה|הושלם|הושלמה|סגור|סגורה|shipped|sent|complete|cancel/i.test(order.status)).slice(0, 100), orders: snapshot.orders.slice(0, 100), purchases: snapshot.purchases.slice(0, 100), detailTruncated: snapshot.orders.length > 100 || snapshot.purchases.length > 100 }), rowCount: snapshot.orderCount + snapshot.purchaseCount, sources: ["bina_dfhazmrashi", "bina_dfshelita", "mart_bina_purchase_flow"], freshness: snapshot.latestSync };
+      const incomingRows = await weeklyIncomingRows(snapshot.orders);
+      return { name, data: sanitizeToolText({ ...snapshot, incomingRows, incomingRowsNote: "incomingRows = this week's incoming jobs, one row each, with prepare (prepare = still to prepare; skip_* = sent, cancelled or closed) and material_state from material readiness. The user sees them as a table: do not call get_material_readiness or get_new_bina_job_candidates for them, and never list them in text.", metricDefinitions: { stations: "distinctOrderCount counts distinct incoming work orders; rows counts route operations, NOT jobs or completed production", preparation: "Never recommend sent/shipped/completed/cancelled orders for preparation. Remaining candidates still need file, material and station checks." }, preparationCandidates: snapshot.orders.filter((order) => !/נשלח|נשלחה|בוטל|בוטלה|הושלם|הושלמה|סגור|סגורה|shipped|sent|complete|cancel/i.test(order.status)).slice(0, 100), orders: snapshot.orders.slice(0, 100), purchases: snapshot.purchases.slice(0, 100), detailTruncated: snapshot.orders.length > 100 || snapshot.purchases.length > 100 }), rowCount: snapshot.orderCount + snapshot.purchaseCount, sources: ["bina_dfhazmrashi", "bina_dfshelita", "mart_bina_purchase_flow"], freshness: snapshot.latestSync };
     }
     case "get_gestelit_manufacturing_overview": {
       const snapshot = buildOverview(await fetchActiveJobsWithProgress({ includeWaiting: true }), israelDate());
@@ -740,6 +824,7 @@ export async function runAiTool(name: string, args: ToolArgs): Promise<AiToolRes
           openPurchase,
           overdueSuppliers,
           openFinance,
+          ...(openFinance.some((row) => row.kind === "customer_invoice") ? { customerDebtCaveat: CUSTOMER_DEBT_CAVEAT_HE } : {}),
           openDeliveries,
           linkedRiskSignals: {
             purchasingTouchingRiskyOrders: linkedPurchasing,
@@ -870,7 +955,7 @@ export async function runAiTool(name: string, args: ToolArgs): Promise<AiToolRes
     }
     case "get_new_bina_job_candidates": {
       const { rows } = await fetchBinaWorkOrders({ limit, dateFrom: BINA_OPERATIONAL_START, incomingOnly: true });
-      return rowsResult(name, rows, ["mart_bina_incoming_work_orders"]);
+      return releaseCandidatesResult(name, rows as unknown as WorkOrderRow[]);
     }
     case "get_late_or_risky_work_orders": {
       const { rows } = await fetchBinaWorkOrders({ limit: 200, dateFrom: BINA_OPERATIONAL_START });
@@ -1082,8 +1167,16 @@ export async function runAiTool(name: string, args: ToolArgs): Promise<AiToolRes
       );
     }
     case "get_open_debts": {
-      const { rows } = await fetchBinaFinance({ search: stringArg(args, "search"), limit, openOnly: true });
-      return rowsResult(name, rows, ["mart_bina_finance_transactions"]);
+      const partyType = stringArg(args, "party_type");
+      const { rows } = await fetchBinaFinance({
+        search: stringArg(args, "search"),
+        limit,
+        openOnly: true,
+        ...(partyType === "customer" || partyType === "supplier" ? { partyType } : {}),
+        ...(args.overdue_only === true ? { overdueOnly: true } : {}),
+      });
+      const result = rowsResult(name, rows, ["mart_bina_finance_transactions"]);
+      return { ...result, data: { rows: result.data, customerDebtCaveat: CUSTOMER_DEBT_CAVEAT_HE, interpretation: CUSTOMER_DEBT_NOTE } };
     }
     case "get_delivery_status": {
       const deliveryState = stringArg(args, "delivery_state");

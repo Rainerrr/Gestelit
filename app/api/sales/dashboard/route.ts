@@ -1,20 +1,28 @@
 import { NextResponse } from "next/server";
 import { salesListParams } from "@/app/api/admin/sales-daily-log/_route-utils";
 import { requireSalesScope } from "@/lib/auth/sales-session";
-import { fetchSalesPortfolioClients, fetchSalesUserActivities, fetchSalesUserDashboard } from "@/lib/data/sales-log";
+import { fetchSalesActivities, fetchSalesPortfolioClients, fetchSalesUserActivities, fetchSalesUserDashboard } from "@/lib/data/sales-log";
 import { fetchOpenSalesFollowUps } from "@/lib/data/sales-followups";
+import { resolveSalesScope } from "@/lib/sales/scope";
 
 export const dynamic = "force-dynamic";
 
+/**
+ * "הפעילות שלי". ?scope=personal|team: a manager (sales_team_view) gets the whole team by default and
+ * "personal" narrows it; anyone else always gets personal. The portfolio is always the viewer's own customers.
+ */
 export async function GET(request: Request) {
   try {
     const user = await requireSalesScope("sales_personal_view");
     const params = salesListParams(request);
+    const canViewTeam = user.scopes.includes("sales_team_view");
+    const scope = resolveSalesScope(new URL(request.url).searchParams.get("scope"), canViewTeam);
+    const teamWide = scope === "team";
     const [summary, followUps, recent, portfolio] = await Promise.all([
-      fetchSalesUserDashboard(user.id, params),
+      fetchSalesUserDashboard(teamWide ? null : user.id, params),
       // Open follow-ups by follow-up date, regardless of when the activity was logged.
-      fetchOpenSalesFollowUps({ salesUserId: user.id, limit: 30 }),
-      fetchSalesUserActivities(user.id, { ...params, limit: 20 }),
+      fetchOpenSalesFollowUps({ salesUserId: teamWide ? null : user.id, limit: 30 }),
+      teamWide ? fetchSalesActivities({ ...params, limit: 20 }) : fetchSalesUserActivities(user.id, { ...params, limit: 20 }),
       fetchSalesPortfolioClients({
         salesUserId: user.id,
         salesperson: user.full_name,
@@ -24,6 +32,8 @@ export async function GET(request: Request) {
     ]);
     return NextResponse.json({
       user,
+      scope,
+      canViewTeam,
       summary,
       followUps: followUps.rows,
       followUpCounts: { total: followUps.total, overdue: followUps.overdue, dueToday: followUps.dueToday, today: followUps.today },

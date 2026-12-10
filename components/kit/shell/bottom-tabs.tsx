@@ -1,0 +1,116 @@
+"use client";
+
+import Link from "next/link";
+import { Plus } from "lucide-react";
+import { cn } from "@/lib/utils";
+import type { BottomTab as SalesBottomTab } from "@/components/kit/shell/sales/sales-nav";
+import { badgeCount } from "@/lib/format/display";
+import { tokens } from "@/components/kit/tokens";
+
+/**
+ * Phone bottom tabs (64px + safe area, sales spec §2.1, admin spec §2.2), right → left; 5 slots with a raised
+ * centre. Sales: the centre ⊕ דיווח (tab key "report", `onReport`). Portal: the centre ✦ שאלו (a tab with
+ * `centre: true` and `onSelect`), then התראות and עוד (`onSelect` opens the grouped sheet). No hamburger anywhere.
+ */
+export type BottomTab = Omit<SalesBottomTab, "key"> & {
+  key: string;
+  /** The raised centre slot. */
+  centre?: boolean;
+  /** A button instead of a link (✦, עוד). */
+  onSelect?: () => void;
+  badgeTone?: "late" | "neutral";
+  /** Glyph for the centre slot ("✦"). */
+  glyph?: string;
+};
+
+export function BottomTabs({ tabs, activeKey, onReport, reportContext, canReport = true, ariaLabel = "ניווט מכירות" }: {
+  tabs: BottomTab[];
+  activeKey: string | null;
+  onReport?: () => void;
+  /** Customer name when the ⊕ is pre-filled. */
+  reportContext?: string | null;
+  canReport?: boolean;
+  ariaLabel?: string;
+}) {
+  return (
+    <nav
+      aria-label={ariaLabel}
+      className="fixed inset-x-0 bottom-0 z-40 border-t bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur"
+    >
+      <ul className="mx-auto grid h-16 max-w-lg grid-cols-5">
+        {tabs.map((tab) => {
+          if (tab.centre) {
+            return (
+              <li key={tab.key} className="flex items-start justify-center">
+                <button
+                  type="button"
+                  onClick={tab.onSelect}
+                  aria-label={tab.label}
+                  className={cn("-mt-3 flex flex-col items-center gap-0.5 rounded-full", tokens.focusRing)}
+                >
+                  <span className="flex h-14 w-14 items-center justify-center rounded-full border bg-card text-[22px] text-primary ring-4 ring-background">
+                    <span aria-hidden>{tab.glyph ?? "✦"}</span>
+                  </span>
+                  <span className="text-[11px] font-medium text-primary">{tab.label}</span>
+                </button>
+              </li>
+            );
+          }
+          if (tab.key === "report") {
+            return (
+              <li key="report" className="flex items-start justify-center">
+                {canReport ? (
+                  <button
+                    type="button"
+                    onClick={() => onReport?.()}
+                    aria-label={reportContext ? `דיווח על ${reportContext}` : "דיווח מהיר"}
+                    className={cn("-mt-3 flex flex-col items-center gap-0.5", tokens.focusRing, "rounded-full")}
+                  >
+                    <span className="flex h-14 w-14 items-center justify-center rounded-full bg-primary-fill text-primary-fill-foreground shadow-float ring-4 ring-background">
+                      <Plus className="h-6 w-6" aria-hidden />
+                    </span>
+                    <span className="text-[11px] font-medium text-primary">{tab.label}</span>
+                  </button>
+                ) : null}
+              </li>
+            );
+          }
+          const active = tab.key === activeKey;
+          const Icon = tab.icon;
+          if (tab.onSelect) {
+            return (
+              <li key={tab.key}>
+                <button type="button" onClick={tab.onSelect} className={cn("relative flex h-16 w-full flex-col items-center justify-center gap-1 text-[11px] font-medium text-muted-foreground", tokens.focusRing)}>
+                  {Icon ? <Icon className="h-5 w-5" aria-hidden /> : null}
+                  <span>{tab.label}</span>
+                  {tab.badge ? (
+                    <span className={cn("absolute top-2 ms-6 min-w-4 rounded-full px-1 text-center text-[10px] font-semibold leading-4", tab.badgeTone === "late" ? "bg-late text-white" : "bg-sunken text-foreground")} aria-label={`${tab.badge} לטיפול`}>
+                      <bdi dir="ltr">{badgeCount(tab.badge)}</bdi>
+                    </span>
+                  ) : null}
+                </button>
+              </li>
+            );
+          }
+          return (
+            <li key={tab.key}>
+              <Link
+                href={tab.href ?? "/sales"}
+                aria-current={active ? "page" : undefined}
+                className={cn("relative flex h-16 flex-col items-center justify-center gap-1 text-[11px] font-medium", tokens.focusRing, active ? "text-primary" : "text-muted-foreground")}
+              >
+                {Icon ? <Icon className="h-5 w-5" aria-hidden /> : null}
+                <span>{tab.label}</span>
+                {tab.badge ? (
+                  <span className="absolute top-2 ms-6 min-w-4 rounded-full bg-primary px-1 text-center text-[10px] font-semibold leading-4 text-primary-foreground" aria-label={`${tab.badge} לטיפול`}>
+                    <bdi dir="ltr">{badgeCount(tab.badge)}</bdi>
+                  </span>
+                ) : null}
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
+  );
+}

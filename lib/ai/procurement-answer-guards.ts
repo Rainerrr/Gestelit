@@ -5,11 +5,13 @@ import { hebrewDate } from "@/lib/format/hebrew";
  * returns (plan 0.5 / 3.1). The model is instructed to follow these rules; the
  * guards make the two most important ones hold even when it does not:
  *  1. a procurement answer opens with the date range actually queried;
- *  2. a purchasing-only answer that talks about "הזמנות" carries a warning,
- *     because no purchase-order data is synced (receipts and requests are not orders).
+ *  2. a purchasing-only answer that talks about "הזמנות" carries a warning, because no purchase-order data is
+ *     synced (receipts and requests are not orders) — only when the QUESTION is about orders (admin spec §4.6:
+ *     the guard is dropped when the question does not mention orders).
  */
 // get_paper_analysis reads supplier-invoice lines too (its own 5-year default, stated in range.note).
-export const PROCUREMENT_TOOL_NAMES = new Set(["get_procurement_analysis", "get_procurement_data_check", "get_paper_analysis"]);
+// build_purchase_table (B5) returns the same supplier-invoice grain with its range.
+export const PROCUREMENT_TOOL_NAMES = new Set(["get_procurement_analysis", "get_procurement_data_check", "get_paper_analysis", "build_purchase_table"]);
 
 export type ProcurementRangeEvidence = { from: string; to: string; label: string; note: string };
 
@@ -44,12 +46,13 @@ export function mentionsOrders(answer: string) {
 
 export function applyProcurementAnswerGuards<T extends { answer: string; couldNotVerify: string[] }>(
   normalized: T,
-  evidence: { ranges: ProcurementRangeEvidence[]; toolNames: string[]; purchasingOnly: boolean },
+  evidence: { ranges: ProcurementRangeEvidence[]; toolNames: string[]; purchasingOnly: boolean; question?: string },
 ): T {
   let next = normalized;
   if (evidence.ranges.length) next = { ...next, answer: ensureRangeOpening(next.answer, evidence.ranges) };
   // purchasingOnly = every executed tool read a purchasing grain (requests, receipts, invoices).
-  if (evidence.purchasingOnly && evidence.toolNames.length && mentionsOrders(next.answer) && !next.couldNotVerify.includes(PURCHASE_ORDER_WARNING))
+  const asked = evidence.question === undefined || mentionsOrders(evidence.question);
+  if (asked && evidence.purchasingOnly && evidence.toolNames.length && mentionsOrders(next.answer) && !next.couldNotVerify.includes(PURCHASE_ORDER_WARNING))
     next = { ...next, couldNotVerify: [...next.couldNotVerify, PURCHASE_ORDER_WARNING] };
   return next;
 }

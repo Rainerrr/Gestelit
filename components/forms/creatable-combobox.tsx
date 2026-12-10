@@ -19,6 +19,8 @@ type CreatableComboboxProps = {
   inputPlaceholder?: string;
   helperText?: string;
   inputId?: string;
+  /** Display label for a stored option value (e.g. a Hebrew name for an English code). Defaults to the value. */
+  getOptionLabel?: (value: string) => string;
 };
 
 export const CreatableCombobox = ({
@@ -32,6 +34,7 @@ export const CreatableCombobox = ({
   inputPlaceholder,
   helperText,
   inputId,
+  getOptionLabel,
 }: CreatableComboboxProps) => {
   const [customValue, setCustomValue] = useState("");
   const normalizedValue =
@@ -83,7 +86,7 @@ export const CreatableCombobox = ({
           ) : null}
           {normalizedOptions.map((option) => (
             <SelectItem key={option} value={option} className="text-foreground focus:bg-accent">
-              {option}
+              {getOptionLabel ? getOptionLabel(option) : option}
             </SelectItem>
           ))}
           {normalizedOptions.length === 0 && !allowEmpty ? (

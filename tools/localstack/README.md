@@ -63,7 +63,7 @@ All names, customers, suppliers and numbers are invented. Nothing comes from pro
 | Workers | 10, codes `9001`–`9010`. W1 `9001` at כריכה, W2 `9002` at אופסט |
 | Stations / presets | 8 stations incl. כריכה; 4 route presets; machine-to-station mappings |
 | Status definitions | ייצור, תקלה, עצירה, אחר (protected), הכנה, המתנה לחומר |
-| Customers | 24 in the BINA client index; 22 with an account manager, 2 without |
+| Customers | 24 in the BINA client index; 22 with an account manager, 2 without; plus 6 out of touch for לחידוש קשר (3–6 months, 6+ months, never; reps A, B, C) |
 | BINA work orders (`bina_dfhazmrashi`) | 40, PKA `91001`–`91040`, mixed `status_text` incl. `16 . נשלח` (8), `17 . מבוטלת` (2), `12 . כריכה` (5); 4 open ones due today, 4 late |
 | BINA production control (`bina_dfshelita`) | 92 route rows for orders on the floor |
 | Deliveries / customer invoices | 8 / 34 |

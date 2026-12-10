@@ -278,6 +278,22 @@ export const fetchMalfunctionCountsBySessionIds = async (
 };
 
 /**
+ * One derivation of a shift's good/scrap for every screen (session page, recent-sessions, reports %): the sum of ALL
+ * its status_events (v_session_derived_totals). Production periods only cover events bound to a job item, so they
+ * are the fallback when the view row is missing, never the headline total.
+ */
+export const pickSessionTotals = (
+  derived: { total_good?: number | null; total_scrap?: number | null } | null | undefined,
+  periods: { quantityGood: number; quantityScrap: number }[],
+): { totalGood: number; totalScrap: number } => {
+  if (derived) return { totalGood: derived.total_good ?? 0, totalScrap: derived.total_scrap ?? 0 };
+  return {
+    totalGood: periods.reduce((sum, period) => sum + period.quantityGood, 0),
+    totalScrap: periods.reduce((sum, period) => sum + period.quantityScrap, 0),
+  };
+};
+
+/**
  * Fetch derived totals (totalGood, totalScrap) for multiple sessions.
  * Uses v_session_derived_totals view which sums ALL status_events for each session
  * (across all job items and pipeline steps). This gives the full session-level
@@ -814,9 +830,33 @@ const fetchLastEventNote = async (sessionId: string): Promise<string | null> => 
  * @param machineStates - Array of machine states to filter by (e.g., ['stoppage'], ['setup'])
  * @returns Map of sessionId -> total seconds spent in the specified states
  */
+/**
+ * Seconds of one status event inside its session's window. Without a window (live sessions) an open event runs
+ * to now. With one (ended sessions) the event is clipped to [session start, session end], so an event the
+ * close left open never runs past the end: net time can never exceed the session's wall time, the same rule as
+ * the labour SQL (labor_job_rows).
+ */
+export const statusEventSecondsInWindow = (
+  startedAt: string,
+  endedAt: string | null,
+  nowTs: number,
+  window?: SessionWindow,
+): number => {
+  let startTs = new Date(startedAt).getTime();
+  let endTs = endedAt ? new Date(endedAt).getTime() : nowTs;
+  if (window) {
+    startTs = Math.max(startTs, window.startTs);
+    endTs = Math.min(endTs, window.endTs);
+  }
+  return Math.floor(Math.max(0, endTs - startTs) / 1000);
+};
+
+type SessionWindow = { startTs: number; endTs: number };
+
 const fetchMachineStateTimeBySessionIds = async (
   sessionIds: string[],
   machineStates: MachineState[],
+  windows?: Map<string, SessionWindow>,
 ): Promise<Map<string, number>> => {
   if (sessionIds.length === 0 || machineStates.length === 0) {
     return new Map();
@@ -858,10 +898,7 @@ const fetchMachineStateTimeBySessionIds = async (
       return;
     }
 
-    const startTs = new Date(row.started_at).getTime();
-    const endTs = row.ended_at ? new Date(row.ended_at).getTime() : nowTs;
-    const durationMs = Math.max(0, endTs - startTs);
-    const durationSeconds = Math.floor(durationMs / 1000);
+    const durationSeconds = statusEventSecondsInWindow(row.started_at, row.ended_at, nowTs, windows?.get(row.session_id));
 
     const current = timeMap.get(row.session_id) ?? 0;
     timeMap.set(row.session_id, current + durationSeconds);
@@ -874,22 +911,22 @@ const fetchMachineStateTimeBySessionIds = async (
  * Fetch stoppage time for multiple sessions.
  * Convenience wrapper for fetchMachineStateTimeBySessionIds.
  */
-const fetchStoppageTimeBySessionIds = (sessionIds: string[]) =>
-  fetchMachineStateTimeBySessionIds(sessionIds, ["stoppage"]);
+const fetchStoppageTimeBySessionIds = (sessionIds: string[], windows?: Map<string, SessionWindow>) =>
+  fetchMachineStateTimeBySessionIds(sessionIds, ["stoppage"], windows);
 
 /**
  * Fetch setup time for multiple sessions.
  * Convenience wrapper for fetchMachineStateTimeBySessionIds.
  */
-const fetchSetupTimeBySessionIds = (sessionIds: string[]) =>
-  fetchMachineStateTimeBySessionIds(sessionIds, ["setup"]);
+const fetchSetupTimeBySessionIds = (sessionIds: string[], windows?: Map<string, SessionWindow>) =>
+  fetchMachineStateTimeBySessionIds(sessionIds, ["setup"], windows);
 
 /**
  * Fetch production time for multiple sessions.
  * Convenience wrapper for fetchMachineStateTimeBySessionIds.
  */
-const fetchProductionTimeBySessionIds = (sessionIds: string[]) =>
-  fetchMachineStateTimeBySessionIds(sessionIds, ["production"]);
+const fetchProductionTimeBySessionIds = (sessionIds: string[], windows?: Map<string, SessionWindow>) =>
+  fetchMachineStateTimeBySessionIds(sessionIds, ["production"], windows);
 
 /**
  * Fetch derived totals (totalGood, totalScrap) across ALL job items for sessions.
@@ -1078,10 +1115,14 @@ export const fetchRecentSessions = async (
 
   // Fetch all enrichment data in parallel
   const sessionIds = rows.map((row) => row.id);
+  // Ended sessions: clip every status event to the session's own window (gross = ended − started).
+  const windows = new Map<string, SessionWindow>(
+    rows.map((row) => [row.id, { startTs: new Date(row.started_at).getTime(), endTs: new Date(row.ended_at ?? row.started_at).getTime() }]),
+  );
   const [stoppageMap, setupMap, productionMap, malfunctionCountMap, allDerivedTotals, jobItemCounts, jobItemNames] = await Promise.all([
-    fetchStoppageTimeBySessionIds(sessionIds),
-    fetchSetupTimeBySessionIds(sessionIds),
-    fetchProductionTimeBySessionIds(sessionIds),
+    fetchStoppageTimeBySessionIds(sessionIds, windows),
+    fetchSetupTimeBySessionIds(sessionIds, windows),
+    fetchProductionTimeBySessionIds(sessionIds, windows),
     fetchMalfunctionCountsBySessionIds(sessionIds),
     fetchAllDerivedTotalsBySessionIds(sessionIds),
     fetchJobItemCountBySessionIds(sessionIds),

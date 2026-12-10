@@ -2,7 +2,10 @@ import { resolveSalesActivityCustomer } from "@/lib/data/sales-customer-ownershi
 import { clientOwnershipSource, type ClientOwnershipSource } from "@/lib/sales/ownership-label";
 import { createServiceSupabase } from "@/lib/supabase/client";
 import { buildHeSearchTerms, heFallbackFilter, heTieredSearch, type HeSearchSpec } from "@/lib/search/hebrew";
+import { contactedThisMonth } from "@/lib/sales/monthly-contact";
+import { salesActivityOutcome, type SalesQuickOutcomeId } from "@/lib/sales/quick-outcomes";
 import {
+  defaultSalesContactOccurred,
   isSalesEventType,
   isSalesSource,
   isSalesStatus,
@@ -38,6 +41,8 @@ export type SalesActivityLog = {
   local_client_id: string | null;
   contact_person: string | null;
   contact_occurred: boolean | null;
+  /** סיבה (BINA קשרי לקוחות); null on entries logged before 11 Dec 2026. */
+  contact_reason: string | null;
   raw_note: string;
   ai_summary: string | null;
   ai_next_action: string | null;
@@ -115,7 +120,30 @@ export type BinaClientIndexRow = {
   sync_status: "pending" | "ready" | "synced" | "failed" | "rejected";
 };
 
+/** Who logged an activity, who owns the customer, and its touch number ("שיחה 3"). */
+export type SalesActivityPeople = {
+  logger_sales_user_id: string | null;
+  logger_name: string;
+  owner_sales_user_id: string | null;
+  owner_name: string | null;
+  /** Position of this entry among the customer's entries of the same type, oldest = 1. */
+  touch_no: number | null;
+  touch_label: string | null;
+  logged_by_viewer: boolean;
+};
+
+export type SalesProfileActivity = SalesActivityLog & SalesActivityPeople & {
+  /** Same as the activity feed's `outcome` (salesActivityOutcome), so a row shows one pill on every screen. */
+  outcome: SalesQuickOutcomeId | null;
+};
+
 export type SalesClientProfile = {
+  /**
+   * "full": the account manager or a manager (sales_team_view): everything below.
+   * "limited": any other rep: name, owner and the activity history (logger shown); no invoices, deliveries,
+   * revenue amounts, phone, email, tax id or bookkeeping number.
+   */
+  access: "full" | "limited";
   client: BinaClientIndexRow;
   ownership: {
     accountManager: string | null;
@@ -128,19 +156,22 @@ export type SalesClientProfile = {
     daysSinceContact: number | null;
     wording: string;
     confidence: "inferred" | "missing_data";
+    /** A human contact was logged in the current Israel calendar month (BINA's monthly-contact rule). */
+    contactedThisMonth: boolean;
   };
   coverage: {
     gestelitActivities: "complete_for_visible_scope";
     binaClientMaster: "indexed" | "local_pending";
     binaCrmHistory: "not_connected";
     binaCommercialHistory: "partial_sync";
-    visibleScope: "personal" | "team";
+    /** "team" for managers; "customer" = every entry on this customer, whoever logged it. */
+    visibleScope: "personal" | "team" | "customer";
     /** Earliest synced customer invoice / delivery note, so the screen can say "חשבוניות מ-<date>". */
     invoicesFrom?: string | null;
     deliveriesFrom?: string | null;
   };
   activities: {
-    rows: SalesActivityLog[];
+    rows: SalesProfileActivity[];
     count: number;
     limit: number;
     offset: number;
@@ -191,6 +222,8 @@ export type SalesPortfolioClient = SalesDormantClient & {
   activity_count: number;
   contact_confidence: "exact" | "inferred" | "missing_data";
   coverage_note: string;
+  /** A human contact was logged in the current Israel calendar month. */
+  contacted_this_month: boolean;
 };
 
 export type SalesSummary = {
@@ -341,6 +374,19 @@ export type SalesReportActivityRow = SalesAnalyticsActivityRow & {
   source: SalesSource;
   created_at: string;
   updated_at: string;
+  /** The customer's account manager ("מנהל לקוח"); salesperson is the logger ("רושם"). */
+  account_manager?: string | null;
+  client_ref?: string | null;
+  /** Filled by fetchSalesReportData. */
+  touch_label?: string | null;
+  contact_reason?: string | null;
+};
+
+/** Who the report covers: entries a user logged, entries on a manager's customers, one customer, or everything. */
+export type SalesReportScope = {
+  salesUserId?: string;
+  accountManagerSalesUserId?: string;
+  clientRef?: string;
 };
 
 export type SalesReportData = {
@@ -360,6 +406,7 @@ export type SalesActivityInput = {
   local_client_id?: string | null;
   contact_person?: string | null;
   contact_occurred?: boolean | null;
+  contact_reason?: string | null;
   raw_note: string;
   ai_summary?: string | null;
   ai_next_action?: string | null;
@@ -430,7 +477,8 @@ function cleanActivityInput(input: SalesActivityInput) {
     customer_code: normalizeSalesInteger(input.customer_code),
     local_client_id: typeof input.local_client_id === "string" && input.local_client_id ? input.local_client_id : null,
     contact_person: normalizeSalesText(input.contact_person, 120) || null,
-    contact_occurred: typeof input.contact_occurred === "boolean" ? input.contact_occurred : null,
+    contact_occurred: defaultSalesContactOccurred(input.event_type, input.contact_occurred),
+    contact_reason: normalizeSalesText(input.contact_reason, 200) || null,
     raw_note: normalizeSalesText(input.raw_note, 8000),
     ai_summary: normalizeSalesText(input.ai_summary, 4000) || null,
     ai_next_action: normalizeSalesText(input.ai_next_action, 1000) || null,
@@ -450,8 +498,8 @@ function cleanActivityInput(input: SalesActivityInput) {
   };
 }
 
-async function attachSalesAttachments(rows: SalesActivityLog[]) {
-  if (rows.length === 0) return rows;
+export async function attachSalesAttachments<T extends { id: string }>(rows: T[]): Promise<Array<T & { attachments: SalesActivityAttachment[] }>> {
+  if (rows.length === 0) return [];
   const supabase = createServiceSupabase();
   const ids = rows.map((row) => row.id);
   const { data, error } = await supabase
@@ -549,6 +597,7 @@ export async function updateSalesActivity(
   if (input.contact_occurred !== undefined) {
     patch.contact_occurred = typeof input.contact_occurred === "boolean" ? input.contact_occurred : null;
   }
+  if (input.contact_reason !== undefined) patch.contact_reason = normalizeSalesText(input.contact_reason, 200) || null;
   if (input.raw_note !== undefined) patch.raw_note = normalizeSalesText(input.raw_note, 8000);
   if (input.ai_summary !== undefined) patch.ai_summary = normalizeSalesText(input.ai_summary, 4000) || null;
   if (input.ai_next_action !== undefined) patch.ai_next_action = normalizeSalesText(input.ai_next_action, 1000) || null;
@@ -612,12 +661,58 @@ export async function fetchSalesUserActivities(
   return { rows: await attachSalesAttachments(rows), count };
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** PostgREST / Postgres "function does not exist" (migration not applied yet). */
+function isMissingFunction(error: { code?: string; message?: string } | null | undefined) {
+  return Boolean(error && (error.code === "PGRST202" || error.code === "42883" || /could not find the function/i.test(error.message ?? "")));
+}
+
+/**
+ * Inserts the activity and closes the follow-up it answers ("דווח" on a follow-up task) in one transaction
+ * (create_sales_activity_resolving). Only the follow-up's logger may close it, the same rule as PATCH; anyone
+ * else gets SALES_RESOLVES_ACTIVITY_NOT_FOUND and nothing is saved. A follow-up already won/lost/done keeps its status.
+ */
+async function createSalesActivityResolving(input: SalesActivityInput, salesUserId: string, resolvesActivityId: string) {
+  const supabase = createServiceSupabase();
+  const payload = cleanActivityInput(input);
+  const { data, error } = await supabase.rpc("create_sales_activity_resolving", {
+    p_sales_user_id: salesUserId,
+    p_activity: payload,
+    p_resolves_activity_id: resolvesActivityId,
+  });
+  if (!error) {
+    const row = (Array.isArray(data) ? data[0] : data) as SalesActivityLog;
+    const [activity] = await attachSalesAttachments([row]);
+    return activity;
+  }
+  if (error.message?.includes("SALES_RESOLVES_ACTIVITY_NOT_FOUND")) throw new Error("SALES_RESOLVES_ACTIVITY_NOT_FOUND");
+  if (!isMissingFunction(error)) throw new Error(error.message);
+  // Before the migration: check the right first, insert, then close (best effort, not one transaction).
+  const { data: target, error: targetError } = await supabase.from("sales_activity_logs")
+    .select("id,status").eq("id", resolvesActivityId).eq("sales_user_id", salesUserId).maybeSingle();
+  if (targetError) throw new Error(targetError.message);
+  if (!target) throw new Error("SALES_RESOLVES_ACTIVITY_NOT_FOUND");
+  const activity = await createSalesActivity(input);
+  if (["new", "open", "follow_up"].includes(String(target.status))) {
+    const { error: closeError } = await supabase.from("sales_activity_logs")
+      .update({ status: "done", last_edited_by_sales_user_id: salesUserId })
+      .eq("id", resolvesActivityId).eq("sales_user_id", salesUserId);
+    if (closeError) console.error("SALES_RESOLVES_ACTIVITY_FAILED", closeError);
+  }
+  return activity;
+}
+
 export async function createSalesActivityForUser(
   salesUser: { id: string; full_name: string },
   input: Omit<SalesActivityInput, "salesperson" | "sales_user_id" | "portal_submitted_at">,
+  options: { resolvesActivityId?: string | null } = {},
 ) {
-  const client = await resolveSalesActivityCustomer(salesUser.id, input);
-  return createSalesActivity({
+  const resolvesActivityId = options.resolvesActivityId?.trim() || null;
+  if (resolvesActivityId && !UUID_RE.test(resolvesActivityId)) throw new SalesValidationError("SALES_RESOLVES_ACTIVITY_INVALID");
+  // Any rep may log on any existing customer; the account manager stays as it is.
+  const client = await resolveSalesActivityCustomer(salesUser.id, input, "any");
+  const full: SalesActivityInput = {
     ...input, ...client,
     salesperson: salesUser.full_name,
     sales_user_id: salesUser.id,
@@ -625,8 +720,10 @@ export async function createSalesActivityForUser(
     metadata: {
       ...(input.metadata ?? {}),
       submittedBy: "sales_portal",
+      ...(resolvesActivityId ? { resolvesActivityId } : {}),
     },
-  });
+  };
+  return resolvesActivityId ? createSalesActivityResolving(full, salesUser.id, resolvesActivityId) : createSalesActivity(full);
 }
 
 export async function updateSalesActivityForUser(
@@ -645,7 +742,7 @@ export async function updateSalesActivityForUser(
   if (existingError) throw new Error(existingError.message);
   if (!existing) throw new Error("SALES_ACTIVITY_NOT_FOUND");
   const changesCustomer = ["customer_code", "local_client_id", "customer_name"].some((key) => key in input);
-  const client = changesCustomer ? await resolveSalesActivityCustomer(salesUserId, input) : {};
+  const client = changesCustomer ? await resolveSalesActivityCustomer(salesUserId, input, "any") : {};
   return updateSalesActivity(id, { ...input, ...client }, salesUserId);
 }
 
@@ -682,16 +779,89 @@ export async function createSalesActivityAttachment(input: {
   };
 }
 
+/** One customer in the "find any customer" search (A1). Never carries phone, email, tax id or bookkeeping number. */
+export type SalesCustomerSearchRow = {
+  client_ref: string;
+  customer_code: number | null;
+  local_client_id: string | null;
+  customer_name: string;
+  customer_group: string | null;
+  account_manager: string | null;
+  account_manager_sales_user_id: string | null;
+  /** The viewer is the customer's account manager. */
+  is_own: boolean;
+  /** Only filled for the viewer's own customers. */
+  contact_person: string | null;
+  /** Legacy alias of account_manager (the pre-rebuild portal reads it). */
+  owner_name: string | null;
+};
+
+const CUSTOMER_SEARCH_COLUMNS = "client_ref,customer_code,local_client_id,customer_name,customer_group,account_manager,account_manager_sales_user_id";
+
+async function searchCustomerDirectory(
+  search: string | null | undefined,
+  limit: number,
+  scope: { ownerId: string; own: boolean },
+) {
+  const supabase = createServiceSupabase();
+  const pattern = likePattern(search);
+  const build = () => {
+    const query = supabase.from("sales_customer_directory")
+      .select(scope.own ? `${CUSTOMER_SEARCH_COLUMNS},contact_person` : CUSTOMER_SEARCH_COLUMNS, { count: "exact" })
+      .order("customer_name", { ascending: true }).order("client_ref", { ascending: true });
+    return scope.own
+      ? query.eq("account_manager_sales_user_id", scope.ownerId)
+      : query.or(`account_manager_sales_user_id.is.null,account_manager_sales_user_id.neq.${scope.ownerId}`);
+  };
+  return heTieredSearch<Record<string, unknown>, ReturnType<typeof build>>({
+    build,
+    spec: {
+      pattern,
+      eq: [["customer_code", normalizeSalesInteger(search) ?? -1]],
+      ilike: ["customer_name", "customer_group", "account_manager"],
+      keyed: ["customer_name", "customer_group", "account_manager"],
+    },
+    terms: searchTerms(search),
+    limit,
+  });
+}
+
+/**
+ * Customer search for logging (A1): every customer, the viewer's own first, then everyone else's.
+ * Slim columns only; financial and contact data stay on the owner's profile.
+ */
 export async function fetchSalesUserClients(
   salesUserId: string,
   params: { search?: string | null; limit?: number | null } = {},
 ) {
-  const result = await fetchBinaClientIndex({ ...params, salesUserId });
+  const limit = clampLimit(params.limit ?? 12);
+  const [own, others] = await Promise.all([
+    searchCustomerDirectory(params.search, limit, { ownerId: salesUserId, own: true }),
+    searchCustomerDirectory(params.search, limit, { ownerId: salesUserId, own: false }),
+  ]);
+  const toRow = (row: Record<string, unknown>, isOwn: boolean): SalesCustomerSearchRow => ({
+    client_ref: String(row.client_ref),
+    customer_code: (row.customer_code as number | null) ?? null,
+    local_client_id: (row.local_client_id as string | null) ?? null,
+    customer_name: String(row.customer_name ?? ""),
+    customer_group: (row.customer_group as string | null) ?? null,
+    account_manager: (row.account_manager as string | null) ?? null,
+    account_manager_sales_user_id: (row.account_manager_sales_user_id as string | null) ?? null,
+    is_own: isOwn,
+    contact_person: isOwn ? ((row.contact_person as string | null) ?? null) : null,
+    owner_name: (row.account_manager as string | null) ?? null,
+  });
+  const clients = [
+    ...own.rows.map((row) => toRow(row, true)),
+    ...others.rows.map((row) => toRow(row, false)),
+  ].slice(0, limit);
   return {
-    ownClients: result.rows.map((client) => ({
-      ...client, owner_name: client.salesperson,
-    })),
-    suggestedClients: [],
+    clients,
+    ownCount: own.count,
+    otherCount: others.count,
+    /** Legacy alias of clients for the pre-rebuild portal. */
+    ownClients: clients,
+    suggestedClients: [] as never[],
   };
 }
 
@@ -799,6 +969,7 @@ function clientTouchState(lastHumanContactAt: string | null) {
       daysSinceContact: null,
       wording: "אין עדיין היסטוריית פניות מלאה. נתוני BINA ההיסטוריים טרם חוברו.",
       confidence: "missing_data" as const,
+      contactedThisMonth: false,
     };
   }
   const daysSinceContact = Math.max(
@@ -820,8 +991,55 @@ function clientTouchState(lastHumanContactAt: string | null) {
         ? "לא תועדה פנייה בגסטליט ב-3 החודשים האחרונים"
         : "תועדה פנייה בגסטליט ב-90 הימים האחרונים",
     confidence: "inferred" as const,
+    contactedThisMonth: contactedThisMonth(lastHumanContactAt),
   };
 }
+
+const TOUCH_LOOKUP_CHUNK = 150;
+
+/** Touch number and label per activity id, from mart_sales_touch_sequence (chunked to keep URLs short). */
+export async function fetchSalesTouchLabels(ids: string[]) {
+  const result = new Map<string, { touch_no: number; touch_label: string }>();
+  const unique = [...new Set(ids.filter(Boolean))];
+  if (unique.length === 0) return result;
+  const supabase = createServiceSupabase();
+  const chunks: string[][] = [];
+  for (let index = 0; index < unique.length; index += TOUCH_LOOKUP_CHUNK) chunks.push(unique.slice(index, index + TOUCH_LOOKUP_CHUNK));
+  const responses = await Promise.all(chunks.map((chunk) => supabase
+    .from("mart_sales_touch_sequence")
+    .select("activity_id,touch_no,touch_label")
+    .in("activity_id", chunk)));
+  for (const { data, error } of responses) {
+    if (error) throw new Error(error.message);
+    for (const row of (data ?? []) as Array<{ activity_id: string; touch_no: number | string; touch_label: string }>) {
+      result.set(row.activity_id, { touch_no: Number(row.touch_no), touch_label: row.touch_label });
+    }
+  }
+  return result;
+}
+
+/** contact_reason ("סיבה") per activity id (chunked like fetchSalesTouchLabels). */
+export async function fetchSalesContactReasons(ids: string[]) {
+  const result = new Map<string, string | null>();
+  const unique = [...new Set(ids.filter(Boolean))];
+  if (unique.length === 0) return result;
+  const supabase = createServiceSupabase();
+  const chunks: string[][] = [];
+  for (let index = 0; index < unique.length; index += TOUCH_LOOKUP_CHUNK) chunks.push(unique.slice(index, index + TOUCH_LOOKUP_CHUNK));
+  const responses = await Promise.all(chunks.map((chunk) => supabase
+    .from("sales_activity_logs").select("id,contact_reason").in("id", chunk)));
+  for (const { data, error } of responses) {
+    if (error) throw new Error(error.message);
+    for (const row of (data ?? []) as Array<{ id: string; contact_reason: string | null }>) result.set(row.id, row.contact_reason);
+  }
+  return result;
+}
+
+/** Revenue fields a rep without access to the customer's money must not see. */
+const ACTIVITY_REVENUE_FIELDS = ["estimated_revenue", "actual_revenue", "linked_bina_invoice_no", "linked_bina_order_no", "linked_bina_delivery_no"] as const;
+
+/** Client master fields left out of a limited profile. */
+const LIMITED_CLIENT_HIDDEN_FIELDS = ["bookkeeping_no", "tax_id", "contact_person", "phone", "mobile", "email"] as const;
 
 export async function fetchSalesClientProfile(input: {
   clientRef: string;
@@ -852,15 +1070,16 @@ export async function fetchSalesClientProfile(input: {
   if (canonicalError) throw new Error(canonicalError.message);
 
   const isOwner = canonicalProfile?.account_manager_sales_user_id === input.salesUserId;
-  if (!input.canViewTeam && !isOwner) throw new Error("SALES_CLIENT_FORBIDDEN");
+  // A1: any rep may open any customer, but only the owner and managers see money and contact details.
+  const access: SalesClientProfile["access"] = input.canViewTeam || isOwner ? "full" : "limited";
 
   let activityQuery = supabase
     .from("sales_activity_logs")
     .select("*", { count: "exact" })
     .order("event_at", { ascending: false })
     .range(offset, offset + limit - 1);
+  // Every entry on the customer, whoever logged it; each row names its logger and the owner.
   activityQuery = applyClientIdentityFilter(activityQuery, client);
-  if (!input.canViewTeam) activityQuery = activityQuery.eq("sales_user_id", input.salesUserId);
 
   let latestTouchQuery = supabase
     .from("sales_activity_logs")
@@ -869,33 +1088,38 @@ export async function fetchSalesClientProfile(input: {
     .order("event_at", { ascending: false })
     .limit(1);
   latestTouchQuery = applyClientIdentityFilter(latestTouchQuery, client);
-  if (!input.canViewTeam) latestTouchQuery = latestTouchQuery.eq("sales_user_id", input.salesUserId);
 
-  let invoiceQuery = supabase
-    .from("mart_bina_sales_status")
-    .select("bina_id,invoice_no,invoice_at,due_at,total_amount,salesperson,synced_at")
-    .order("invoice_at", { ascending: false })
-    .limit(25);
-  invoiceQuery = client.customer_code != null
-    ? invoiceQuery.eq("customer_code", client.customer_code)
-    : invoiceQuery.eq("customer_name", client.customer_name);
+  // Invoices and deliveries are built only for a full profile, so a limited one never queries revenue.
+  const full = access === "full";
+  const invoiceQuery = () => {
+    const query = supabase
+      .from("mart_bina_sales_status")
+      .select("bina_id,invoice_no,invoice_at,due_at,total_amount,salesperson,synced_at")
+      .order("invoice_at", { ascending: false })
+      .limit(25);
+    return client.customer_code != null ? query.eq("customer_code", client.customer_code) : query.eq("customer_name", client.customer_name);
+  };
+  const deliveryQuery = () => {
+    const query = supabase
+      .from("mart_bina_delivery_status")
+      .select("bina_id,delivery_no,delivery_at,sent_at,delivery_state,tracking_no,total_amount,synced_at")
+      .order("delivery_at", { ascending: false })
+      .limit(25);
+    return client.customer_code != null ? query.eq("customer_code", client.customer_code) : query.eq("customer_name", client.customer_name);
+  };
 
-  let deliveryQuery = supabase
-    .from("mart_bina_delivery_status")
-    .select("bina_id,delivery_no,delivery_at,sent_at,delivery_state,tracking_no,total_amount,synced_at")
-    .order("delivery_at", { ascending: false })
-    .limit(25);
-  deliveryQuery = client.customer_code != null
-    ? deliveryQuery.eq("customer_code", client.customer_code)
-    : deliveryQuery.eq("customer_name", client.customer_name);
-
+  const none = Promise.resolve({ data: [] as never[], error: null });
   const [activitiesResult, touchResult, invoiceResult, deliveryResult, invoiceCoverage, deliveryCoverage] = await Promise.all([
     activityQuery,
     latestTouchQuery,
-    invoiceQuery,
-    deliveryQuery,
-    supabase.from("bina_projection_customer_invoice_headers").select("invoice_at").not("invoice_at", "is", null).order("invoice_at", { ascending: true }).limit(1),
-    supabase.from("bina_projection_deliveries").select("delivery_at").not("delivery_at", "is", null).order("delivery_at", { ascending: true }).limit(1),
+    full ? invoiceQuery() : none,
+    full ? deliveryQuery() : none,
+    full
+      ? supabase.from("bina_projection_customer_invoice_headers").select("invoice_at").not("invoice_at", "is", null).order("invoice_at", { ascending: true }).limit(1)
+      : none,
+    full
+      ? supabase.from("bina_projection_deliveries").select("delivery_at").not("delivery_at", "is", null).order("delivery_at", { ascending: true }).limit(1)
+      : none,
   ]);
   if (activitiesResult.error) throw new Error(activitiesResult.error.message);
   if (touchResult.error) throw new Error(touchResult.error.message);
@@ -903,6 +1127,29 @@ export async function fetchSalesClientProfile(input: {
   if (deliveryResult.error) throw new Error(deliveryResult.error.message);
 
   const accountManager = canonicalProfile?.account_manager ?? client.salesperson;
+  const ownerId = (canonicalProfile?.account_manager_sales_user_id as string | null | undefined) ?? null;
+  const activityRows = (activitiesResult.data ?? []) as SalesActivityLog[];
+  const [withAttachments, touches] = await Promise.all([
+    attachSalesAttachments(activityRows),
+    fetchSalesTouchLabels(activityRows.map((row) => row.id)),
+  ]);
+  const activities: SalesProfileActivity[] = withAttachments.map((row) => {
+    const decorated: SalesProfileActivity = {
+      ...row,
+      logger_sales_user_id: row.sales_user_id,
+      logger_name: row.salesperson,
+      owner_sales_user_id: ownerId,
+      owner_name: accountManager ?? null,
+      touch_no: touches.get(row.id)?.touch_no ?? null,
+      touch_label: touches.get(row.id)?.touch_label ?? null,
+      logged_by_viewer: row.sales_user_id === input.salesUserId,
+      outcome: salesActivityOutcome({ status: row.status, quick_outcome: row.metadata?.quickOutcome }),
+    };
+    if (!full && !decorated.logged_by_viewer) for (const field of ACTIVITY_REVENUE_FIELDS) decorated[field] = null;
+    return decorated;
+  });
+  const visibleClient: BinaClientIndexRow = { ...client };
+  if (!full) for (const field of LIMITED_CLIENT_HIDDEN_FIELDS) visibleClient[field] = null;
   const ownershipSource = clientOwnershipSource({
     canonical: canonicalProfile?.ownership_source,
     clientSource: client.source,
@@ -916,7 +1163,8 @@ export async function fetchSalesClientProfile(input: {
         ? "inferred" as const
         : "missing_data" as const;
   return {
-    client,
+    access,
+    client: visibleClient,
     ownership: {
       accountManager,
       source: ownershipSource,
@@ -928,13 +1176,13 @@ export async function fetchSalesClientProfile(input: {
       binaClientMaster: client.source === "bina_index" ? "indexed" : "local_pending",
       binaCrmHistory: "not_connected",
       binaCommercialHistory: "partial_sync",
-      visibleScope: input.canViewTeam ? "team" : "personal",
+      visibleScope: input.canViewTeam ? "team" : "customer",
       // Coverage dates are best effort: a failed lookup leaves the wording generic.
       invoicesFrom: invoiceCoverage.error ? null : (invoiceCoverage.data?.[0]?.invoice_at ?? null),
       deliveriesFrom: deliveryCoverage.error ? null : (deliveryCoverage.data?.[0]?.delivery_at ?? null),
     },
     activities: {
-      rows: await attachSalesAttachments((activitiesResult.data ?? []) as SalesActivityLog[]),
+      rows: activities,
       count: activitiesResult.count ?? 0,
       limit,
       offset,
@@ -947,6 +1195,11 @@ export async function fetchSalesClientProfile(input: {
 export async function fetchSalesDormantClients(input: {
   salesUserId: string;
   salesperson: string;
+  /**
+   * Whose customers: the viewer by default; another owner's id, or "all" (every customer with an owner).
+   * The route passes this only for managers.
+   */
+  ownerId?: string | "all" | null;
   bucket?: "attention" | "dormant" | "unknown" | null;
   limit?: number | null;
   offset?: number | null;
@@ -954,11 +1207,15 @@ export async function fetchSalesDormantClients(input: {
   const supabase = createServiceSupabase();
   const limit = clampLimit(input.limit ?? 100);
   const offset = Math.max(0, Number(input.offset ?? 0));
+  const owner = input.ownerId || input.salesUserId;
 
   let query = supabase
     .from("mart_sales_client_dormancy")
-    .select("client_ref,local_client_id,customer_code,customer_name,customer_group,area,account_manager,account_manager_sales_user_id,last_human_contact_at,days_since_last_human_contact,dormancy_bucket,dormancy_label,next_action_date,contact_coverage_scope,data_freshness_at", { count: "exact" })
-    .eq("account_manager_sales_user_id", input.salesUserId)
+    .select("client_ref,local_client_id,customer_code,customer_name,customer_group,area,account_manager,account_manager_sales_user_id,last_human_contact_at,days_since_last_human_contact,dormancy_bucket,dormancy_label,next_action_date,contact_coverage_scope,data_freshness_at", { count: "exact" });
+  query = owner === "all"
+    ? query.not("account_manager_sales_user_id", "is", null)
+    : query.eq("account_manager_sales_user_id", owner);
+  query = query
     .order("days_since_last_human_contact", { ascending: false, nullsFirst: false })
     .range(offset, offset + limit - 1);
   if (input.bucket) query = query.eq("dormancy_bucket", input.bucket);
@@ -993,7 +1250,7 @@ export async function fetchSalesPortfolioClients(input: {
     .order("days_since_last_human_contact", { ascending: false, nullsFirst: false })
     .eq("account_manager_sales_user_id", input.salesUserId);
 
-  const result = await heTieredSearch<SalesPortfolioClient, ReturnType<typeof build>>({
+  const result = await heTieredSearch<Omit<SalesPortfolioClient, "contacted_this_month">, ReturnType<typeof build>>({
     build,
     spec: { pattern, ilike: ["customer_name"], keyed: ["customer_name"], eq: [["customer_code", normalizeSalesInteger(input.search) ?? -1]] },
     terms: searchTerms(input.search),
@@ -1001,7 +1258,7 @@ export async function fetchSalesPortfolioClients(input: {
     limit,
   });
   return {
-    rows: result.rows,
+    rows: result.rows.map((row): SalesPortfolioClient => ({ ...row, contacted_this_month: contactedThisMonth(row.last_human_contact_at) })),
     count: result.count,
     coverage: "gestelit_only" as const,
   };
@@ -1027,7 +1284,7 @@ async function fetchFilteredAnalyticsRows(
   params: SalesListParams,
   dateFrom: string,
   dateTo: string,
-  scope: { salesUserId?: string } = {},
+  scope: SalesReportScope = {},
   maxRows = Number.POSITIVE_INFINITY,
 ) {
   const supabase = createServiceSupabase();
@@ -1039,13 +1296,15 @@ async function fetchFilteredAnalyticsRows(
     const offset = rows.length;
     let query = supabase
       .from("mart_sales_activity_scoped")
-      .select("id,sales_user_id,event_type,event_at,salesperson,customer_name,customer_code,local_client_id,contact_person,contact_occurred,raw_note,ai_summary,ai_next_action,next_action_date,estimated_revenue,actual_revenue,currency,status,source,customer_group,area,account_manager,dormancy_bucket,coverage_scope,created_at,updated_at", { count: "exact" })
+      .select("id,sales_user_id,event_type,event_at,salesperson,customer_name,customer_code,local_client_id,client_ref,contact_person,contact_occurred,raw_note,ai_summary,ai_next_action,next_action_date,estimated_revenue,actual_revenue,currency,status,source,customer_group,area,account_manager,dormancy_bucket,coverage_scope,created_at,updated_at", { count: "exact" })
       .gte("event_at", dateFrom)
       .lte("event_at", dateTo)
       .order("event_at", { ascending: false })
       .range(offset, offset + SALES_ANALYTICS_PAGE_SIZE - 1);
 
     if (scope.salesUserId) query = query.eq("sales_user_id", scope.salesUserId);
+    if (scope.accountManagerSalesUserId) query = query.eq("account_manager_sales_user_id", scope.accountManagerSalesUserId);
+    if (scope.clientRef) query = query.eq("client_ref", scope.clientRef);
 
     if (params.salesperson) query = query.ilike("salesperson", likePattern(params.salesperson) ?? "%");
     if (params.eventType && isSalesEventType(params.eventType)) query = query.eq("event_type", params.eventType);
@@ -1246,14 +1505,16 @@ export async function fetchSalesDashboardFilterOptions() {
   };
 }
 
+/** salesUserId null = the whole team (the manager's "הכל" toggle); a string = entries that user logged. */
 export async function fetchSalesUserDashboard(
-  salesUserId: string,
+  salesUserId: string | null,
   params: SalesListParams = {},
 ): Promise<SalesSummary> {
   const range = analyticsDateRange(params);
+  const scope = salesUserId ? { salesUserId } : {};
   const [{ rows, isTruncated }, exactAggregates] = await Promise.all([
-    fetchFilteredAnalyticsRows(params, range.dateFrom, range.dateTo, { salesUserId }),
-    fetchExactSalesAggregates(params, range.dateFrom, range.dateTo, { salesUserId }),
+    fetchFilteredAnalyticsRows(params, range.dateFrom, range.dateTo, scope),
+    fetchExactSalesAggregates(params, range.dateFrom, range.dateTo, scope),
   ]);
   return salesSummaryFromRows(rows, {
     periodDays: range.periodDays,
@@ -1264,24 +1525,97 @@ export async function fetchSalesUserDashboard(
 
 export async function fetchSalesReportData(
   params: SalesListParams = {},
-  scope: { salesUserId?: string } = {},
+  scope: SalesReportScope = {},
+  /** `onlyIds`: keep just these activities (the activity screen's outcome/logger/owner/due filters, resolved by the caller). */
+  options: { onlyIds?: ReadonlySet<string>; idsTruncated?: boolean } = {},
 ): Promise<SalesReportData> {
   const range = analyticsDateRange(params);
-  const { rows, isTruncated } = await fetchFilteredAnalyticsRows(
+  const fetched = await fetchFilteredAnalyticsRows(
     params,
     range.dateFrom,
     range.dateTo,
     scope,
     Number.POSITIVE_INFINITY,
   );
+  const rows = options.onlyIds ? fetched.rows.filter((row) => options.onlyIds?.has(row.id)) : fetched.rows;
+  const isTruncated = fetched.isTruncated || Boolean(options.idsTruncated);
+  const ids = rows.map((row) => row.id);
+  const [touches, reasons] = await Promise.all([fetchSalesTouchLabels(ids), fetchSalesContactReasons(ids)]);
   return {
     generatedAt: new Date().toISOString(),
     dateFrom: range.dateFrom,
     dateTo: range.dateTo,
-    rows,
+    rows: rows.map((row) => ({
+      ...row,
+      touch_label: touches.get(row.id)?.touch_label ?? null,
+      contact_reason: reasons.get(row.id) ?? null,
+    })),
     summary: salesSummaryFromRows(rows, {
       periodDays: range.periodDays,
       isTruncated,
     }),
+  };
+}
+
+export type SalesMonthlyContactRow = {
+  client_ref: string;
+  local_client_id: string | null;
+  customer_code: number | null;
+  customer_name: string;
+  customer_group: string | null;
+  account_manager: string | null;
+  account_manager_sales_user_id: string | null;
+  last_human_contact_at: string | null;
+  days_since_last_human_contact: number | null;
+  dormancy_bucket: "active" | "attention" | "dormant" | "unknown";
+  month_start: string;
+  contacted_this_month: boolean;
+};
+
+/**
+ * Monthly contact (B2): of the customers in scope, which got a human contact this Israel calendar month.
+ * personal = the viewer's customers; team = every customer with an app account manager. Not contacted first.
+ */
+export async function fetchSalesMonthlyContact(input: {
+  salesUserId: string;
+  scope: "personal" | "team";
+  onlyMissing?: boolean;
+  limit?: number | null;
+  offset?: number | null;
+}) {
+  const supabase = createServiceSupabase();
+  const limit = clampLimit(input.limit ?? 100);
+  const offset = Math.max(0, Number(input.offset ?? 0) || 0);
+  const columns = "client_ref,local_client_id,customer_code,customer_name,customer_group,account_manager,account_manager_sales_user_id,last_human_contact_at,days_since_last_human_contact,dormancy_bucket,month_start,contacted_this_month";
+  const source = (select: string, head = false) => {
+    const query = supabase.from("mart_sales_monthly_contact").select(select, head ? { count: "exact", head: true } : undefined);
+    return input.scope === "personal"
+      ? query.eq("account_manager_sales_user_id", input.salesUserId)
+      : query.not("account_manager_sales_user_id", "is", null);
+  };
+  let rowsQuery = source(columns)
+    .order("contacted_this_month", { ascending: true })
+    .order("days_since_last_human_contact", { ascending: false, nullsFirst: true })
+    .order("customer_name", { ascending: true })
+    .range(offset, offset + limit - 1);
+  if (input.onlyMissing) rowsQuery = rowsQuery.eq("contacted_this_month", false);
+  const [rows, total, contacted] = await Promise.all([
+    rowsQuery,
+    source("client_ref", true),
+    source("client_ref", true).eq("contacted_this_month", true),
+  ]);
+  for (const result of [rows, total, contacted]) if (result.error) throw new Error(result.error.message);
+  const totalCount = total.count ?? 0;
+  const contactedCount = contacted.count ?? 0;
+  const list = (rows.data ?? []) as unknown as SalesMonthlyContactRow[];
+  return {
+    month: list[0]?.month_start ?? null,
+    total: totalCount,
+    contacted: contactedCount,
+    missing: Math.max(0, totalCount - contactedCount),
+    rows: list,
+    limit,
+    offset,
+    coverage: "gestelit_only" as const,
   };
 }

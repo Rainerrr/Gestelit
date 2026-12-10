@@ -136,19 +136,54 @@ export const formatBulletDate = (now: Date = new Date()) => {
   return `${get("day")}.${get("month")}.${get("year")}`;
 };
 
-const BULLET_DATE = /^-\s+\d{2}\.\d{2}\.\d{4}:\s*/;
+/** A date the model typed itself ("10.12.2026: …", "10.12.2026 – …"): the bullet carries its own date. */
+const LEADING_DATE = /^\s*\d{1,2}[./]\d{1,2}[./]\d{2,4}\s*[:\-–·]?\s*/;
+const memoryWords = (text: string) => new Set(text.toLocaleLowerCase("he").replace(/[^\p{L}\p{N}]+/gu, " ").split(" ").filter((word) => word.length >= 3));
 
-/** Adds "- dd.mm.yyyy: text" at the end; a fact already noted (same text, any date) is not added twice. */
+/** Two notes say the same thing in other words ("בטבלאות רכש תמיד שורת סיכום" ~ "תמיד שורת סיכום בטבלאות רכש"). */
+export const similarNotes = (a: string, b: string) => {
+  const one = memoryWords(a);
+  const two = memoryWords(b);
+  if (one.size < 2 || two.size < 2) return false;
+  const shared = [...one].filter((word) => two.has(word)).length;
+  return shared / new Set([...one, ...two]).size >= 0.5 || shared / Math.min(one.size, two.size) >= 0.75;
+};
+
+/**
+ * Adds "- dd.mm.yyyy: text" at the end; a fact already noted (same text, any date) is not added twice, and a note
+ * that says the same as an existing bullet in other words REPLACES it (newest wording and date), so the list never
+ * holds three versions of one preference. `replaced` = the bullet it replaced.
+ */
 export const appendBullet = (body: string, text: string, now: Date = new Date()) => {
-  const line = String(text ?? "").replace(/\s+/g, " ").trim().slice(0, BULLET_CHARS);
+  const line = bulletText(String(text ?? "").replace(/\s+/g, " ")).slice(0, BULLET_CHARS);
   if (!line) throw new Error("MEMORY_EMPTY_NOTE");
   const current = (body ?? "").replace(/\s+$/g, "");
-  const already = current
-    .split("\n")
-    .some((existing) => existing.trim().replace(BULLET_DATE, "").trim() === line);
-  if (already) return { body: current, already: true };
+  const lines = current ? current.split("\n") : [];
+  const same = (a: string, b: string) => a.replace(/[.\s]+$/, "") === b.replace(/[.\s]+$/, "");
+  if (lines.some((existing) => same(bulletText(existing), line))) return { body: current, already: true, replaced: null as string | null };
   const bullet = `- ${formatBulletDate(now)}: ${line}`;
-  return { body: current ? `${current}\n${bullet}` : bullet, already: false };
+  // Every bullet that says the same in other words goes (older duplicates included); the new wording takes its place.
+  const similar = lines.filter((existing) => /^\s*-\s+/.test(existing) && similarNotes(bulletText(existing), line));
+  if (similar.length) {
+    const kept = lines.filter((existing) => !similar.includes(existing));
+    kept.push(bullet);
+    return { body: kept.join("\n"), already: false, replaced: bulletText(similar[0]) };
+  }
+  return { body: current ? `${current}\n${bullet}` : bullet, already: false, replaced: null as string | null };
+};
+
+/** A bullet's own text: no "- ", no date (also a date the model typed again after it). */
+export const bulletText = (existing: string) => {
+  let text = existing.trim().replace(/^-\s+/, "");
+  for (let guard = 0; guard < 3 && LEADING_DATE.test(text); guard += 1) text = text.replace(LEADING_DATE, "");
+  return text.trim();
+};
+
+/** The page body without the bullets that say the same as `text` (a preference saved again on another page). */
+export const withoutSimilarBullets = (body: string, text: string) => {
+  const lines = (body ?? "").split("\n");
+  const kept = lines.filter((existing) => !(/^\s*-\s+/.test(existing) && similarNotes(bulletText(existing), text)));
+  return kept.length === lines.length ? null : kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 };
 
 /**

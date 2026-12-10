@@ -1,18 +1,22 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowRight, Image as ImageIcon, Inbox } from "lucide-react";
-import { AdminLayout } from "@/app/admin/_components/admin-layout";
-import { AdminPageHeader } from "@/app/admin/_components/admin-page-header";
+import { useAdminGuard } from "@/hooks/useAdminGuard";
+import { usePortal } from "@/contexts/PortalContext";
+import { canAccessHr } from "@/lib/auth/hr-access";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { usePortal } from "@/contexts/PortalContext";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
+import { AppPage } from "@/components/kit/page/app-page";
+import { PageHeader, type OverflowItem } from "@/components/kit/page/page-header";
+import { EmptyLine, InlineError, SkeletonRows } from "@/components/kit/data/states";
+import { IdCell } from "@/components/kit/data/cells";
+import { useToast } from "@/components/kit/feedback/toast";
+import { cn } from "@/lib/utils";
 import {
   COMPLAINT_TRANSITIONS,
   complaintActionErrorMessages,
-  complaintStatusLabels,
   complaintTransitionNeedsNote,
   describeComplaintEvent,
   isComplaintStatus,
@@ -20,16 +24,22 @@ import {
   type ComplaintEventRecord,
   type ComplaintStatus,
 } from "@/lib/complaints/rules";
-import { cn } from "@/lib/utils";
 import {
   categoryLabel,
-  ComplaintStatusBadge,
-  fieldFocus,
+  DaysOpen,
   formatComplaintDate,
+  namesDiffer,
+  plainWorkerName,
   nativeSelect,
-  neutralButton,
+  statusLabel,
   type ComplaintHandler,
 } from "../_components/complaint-ui";
+
+/**
+ * Complaint case (admin spec §5.20): the complaint text FIRST and large; a side panel with the status stepper, ONE
+ * next-step primary, the assignee, the summary and an internal note under ONE save. Other moves (close, reopen) sit
+ * in ⋯ with a reason dialog. Flags a filer name that does not match the worker-code name. No AI here (A6).
+ */
 
 type Complaint = {
   id: string;
@@ -60,56 +70,77 @@ type Detail = {
   handlers: ComplaintHandler[];
 };
 
-const Field = ({ label, children }: { label: string; children: React.ReactNode }) => (
-  <div className="min-w-0">
-    <dt className="text-xs text-muted-foreground">{label}</dt>
-    <dd className="mt-0.5 text-sm">{children}</dd>
-  </div>
-);
+const STEPS: ComplaintStatus[] = ["new", "received", "in_progress", "resolved", "closed"];
 
-const noteLabel = (to: ComplaintStatus | "", needsNote: boolean) => {
-  if (to === "resolved") return needsNote ? "סיכום הטיפול (חובה)" : "סיכום הטיפול (לא חובה, יחליף את הקיים)";
-  if (to === "closed") return "סיבת הסגירה (חובה)";
-  return "הערה (לא חובה)";
+type NextStep = { label: string; action: ComplaintAction | "close"; needs?: "resolution" };
+
+const nextStepOf = (status: ComplaintStatus, canReceive: boolean): NextStep | null => {
+  if (status === "new") return canReceive ? { label: "קבלתי את הפנייה", action: { action: "receive" } } : { label: "התחלת טיפול", action: { action: "status", toStatus: "received", note: null } };
+  if (status === "received") return { label: "התחלת טיפול", action: { action: "status", toStatus: "in_progress", note: null } };
+  if (status === "in_progress") return { label: "סימון כטופלה", action: { action: "status", toStatus: "resolved", note: null }, needs: "resolution" };
+  if (status === "resolved") return { label: "סגירת הפנייה", action: "close" };
+  return null;
 };
 
-export default function EmployeeComplaintDetailPage() {
-  const params = useParams<{ id: string }>();
-  const id = params?.id;
+function Stepper({ status }: { status: ComplaintStatus }) {
+  const current = STEPS.indexOf(status);
+  return (
+    <ol aria-label="שלבי הטיפול" className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[13px]">
+      {STEPS.map((step, index) => (
+        <li key={step} className="inline-flex items-center gap-1.5">
+          {index ? <span aria-hidden className="text-ink-3">›</span> : null}
+          <span aria-current={index === current ? "step" : undefined} className={cn(index === current ? "font-semibold text-foreground" : index < current ? "text-muted-foreground" : "text-ink-3")}>
+            {index < current ? "✓ " : ""}{statusLabel(step)}
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function Fact({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-[12px] text-muted-foreground">{label}</dt>
+      <dd className="mt-0.5 text-[13px]">{children}</dd>
+    </div>
+  );
+}
+
+function CaseView({ id }: { id: string }) {
   const { user } = usePortal();
+  const { toast } = useToast();
   const [detail, setDetail] = useState<Detail | null>(null);
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState("");
-  const [actionError, setActionError] = useState("");
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [notFound, setNotFound] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [assignee, setAssignee] = useState("");
-  const [nextStatus, setNextStatus] = useState<ComplaintStatus | "">("");
-  const [statusNote, setStatusNote] = useState("");
   const [resolution, setResolution] = useState("");
   const [note, setNote] = useState("");
+  const [dialog, setDialog] = useState<{ to: ComplaintStatus; title: string } | null>(null);
+  const [dialogNote, setDialogNote] = useState("");
 
   const applyDetail = useCallback((data: Detail) => {
     setDetail(data);
     setAssignee(data.complaint.assigned_to ?? "");
     setResolution(data.complaint.resolution_note ?? "");
-    setNextStatus("");
-    setStatusNote("");
   }, []);
 
   const load = useCallback(async () => {
-    if (!id) return;
     setLoading(true);
-    setLoadError("");
+    setLoadError(null);
     try {
       const response = await fetch(`/api/admin/hr/complaints/${id}`, { cache: "no-store" });
       if (response.status === 404) {
-        setLoadError("הפנייה לא נמצאה.");
+        setNotFound(true);
         return;
       }
       if (!response.ok) throw new Error();
       applyDetail(await response.json());
     } catch {
-      setLoadError("לא ניתן לטעון את הפנייה. נסו לרענן.");
+      setLoadError("לא הצלחנו לטעון את הפנייה.");
     } finally {
       setLoading(false);
     }
@@ -119,24 +150,24 @@ export default function EmployeeComplaintDetailPage() {
     void load();
   }, [load]);
 
-  const runAction = async (action: ComplaintAction) => {
-    if (!id) return false;
+  /** Runs actions in order; stops at the first failure. Returns true when all succeeded. */
+  const run = async (actions: ComplaintAction[]) => {
     setBusy(true);
-    setActionError("");
+    setActionError(null);
     try {
-      const response = await fetch(`/api/admin/hr/complaints/${id}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(action),
-      });
-      const data = await response.json().catch(() => null);
-      if (!response.ok) {
-        setActionError(
-          complaintActionErrorMessages[data?.error as string] ?? "הפעולה לא נשמרה. נסו שוב.",
-        );
-        return false;
+      for (const action of actions) {
+        const response = await fetch(`/api/admin/hr/complaints/${id}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(action),
+        });
+        const data = await response.json().catch(() => null);
+        if (!response.ok) {
+          setActionError(complaintActionErrorMessages[data?.error as string] ?? "הפעולה לא נשמרה. נסו שוב.");
+          return false;
+        }
+        applyDetail(data);
       }
-      applyDetail(data);
       return true;
     } catch {
       setActionError("הפעולה לא נשמרה. בדקו את החיבור ונסו שוב.");
@@ -146,284 +177,224 @@ export default function EmployeeComplaintDetailPage() {
     }
   };
 
-  const userName = (userId: string | null | undefined) =>
-    userId ? (detail?.users[userId] ?? "משתמש לא ידוע") : "";
-
-  const header = (
-    <AdminPageHeader
-      icon={Inbox}
-      title={detail ? `פנייה ${detail.complaint.public_ref}` : "פנייה"}
-      actions={
-        <Button asChild variant="outline" size="sm">
-          <Link href="/admin/hr/complaints">
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
-            לכל הפניות
-          </Link>
-        </Button>
-      }
-    />
+  const header = (title: string, extra?: Partial<Parameters<typeof PageHeader>[0]>) => (
+    // Phone: the top bar shows the back link ("תלונות עובדים"), so the case's own name is repeated here (the h1 is
+    // visually hidden on phone by the kit).
+    <PageHeader title={title} showTitleOnPhone back={{ href: "/admin/hr/complaints", label: "תלונות עובדים" }} titleAddon={<span className="truncate text-[17px] font-semibold lg:hidden">{title}</span>} {...extra} />
   );
 
   if (loading && !detail)
     return (
-      <AdminLayout header={header}>
-        <p role="status" className="p-4 text-sm text-muted-foreground">
-          טוענים…
-        </p>
-      </AdminLayout>
+      <AppPage variant="reading">
+        {header("פנייה")}
+        <div className="rounded-lg border bg-card"><SkeletonRows count={6} variant="line" className="p-4" /></div>
+      </AppPage>
     );
+  if (notFound) return <AppPage variant="reading">{header("פנייה")}<EmptyLine text="הפנייה לא נמצאה. ייתכן שהקישור שגוי." /></AppPage>;
+  if (!detail) return <AppPage variant="reading">{header("פנייה")}<InlineError text={loadError ?? "לא הצלחנו לטעון."} onRetry={() => void load()} /></AppPage>;
 
-  if (!detail)
-    return (
-      <AdminLayout header={header}>
-        <p role="alert" className="p-4 text-sm text-red-700">
-          {loadError || "הפנייה לא נמצאה."}
-        </p>
-      </AdminLayout>
-    );
+  const { complaint, events, handlers, users } = detail;
+  const userName = (userId: string | null | undefined) => (userId ? users[userId] ?? "משתמש לא ידוע" : "");
+  const status: ComplaintStatus = isComplaintStatus(complaint.status) ? complaint.status : "new";
+  const transitions = COMPLAINT_TRANSITIONS[status];
+  const canReceive = complaint.received_by !== user?.id && ["new", "received", "in_progress"].includes(status);
+  const next = nextStepOf(status, canReceive);
+  const resolutionChanged = resolution.trim() !== (complaint.resolution_note ?? "");
+  const assigneeChanged = assignee !== (complaint.assigned_to ?? "");
+  const pendingSaves = Number(assigneeChanged) + Number(resolutionChanged) + Number(Boolean(note.trim()));
+  const needsResolution = next?.needs === "resolution" && !resolution.trim() && !complaint.resolution_note;
+  const mismatch = !complaint.is_anonymous && namesDiffer(complaint.contact_name, complaint.worker_name);
+  const unknownCode = !complaint.is_anonymous && complaint.worker_code_entered && !complaint.worker_name;
 
-  const { complaint, events, handlers } = detail;
-  const status = isComplaintStatus(complaint.status) ? complaint.status : "new";
-  const nextOptions = COMPLAINT_TRANSITIONS[status];
-  const needsNote = nextStatus ? complaintTransitionNeedsNote(nextStatus, complaint.resolution_note) : false;
-  const canReceive =
-    complaint.received_by !== user?.id && ["new", "received", "in_progress"].includes(status);
+  const handleNext = async () => {
+    if (!next) return;
+    if (next.action === "close") {
+      setDialogNote("");
+      setDialog({ to: "closed", title: "סגירת הפנייה" });
+      return;
+    }
+    const action = next.action.action === "status" && next.action.toStatus === "resolved"
+      ? { ...next.action, note: resolution.trim() || null }
+      : next.action;
+    // Unsaved assignee goes first so the step and the owner land together.
+    const ok = await run([...(assigneeChanged ? [{ action: "assign", assignedTo: assignee || null } as ComplaintAction] : []), action]);
+    if (ok) toast({ text: `הפנייה עודכנה: ${next.label}` });
+  };
+
+  const handleSave = async () => {
+    const actions: ComplaintAction[] = [];
+    if (assigneeChanged) actions.push({ action: "assign", assignedTo: assignee || null });
+    if (resolutionChanged) actions.push({ action: "resolution", note: resolution.trim() || null });
+    if (note.trim()) actions.push({ action: "note", note: note.trim() });
+    if (!actions.length) return;
+    if (await run(actions)) {
+      setNote("");
+      toast({ text: "השינויים נשמרו" });
+    }
+  };
+
+  const handleDialog = async () => {
+    if (!dialog) return;
+    const needsNote = complaintTransitionNeedsNote(dialog.to, complaint.resolution_note);
+    if (needsNote && !dialogNote.trim()) return;
+    if (await run([{ action: "status", toStatus: dialog.to, note: dialogNote.trim() || null }])) {
+      setDialog(null);
+      toast({ text: `הפנייה עודכנה: ${statusLabel(dialog.to)}` });
+    }
+  };
+
+  const overflow: OverflowItem[] = [
+    { label: "סגירת הפנייה…", hidden: !transitions.includes("closed") || next?.action === "close", onSelect: () => { setDialogNote(""); setDialog({ to: "closed", title: "סגירת הפנייה" }); } },
+    { label: "החזרה לטיפול…", hidden: !(status === "resolved" && transitions.includes("in_progress")), onSelect: () => { setDialogNote(""); setDialog({ to: "in_progress", title: "החזרה לטיפול" }); } },
+    { label: "סימון כטופלה", hidden: !(status === "received" && transitions.includes("resolved")), onSelect: () => { setDialogNote(resolution); setDialog({ to: "resolved", title: "סימון כטופלה" }); } },
+    { label: "קבלתי את הפנייה", hidden: !canReceive || status === "new", onSelect: () => void run([{ action: "receive" }]) },
+  ];
+
+  const dialogNeedsNote = dialog ? complaintTransitionNeedsNote(dialog.to, complaint.resolution_note) : false;
 
   return (
-    <AdminLayout header={header}>
-      <div dir="rtl" className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
-        <div className="min-w-0 space-y-4">
-          <section className="rounded-lg border bg-card p-4">
-            <h2 className="mb-3 font-semibold">פרטי הפנייה</h2>
-            <dl className="grid grid-cols-2 gap-x-4 gap-y-3 md:grid-cols-3">
-              <Field label="סטטוס">
-                <ComplaintStatusBadge status={complaint.status} />
-              </Field>
-              <Field label="נושא">{categoryLabel(complaint.category)}</Field>
-              <Field label="נפתחה">{formatComplaintDate(complaint.created_at)}</Field>
-              <Field label="התקבלה על ידי">
-                {complaint.received_by
-                  ? `${userName(complaint.received_by)} · ${formatComplaintDate(complaint.received_at)}`
-                  : "—"}
-              </Field>
-              <Field label="אחראי טיפול">{complaint.assigned_to ? userName(complaint.assigned_to) : "—"}</Field>
-              <Field label="טופלה">{formatComplaintDate(complaint.resolved_at)}</Field>
-            </dl>
-            <div className="mt-4 border-t pt-4">
-              <h3 className="text-xs text-muted-foreground">תיאור</h3>
-              <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6">{complaint.description}</p>
-              {complaint.has_attachment && (
-                <Button asChild variant="outline" size="sm" className="mt-3">
-                  <a href={`/api/admin/hr/complaints/${complaint.id}/attachment`} target="_blank" rel="noreferrer">
-                    <ImageIcon className="h-4 w-4" aria-hidden="true" />
-                    צפייה בתמונה
-                  </a>
-                </Button>
-              )}
-            </div>
-            {complaint.resolution_note && (
-              <div className="mt-4 border-t pt-4">
-                <h3 className="text-xs text-muted-foreground">סיכום הטיפול</h3>
-                <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6">{complaint.resolution_note}</p>
-              </div>
-            )}
+    <AppPage variant="fluid" className="max-w-[1440px]">
+      {header(`פנייה ${complaint.public_ref}`, {
+        context: (
+          <span className="inline-flex flex-wrap items-center gap-x-1.5">
+            <span>{categoryLabel(complaint.category)}</span>
+            <span className="num">· התקבלה {formatComplaintDate(complaint.created_at)}</span>
+            <DaysOpen createdAt={complaint.created_at} status={complaint.status} className="before:me-1.5 before:content-['·']" />
+          </span>
+        ),
+        overflow,
+        screen: { screen: "complaints", filters: {}, counts: {} },
+      })}
+
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="min-w-0 space-y-6">
+          <section aria-label="תוכן הפנייה" className="rounded-lg border bg-card p-5">
+            <p className="whitespace-pre-wrap break-words text-[16px] leading-7">{complaint.description}</p>
+            {complaint.has_attachment ? (
+              <Button asChild variant="outline" size="sm" className="mt-4">
+                <a href={`/api/admin/hr/complaints/${complaint.id}/attachment`} target="_blank" rel="noreferrer">צפייה בתמונה</a>
+              </Button>
+            ) : null}
           </section>
 
-          <section className="rounded-lg border bg-card p-4">
-            <h2 className="mb-3 font-semibold">פרטי הפונה</h2>
+          <section aria-labelledby="filer-title" className="space-y-3">
+            <h2 id="filer-title" className="border-b pb-2 text-[15px] font-semibold">הפונה</h2>
             {complaint.is_anonymous ? (
-              <p className="text-sm text-muted-foreground">
-                פנייה אנונימית. לא נשמרו שם, טלפון או מספר עובד, ואין דרך לזהות את הפונה.
-              </p>
+              <p className="text-[13px] text-muted-foreground">פנייה אנונימית. לא נשמרו שם, טלפון או מספר עובד.</p>
             ) : (
               <>
+                {mismatch ? (
+                  <p role="note" className="text-[13px] text-due">
+                    השם שנמסר ({complaint.contact_name}) שונה מהשם של עובד {complaint.worker_code_entered} ({plainWorkerName(complaint.worker_name)}). כדאי לוודא מול הפונה.
+                  </p>
+                ) : unknownCode ? (
+                  <p role="note" className="text-[13px] text-due">לא נמצא עובד עם המספר {complaint.worker_code_entered}.</p>
+                ) : null}
                 <dl className="grid grid-cols-2 gap-x-4 gap-y-3 md:grid-cols-4">
-                  <Field label="שם">{complaint.contact_name ?? "—"}</Field>
-                  <Field label="טלפון">
-                    {complaint.contact_phone ? (
-                      <a dir="ltr" className="underline-offset-4 hover:underline" href={`tel:${complaint.contact_phone}`}>
-                        {complaint.contact_phone}
-                      </a>
-                    ) : (
-                      "—"
-                    )}
-                  </Field>
-                  <Field label="מספר עובד שהוזן">
-                    <span dir="ltr">{complaint.worker_code_entered ?? "—"}</span>
-                  </Field>
-                  <Field label="עובד במערכת">
-                    {complaint.worker_name ??
-                      (complaint.worker_code_entered ? "לא נמצא עובד עם המספר הזה" : "—")}
-                  </Field>
+                  <Fact label="שם שנמסר">{complaint.contact_name ?? "—"}</Fact>
+                  <Fact label="טלפון">
+                    {complaint.contact_phone ? <a dir="ltr" className="num hover:underline" href={`tel:${complaint.contact_phone}`}>{complaint.contact_phone}</a> : "—"}
+                  </Fact>
+                  <Fact label="מספר עובד שהוזן">{complaint.worker_code_entered ? <IdCell value={complaint.worker_code_entered} /> : "—"}</Fact>
+                  <Fact label="עובד במערכת">{complaint.worker_name ?? "—"}</Fact>
                 </dl>
-                <p className="mt-3 text-xs text-muted-foreground">הפרטים נמסרו על ידי הפונה ולא אומתו.</p>
+                <p className="text-[12px] text-muted-foreground">הפרטים נמסרו על ידי הפונה ולא אומתו.</p>
               </>
             )}
           </section>
 
-          <section className="rounded-lg border bg-card p-4">
-            <h2 className="mb-3 font-semibold">היסטוריה</h2>
-            <ol className="space-y-0">
-              {events.map((event, index) => (
-                <li key={event.id} className="relative flex gap-3 pb-4 last:pb-0">
-                  {index < events.length - 1 && (
-                    <span className="absolute right-[3px] top-3 h-full w-px bg-border" aria-hidden="true" />
-                  )}
-                  <span className="relative mt-1.5 h-2 w-2 shrink-0 rounded-full bg-muted-foreground/60" aria-hidden="true" />
-                  <div className="min-w-0 text-sm">
-                    <p>
-                      <span className="font-medium">{describeComplaintEvent(event, userName)}</span>
-                      <span className="text-muted-foreground">
-                        {" · "}
-                        {formatComplaintDate(event.at)}
-                        {event.actor_id ? ` · ${userName(event.actor_id)}` : event.event_type === "created" ? " · טופס QR" : ""}
-                      </span>
-                    </p>
-                    {event.note && (
-                      <p className="mt-1 whitespace-pre-wrap break-words text-muted-foreground">{event.note}</p>
-                    )}
-                  </div>
+          <section aria-labelledby="history-title" className="space-y-3">
+            <h2 id="history-title" className="border-b pb-2 text-[15px] font-semibold">
+              היסטוריה <span className="text-[13px] font-normal text-muted-foreground">({events.length})</span>
+            </h2>
+            <ol className="divide-y">
+              {events.map((event) => (
+                <li key={event.id} className="grid grid-cols-[120px_minmax(0,1fr)] gap-3 py-2 text-[13px]">
+                  <span className="num text-muted-foreground">{formatComplaintDate(event.at)}</span>
+                  <span className="min-w-0">
+                    <span className="font-medium">{describeComplaintEvent(event, userName)}</span>
+                    <span className="text-muted-foreground">{event.actor_id ? ` · ${userName(event.actor_id)}` : event.event_type === "created" ? " · טופס QR" : ""}</span>
+                    {event.note ? <span className="mt-0.5 block whitespace-pre-wrap break-words text-muted-foreground">{event.note}</span> : null}
+                  </span>
                 </li>
               ))}
             </ol>
           </section>
         </div>
 
-        <aside className="space-y-4">
-          <section className="space-y-4 rounded-lg border bg-card p-4">
-            <h2 className="font-semibold">טיפול</h2>
-            {actionError && (
-              <p role="alert" className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-                {actionError}
-              </p>
-            )}
-            {canReceive && (
-              <Button className={cn("w-full", neutralButton)} disabled={busy} onClick={() => void runAction({ action: "receive" })}>
-                קבלתי
+        <aside aria-label="טיפול" className="h-fit space-y-5 rounded-lg border bg-card p-4 xl:sticky xl:top-[72px]">
+          <Stepper status={status} />
+          {next ? (
+            <div className="space-y-1.5">
+              <Button className="w-full" disabled={busy || needsResolution} onClick={() => void handleNext()}>
+                {next.label}
               </Button>
-            )}
-
-            <div className="space-y-2 border-t pt-4">
-              <label htmlFor="assignee" className="text-sm font-medium">
-                אחראי טיפול
-              </label>
-              <div className="flex gap-2">
-                <select id="assignee" className={nativeSelect} value={assignee} onChange={(e) => setAssignee(e.target.value)}>
-                  <option value="">ללא שיוך</option>
-                  {handlers.map((h) => (
-                    <option key={h.id} value={h.id}>
-                      {h.full_name}
-                    </option>
-                  ))}
-                </select>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-9"
-                  disabled={busy || assignee === (complaint.assigned_to ?? "")}
-                  onClick={() => void runAction({ action: "assign", assignedTo: assignee || null })}
-                >
-                  שמירה
-                </Button>
-              </div>
+              {needsResolution ? <p className="text-[12px] text-muted-foreground">כדי לסמן כטופלה, כתבו סיכום טיפול למטה.</p> : null}
             </div>
+          ) : (
+            <p className="text-[13px] text-muted-foreground">הפנייה נסגרה{complaint.resolved_at ? ` · טופלה ${formatComplaintDate(complaint.resolved_at, false)}` : ""}.</p>
+          )}
+          {actionError ? <p role="alert" className="text-[13px] text-late">{actionError}</p> : null}
 
-            <div className="space-y-2 border-t pt-4">
-              <label htmlFor="next-status" className="text-sm font-medium">
-                שינוי סטטוס
-              </label>
-              {nextOptions.length === 0 ? (
-                <p className="text-sm text-muted-foreground">הפנייה סגורה. לא ניתן לשנות את הסטטוס.</p>
-              ) : (
-                <>
-                  <select
-                    id="next-status"
-                    className={nativeSelect}
-                    value={nextStatus}
-                    onChange={(e) => setNextStatus(e.target.value as ComplaintStatus | "")}
-                  >
-                    <option value="">בחירת סטטוס</option>
-                    {nextOptions.map((s) => (
-                      <option key={s} value={s}>
-                        {complaintStatusLabels[s]}
-                      </option>
-                    ))}
-                  </select>
-                  {nextStatus && (
-                    <>
-                      <label htmlFor="status-note" className="block text-xs text-muted-foreground">
-                        {noteLabel(nextStatus, needsNote)}
-                      </label>
-                      <Textarea
-                        id="status-note"
-                        className={cn("min-h-[80px]", fieldFocus)}
-                        maxLength={4000}
-                        value={statusNote}
-                        onChange={(e) => setStatusNote(e.target.value)}
-                      />
-                    </>
-                  )}
-                  <Button
-                    className={cn("w-full", neutralButton)}
-                    disabled={busy || !nextStatus || (needsNote && !statusNote.trim())}
-                    onClick={() =>
-                      nextStatus &&
-                      void runAction({ action: "status", toStatus: nextStatus, note: statusNote.trim() || null })
-                    }
-                  >
-                    עדכון סטטוס
-                  </Button>
-                </>
-              )}
-            </div>
+          <div className="space-y-1.5 border-t pt-4">
+            <label htmlFor="assignee" className="text-[13px] font-medium">אחראי טיפול</label>
+            <select id="assignee" className={nativeSelect} value={assignee} disabled={status === "closed"} onChange={(e) => setAssignee(e.target.value)}>
+              <option value="">ללא שיוך</option>
+              {handlers.map((h) => <option key={h.id} value={h.id}>{h.full_name}</option>)}
+            </select>
+            {complaint.received_by ? <p className="text-[12px] text-muted-foreground">התקבלה על ידי {userName(complaint.received_by)} · {formatComplaintDate(complaint.received_at)}</p> : null}
+          </div>
 
-            <div className="space-y-2 border-t pt-4">
-              <label htmlFor="resolution" className="text-sm font-medium">
-                סיכום הטיפול
-              </label>
-              <Textarea
-                id="resolution"
-                className={cn("min-h-[80px]", fieldFocus)}
-                maxLength={4000}
-                value={resolution}
-                onChange={(e) => setResolution(e.target.value)}
-              />
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={busy || resolution.trim() === (complaint.resolution_note ?? "")}
-                onClick={() => void runAction({ action: "resolution", note: resolution.trim() || null })}
-              >
-                שמירת סיכום
-              </Button>
-            </div>
+          <div className="space-y-1.5">
+            <label htmlFor="resolution" className="text-[13px] font-medium">סיכום הטיפול</label>
+            <Textarea id="resolution" className="min-h-[88px] text-[16px] lg:text-sm" maxLength={4000} value={resolution} disabled={status === "closed"} onChange={(e) => setResolution(e.target.value)} placeholder="מה נעשה ומה הוחלט" />
+          </div>
 
-            <div className="space-y-2 border-t pt-4">
-              <label htmlFor="note" className="text-sm font-medium">
-                הערה פנימית
-              </label>
-              <Textarea
-                id="note"
-                className={cn("min-h-[70px]", fieldFocus)}
-                maxLength={4000}
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder="למשל: שוחחתי עם מנהל המשמרת"
-              />
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={busy || !note.trim()}
-                onClick={async () => {
-                  if (await runAction({ action: "note", note: note.trim() })) setNote("");
-                }}
-              >
-                הוספת הערה
-              </Button>
-            </div>
-          </section>
+          <div className="space-y-1.5">
+            <label htmlFor="note" className="text-[13px] font-medium">הערה פנימית</label>
+            <Textarea id="note" className="min-h-[64px] text-[16px] lg:text-sm" maxLength={4000} value={note} onChange={(e) => setNote(e.target.value)} placeholder="למשל: שוחחתי עם מנהל המשמרת" />
+          </div>
+
+          <Button variant="outline" className="w-full" disabled={busy || pendingSaves === 0} onClick={() => void handleSave()}>
+            {busy ? "שומר…" : pendingSaves > 1 ? `שמירה (${pendingSaves})` : "שמירה"}
+          </Button>
         </aside>
       </div>
-    </AdminLayout>
+
+      <Dialog open={Boolean(dialog)} onOpenChange={(open) => !open && setDialog(null)}>
+        <DialogContent dir="rtl" className="max-w-md">
+          <DialogTitle>{dialog?.title}</DialogTitle>
+          <DialogDescription className="text-[13px]">
+            {dialog?.to === "closed" ? "סגירה היא סופית: לא ניתן לשנות פנייה סגורה." : dialog?.to === "resolved" ? "סיכום הטיפול נשמר בפנייה ובהיסטוריה." : "הסיבה נשמרת בהיסטוריה."}
+          </DialogDescription>
+          <label htmlFor="dialog-note" className="text-[13px] font-medium">
+            {dialog?.to === "closed" ? "סיבת הסגירה" : dialog?.to === "resolved" ? "סיכום הטיפול" : "הערה"}{dialogNeedsNote ? " (חובה)" : " (לא חובה)"}
+          </label>
+          <Textarea id="dialog-note" className="min-h-[96px] text-[16px] lg:text-sm" maxLength={4000} value={dialogNote} onChange={(e) => setDialogNote(e.target.value)} />
+          {actionError ? <p role="alert" className="text-[13px] text-late">{actionError}</p> : null}
+          <DialogFooter className="gap-2">
+            <Button variant={dialog?.to === "closed" ? "destructive" : "default"} disabled={busy || (dialogNeedsNote && !dialogNote.trim())} onClick={() => void handleDialog()}>
+              {dialog?.title}
+            </Button>
+            <Button variant="outline" onClick={() => setDialog(null)}>ביטול</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </AppPage>
   );
+}
+
+export default function EmployeeComplaintDetailPage() {
+  const params = useParams<{ id: string }>();
+  const { hasAccess } = useAdminGuard();
+  const { user } = usePortal();
+  if (!hasAccess || !params?.id) return null;
+  if (!canAccessHr(user))
+    return (
+      <AppPage variant="reading">
+        <PageHeader title="פנייה" showTitleOnPhone back={{ href: "/admin/hr/complaints", label: "תלונות עובדים" }} />
+        <EmptyLine text="פניות עובדים זמינות למורשי משאבי אנוש בלבד." />
+      </AppPage>
+    );
+  return <CaseView id={params.id} />;
 }

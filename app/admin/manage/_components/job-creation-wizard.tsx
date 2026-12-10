@@ -368,7 +368,7 @@ export const JobCreationWizard = ({
           {error && (
             <Alert
               variant="destructive"
-              className="mb-4 border-red-500/30 bg-red-500/10 text-right text-sm text-red-400"
+              className="mb-4 border-late/30 bg-late-tint text-right text-sm text-late"
             >
               <AlertDescription>{error}</AlertDescription>
             </Alert>
@@ -438,13 +438,13 @@ export const JobCreationWizard = ({
           {step === "products" && (
             <div className="space-y-4">
               {/* Explanation */}
-              <div className="p-3 rounded-lg bg-blue-500/10 border border-blue-500/20">
+              <div className="p-3 rounded-lg bg-sunken border border-border">
                 <div className="flex items-start gap-2">
-                  <AlertTriangle className="h-4 w-4 text-blue-400 mt-0.5 flex-shrink-0" />
-                  <p className="text-sm text-blue-300">
+                  <AlertTriangle className="h-4 w-4 text-muted-foreground mt-0.5 flex-shrink-0" />
+                  <p className="text-sm text-muted-foreground">
                     <strong>חובה להוסיף לפחות מוצר אחד.</strong>
                     <br />
-                    <span className="text-blue-400/80">
+                    <span className="text-muted-foreground">
                       כל מוצר מגדיר תהליך ייצור - רצף תחנות שהעובדים יעברו בהן.
                     </span>
                   </p>
@@ -487,7 +487,7 @@ export const JobCreationWizard = ({
                             variant="ghost"
                             size="icon"
                             onClick={() => handleRemoveProduct(product.id)}
-                            className="h-7 w-7 text-muted-foreground hover:text-red-400 hover:bg-red-500/10"
+                            className="h-7 w-7 text-muted-foreground hover:text-late hover:bg-late-tint"
                           >
                             <Trash2 className="h-4 w-4" />
                           </Button>
@@ -499,7 +499,7 @@ export const JobCreationWizard = ({
               )}
 
               {/* Add New Product */}
-              <div className="space-y-3 p-4 rounded-xl bg-secondary/30 border border-input">
+              <div className="space-y-3 p-4 rounded-lg bg-secondary/30 border border-input">
                 <Label className="text-foreground/80">הוסף מוצר</Label>
 
                 {isLoadingData ? (
@@ -509,7 +509,7 @@ export const JobCreationWizard = ({
                 ) : (
                   <div className="space-y-4">
                     {/* Section 1: Product Name - Most Prominent */}
-                    <div className="p-4 rounded-xl border-2 border-primary/20 bg-primary/5">
+                    <div className="p-4 rounded-lg border bg-card">
                       <Label className="text-sm font-semibold flex items-center gap-2 text-foreground">
                         <Package className="h-4 w-4 text-primary" />
                         שם המוצר *
@@ -524,9 +524,9 @@ export const JobCreationWizard = ({
                     </div>
 
                     {/* Section 2: Pipeline - Secondary */}
-                    <div className="p-4 rounded-xl border border-input bg-secondary/20">
+                    <div className="p-4 rounded-lg border border-input bg-secondary/20">
                       <Label className="text-sm font-semibold flex items-center gap-2 text-foreground mb-3">
-                        <Factory className="h-4 w-4 text-blue-400" />
+                        <Factory className="h-4 w-4 text-muted-foreground" />
                         תהליך הייצור *
                       </Label>
                       <PipelineFlowEditor
@@ -548,7 +548,7 @@ export const JobCreationWizard = ({
                     </div>
 
                     {/* Section 3: Quantity and Add Button - Tertiary */}
-                    <div className="p-4 rounded-xl border border-input bg-secondary/20">
+                    <div className="p-4 rounded-lg border border-input bg-secondary/20">
                       <Label className="text-sm font-semibold text-foreground mb-2 block">
                         כמות מתוכננת *
                       </Label>
@@ -586,7 +586,7 @@ export const JobCreationWizard = ({
           {step === "review" && (
             <div className="space-y-4">
               {/* Job Summary */}
-              <div className="p-4 rounded-xl bg-secondary/50 border border-input space-y-3">
+              <div className="p-4 rounded-lg bg-secondary/50 border border-input space-y-3">
                 <h4 className="font-semibold text-foreground flex items-center gap-2">
                   <Briefcase className="h-4 w-4 text-primary" />
                   פרטי העבודה
@@ -594,7 +594,7 @@ export const JobCreationWizard = ({
                 <div className="grid grid-cols-2 gap-3 text-sm">
                   <div>
                     <span className="text-muted-foreground">מספר עבודה:</span>
-                    <span className="mr-2 font-mono font-bold text-foreground">
+                    <span className="mr-2 num font-bold text-foreground">
                       {jobNumber}
                     </span>
                   </div>
@@ -622,7 +622,7 @@ export const JobCreationWizard = ({
               </div>
 
               {/* Products Summary */}
-              <div className="p-4 rounded-xl bg-secondary/50 border border-input space-y-3">
+              <div className="p-4 rounded-lg bg-secondary/50 border border-input space-y-3">
                 <h4 className="font-semibold text-foreground flex items-center gap-2">
                   <Package className="h-4 w-4 text-slate-500" />
                   מוצרים ({pendingProducts.length})
@@ -643,7 +643,7 @@ export const JobCreationWizard = ({
                           {product.stations.length} שלבים
                         </Badge>
                       </div>
-                      <span className="font-mono text-foreground/80">
+                      <span className="num text-foreground/80">
                         {product.planned_quantity.toLocaleString()} יח&apos;
                       </span>
                     </div>
@@ -651,20 +651,20 @@ export const JobCreationWizard = ({
                 </div>
                 <div className="pt-2 border-t border-input flex justify-between">
                   <span className="text-muted-foreground">סה&quot;כ כמות מתוכננת:</span>
-                  <span className="font-mono font-bold text-primary">
+                  <span className="num font-bold text-primary">
                     {totalPlannedQuantity.toLocaleString()} יח&apos;
                   </span>
                 </div>
               </div>
 
               {/* Confirmation */}
-              <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20">
+              <div className="p-3 rounded-lg bg-ok-tint border border-ok/30">
                 <div className="flex items-start gap-2">
-                  <CheckCircle2 className="h-4 w-4 text-emerald-700 dark:text-emerald-400 mt-0.5 flex-shrink-0" />
-                  <p className="text-sm text-emerald-800 dark:text-emerald-300">
+                  <CheckCircle2 className="h-4 w-4 text-ok mt-0.5 flex-shrink-0" />
+                  <p className="text-sm text-ok ">
                     העבודה מוכנה ליצירה.
                     <br />
-                    <span className="text-emerald-700 dark:text-emerald-400/80">
+                    <span className="text-ok ">
                       לאחר היצירה, עובדים יוכלו להתחיל לעבוד על המוצרים שהוגדרו.
                     </span>
                   </p>

@@ -19,7 +19,8 @@ const plexMono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Gestelit Work Monitor",
+  // Never the English "Work Monitor" in the tab: the shell sets "{nav label} · Gestelit" on the client (R12).
+  title: "Gestelit",
   description: "מערכת ניטור ובקרה לרצפת הייצור",
   icons: {
     icon: "/brand/gestelit-logo.png",

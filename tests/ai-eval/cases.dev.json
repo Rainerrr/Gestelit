@@ -179,15 +179,15 @@
             ],
             "must_match_any": [
               "ברירת (ה)?מחדל",
-              "24 חודשים",
-              "שנתיים"
+              "מתחילת השנה",
+              "1 בינואר"
             ]
           }
         }
       ],
       "expectations": {
         "must": [
-          "Opens with the range actually queried and says it is the default (24 months).",
+          "Opens with the range actually queried and says it is the default (year to date: 1 January to today).",
           "Total equals ground_truth.total within that range.",
           "Names פרש ציפויים as a subcontractor (supplier role) if it mentions roles."
         ],
@@ -197,7 +197,7 @@
         ]
       },
       "ground_truth_sql": {
-        "total": "select count(distinct (invoice_no, work_year)) invoices, count(*) lines, sum(line_amount) amount, min(invoice_at)::date, max(invoice_at)::date from mart_procurement_invoice_lines where supplier_code = 5003 and invoice_at >= (now() at time zone 'Asia/Jerusalem')::date - interval '24 months'"
+        "total": "select count(distinct (invoice_no, work_year)) invoices, count(*) lines, sum(line_amount) amount, min(invoice_at)::date, max(invoice_at)::date from mart_procurement_invoice_lines where supplier_code = 5003 and invoice_at >= date_trunc('year', (now() at time zone 'Asia/Jerusalem')::date)"
       }
     },
     {

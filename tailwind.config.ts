@@ -33,6 +33,30 @@ const config: Config = {
         primary: {
           DEFAULT: "hsl(var(--primary))",
           foreground: "hsl(var(--primary-foreground))",
+          fill: "hsl(var(--primary-fill))",
+          "fill-foreground": "hsl(var(--primary-fill-foreground))",
+          tint: "hsl(var(--primary-tint))",
+        },
+        sunken: "hsl(var(--sunken))",
+        ink: {
+          2: "hsl(var(--muted-foreground))",
+          3: "hsl(var(--ink-3))",
+        },
+        rule: {
+          DEFAULT: "hsl(var(--border))",
+          strong: "hsl(var(--rule-strong))",
+        },
+        late: {
+          DEFAULT: "hsl(var(--late))",
+          tint: "hsl(var(--late-tint))",
+        },
+        due: {
+          DEFAULT: "hsl(var(--due))",
+          tint: "hsl(var(--due-tint))",
+        },
+        ok: {
+          DEFAULT: "hsl(var(--ok))",
+          tint: "hsl(var(--ok-tint))",
         },
         secondary: {
           DEFAULT: "hsl(var(--secondary))",
@@ -65,6 +89,9 @@ const config: Config = {
           4: "hsl(var(--chart-4))",
           5: "hsl(var(--chart-5))",
         },
+      },
+      boxShadow: {
+        float: "var(--shadow-float)",
       },
       borderRadius: {
         lg: "var(--radius)",

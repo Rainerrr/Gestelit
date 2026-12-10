@@ -1,10 +1,23 @@
-export const SALES_EVENT_TYPES = ["sale", "meeting", "call", "lead", "follow_up"] as const;
+export const SALES_EVENT_TYPES = ["sale", "meeting", "call", "lead", "follow_up", "email"] as const;
 export const SALES_STATUSES = ["new", "open", "follow_up", "won", "lost", "done"] as const;
 export const SALES_SOURCES = ["manual", "voice", "ai_assisted"] as const;
 
 export type SalesEventType = (typeof SALES_EVENT_TYPES)[number];
 export type SalesStatus = (typeof SALES_STATUSES)[number];
 export type SalesSource = (typeof SALES_SOURCES)[number];
+
+/** Hebrew labels, as BINA's "קשרי לקוחות" screen names them ("שיחה 3", "פגישה 1"). Same words as the touch-sequence view. */
+export const SALES_EVENT_TYPE_LABELS: Record<SalesEventType, string> = {
+  call: "שיחה",
+  meeting: "פגישה",
+  email: "מייל",
+  sale: "מכירה",
+  lead: "ליד",
+  follow_up: "פולואפ",
+};
+
+/** Max length of the free-text "סיבה" (contact reason). */
+export const SALES_CONTACT_REASON_MAX = 200;
 
 type SalesPayload = {
   event_type?: unknown;
@@ -17,6 +30,7 @@ type SalesPayload = {
   estimated_revenue?: unknown;
   actual_revenue?: unknown;
   ai_confidence?: unknown;
+  contact_reason?: unknown;
 };
 
 export class SalesValidationError extends Error {
@@ -74,6 +88,15 @@ export function normalizeSalesDate(value: unknown) {
   return trimmed;
 }
 
+/**
+ * contact_occurred to store. An email is a contact in BINA's "קשרי לקוחות" (it counts towards touches and monthly
+ * contact), so an email with no explicit answer counts as contact made. Every other type keeps the explicit value.
+ */
+export function defaultSalesContactOccurred(eventType: unknown, value: unknown): boolean | null {
+  if (typeof value === "boolean") return value;
+  return eventType === "email" ? true : null;
+}
+
 export function isSalesAiConfidence(value: unknown): value is "low" | "medium" | "high" {
   return value === "low" || value === "medium" || value === "high";
 }
@@ -95,6 +118,13 @@ export function validateSalesActivityPayload(payload: SalesPayload) {
   if (payload.source !== undefined && !isSalesSource(payload.source)) errors.push("INVALID_SOURCE");
   if (payload.ai_confidence !== undefined && payload.ai_confidence !== null && !isSalesAiConfidence(payload.ai_confidence)) {
     errors.push("INVALID_AI_CONFIDENCE");
+  }
+
+  if (payload.contact_reason !== undefined && payload.contact_reason !== null && typeof payload.contact_reason !== "string") {
+    errors.push("INVALID_CONTACT_REASON");
+  }
+  if (typeof payload.contact_reason === "string" && payload.contact_reason.trim().length > SALES_CONTACT_REASON_MAX) {
+    errors.push("CONTACT_REASON_TOO_LONG");
   }
 
   const estimated = normalizeSalesNumber(payload.estimated_revenue);
@@ -123,6 +153,13 @@ export function validateSalesActivityPatch(payload: Partial<SalesPayload>) {
   if (payload.source !== undefined && !isSalesSource(payload.source)) errors.push("INVALID_SOURCE");
   if (payload.ai_confidence !== undefined && payload.ai_confidence !== null && !isSalesAiConfidence(payload.ai_confidence)) {
     errors.push("INVALID_AI_CONFIDENCE");
+  }
+
+  if (payload.contact_reason !== undefined && payload.contact_reason !== null && typeof payload.contact_reason !== "string") {
+    errors.push("INVALID_CONTACT_REASON");
+  }
+  if (typeof payload.contact_reason === "string" && payload.contact_reason.trim().length > SALES_CONTACT_REASON_MAX) {
+    errors.push("CONTACT_REASON_TOO_LONG");
   }
 
   const estimated = normalizeSalesNumber(payload.estimated_revenue);

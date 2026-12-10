@@ -1,10 +1,11 @@
 import { cn } from "@/lib/utils";
 
+/** Status colours are the shared late / due / ok tokens (admin spec §1.3); no fifth hue. */
 const tones = {
-  late: "bg-red-500",
-  today: "bg-amber-500",
-  ok: "bg-emerald-500",
-  neutral: "bg-slate-400",
+  late: "bg-late",
+  today: "bg-due",
+  ok: "bg-ok",
+  neutral: "bg-ink-3",
 } as const;
 
 /** Small (8px) status indicator; the label is for screen readers and the tooltip. */
@@ -19,5 +20,8 @@ export function StatusDot({ tone, label, className }: { tone: keyof typeof tones
   );
 }
 
-/** Neutral primary action: purple is reserved for the logo. */
-export const PRIMARY_ACTION = "bg-foreground text-background shadow-sm can-hover:hover:bg-foreground/85";
+/**
+ * Kept for old call sites: the primary action is now the default Button (filled primary-fill, admin spec R2/R3:
+ * purple = the one primary action), so this adds nothing. Callers can drop it.
+ */
+export const PRIMARY_ACTION = "";

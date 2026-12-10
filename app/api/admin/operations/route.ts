@@ -5,12 +5,15 @@ import {
 } from "@/lib/auth/permissions";
 import { createServiceSupabase } from "@/lib/supabase/client";
 import {
-  fetchProcurementAnalysis,
   fetchProcurementDataCheck,
+  fetchProcurementScreen,
+  PROCUREMENT_LINES_EXPORT_LIMIT,
   validateOperationTask,
   validateSupplierCapability,
 } from "@/lib/data/operations";
-import ExcelJS from "exceljs";
+import { buildProcurementWorkbook, type ProcurementExportData } from "@/lib/procurement/export";
+import { xlsxResponse } from "@/lib/export/xlsx";
+import { xlsxFilename } from "@/lib/export/xlsx-filename";
 export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   try {
@@ -29,46 +32,37 @@ export async function GET(request: Request) {
           search: p.get("search") ?? undefined,
         }),
       );
+    // Supplier capabilities and agreed prices only (the suppliers drawer, spec §5.15); purchasing may read this view.
+    if (p.get("view") === "capabilities") {
+      const { data, error } = await db
+        .from("supplier_capabilities")
+        .select("*")
+        .order("updated_at", { ascending: false })
+        .limit(500);
+      if (error) throw Error("OPERATIONS_UNAVAILABLE");
+      return NextResponse.json({ capabilities: data });
+    }
     if (p.get("view") === "procurement") {
-      const data = await fetchProcurementAnalysis({
-        from: p.get("from") ?? undefined,
-        to: p.get("to") ?? undefined,
-        search: p.get("search") ?? undefined,
-      });
-      if (p.get("export") === "xlsx") {
-        const book = new ExcelJS.Workbook();
-        const labels: Record<string,string> = {quarter:"רבעון",item_code:"קוד פריט",item_name:"תיאור פריט",unit:"יחידה",currency:"מטבע",supplier_code:"קוד ספק",supplier_name:"ספק",line_count:"מספר שורות",quantity:"כמות נטו",line_amount:"סכום שורות",min_unit_price:"מחיר מינימלי",max_unit_price:"מחיר מקסימלי",weighted_unit_price:"מחיר משוקלל",oldest_sync:"חותמת העדכון המוקדמת ברשומות",invoice_count:"מספר חשבוניות",purchased_quantity:"כמות רכישות חיובית",quarterly_baseline:"בסיס תכנון רבעוני",return_lines:"שורות החזרה",supplier_count:"מספר ספקים"};
-        for (const [name, key] of [
-          ["רכש רבעוני", "quarters"],
-          ["ספקים", "suppliers"],
-          ["בסיס תכנון", "forecast"],
-        ]) {
-          const sheet = book.addWorksheet(name, {
-            views: [{ rightToLeft: true }],
-          });
-          sheet.addRow([
-            data.from,
-            data.to,
-            "מקור: שורות חשבוניות ספק; ללא איחוד מטבעות או יחידות. תחזית בסיס אינה המלצת הזמנה.",
-          ]);
-          const rows = data[key] as Record<string, unknown>[];
-          const keys = Object.keys(rows[0] ?? {});
-          sheet.addRow(["שורות רכש תואמות",data.sourceRows,"שורות הערה ללא ערך שהוחרגו",data.coverage.excludedNonFinancialLines??0,"קבוצות בקובץ",rows.length,data[`${key}Truncated`]?"תוצאה חלקית — יש לצמצם את טווח התאריכים או החיפוש":"כל הקבוצות התואמות לחיפוש"]);
-          sheet.addRow(keys.map(k=>labels[k]??k));
-          for (const row of rows) sheet.addRow(keys.map((k) => row[k]==="UNKNOWN"?"לא ידוע":row[k] ?? ""));
-          sheet.getRow(3).font={bold:true};
-          sheet.views=[{rightToLeft:true,state:"frozen",ySplit:3}];
-          sheet.columns.forEach((c) => (c.width = 24));
-        }
-        return new Response(new Uint8Array(await book.xlsx.writeBuffer()), {
-          headers: {
-            "Content-Type":
-              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            "Content-Disposition":
-              "attachment; filename=gestelit-procurement.xlsx",
-            "Cache-Control": "no-store",
-          },
-        });
+      const isExport = p.get("export") === "xlsx";
+      const data = await fetchProcurementScreen(
+        {
+          from: p.get("from") ?? undefined,
+          to: p.get("to") ?? undefined,
+          search: p.get("search") ?? undefined,
+        },
+        isExport
+          ? { includeLines: "always", rowLimit: PROCUREMENT_LINES_EXPORT_LIMIT }
+          : // lines=1: the ledger shows lines on landing too (spec §5.12), same 2,000-line screen cap.
+            { includeLines: p.get("lines") === "1" ? "always" : "when_searching" },
+      );
+      if (isExport) {
+        // The RPC payload is untyped JSON; the workbook reads only the documented fields.
+        const book = await buildProcurementWorkbook(data as unknown as ProcurementExportData);
+        const applied = (data as { appliedFilters?: { search?: string; keyboardLayoutSearch?: string }; from?: string; to?: string });
+        return xlsxResponse(
+          new Uint8Array(await book.xlsx.writeBuffer()),
+          xlsxFilename("רכש", { search: applied.appliedFilters?.keyboardLayoutSearch || applied.appliedFilters?.search, from: applied.from, to: applied.to }),
+        );
       }
       return NextResponse.json(data);
     }

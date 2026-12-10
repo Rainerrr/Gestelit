@@ -1,4 +1,10 @@
 import type { AiToolResult } from "@/lib/ai/tools/bina-tools";
+import type { PortalRole } from "@/lib/auth/portal-policy";
+import { productionTableTool } from "@/lib/ai/tools/production-tools";
+import { labourTableTool } from "@/lib/ai/tools/labour-tools";
+import { salesActivityTableTool } from "@/lib/ai/tools/sales-table-tool";
+import { salesPeriodComparisonTool } from "@/lib/ai/tools/sales-compare-tool";
+import { purchaseTableTool } from "@/lib/ai/tools/purchase-table-tool";
 import { procurementAiTools } from "@/lib/ai/tools/procurement-tools";
 import {
   procurementExtraToolDefinitions,
@@ -21,9 +27,20 @@ export type AiToolDefinition = {
   description: string;
   parameters: Record<string, unknown>;
 };
+/** Server-side facts about the caller; never supplied by the model. */
+export type AiToolContext = {
+  identity?: string;
+  signal?: AbortSignal;
+  /** The caller's portal role (tools that re-check access, e.g. labour). */
+  role?: PortalRole;
+  /** Row cap for list tools: 50 for chat by default, up to AI_TABLE_MAX_ROWS for a table request or a download. */
+  maxRows?: number;
+  /** The message asked for a table / list / Excel (admin spec §4.6 "when to attach"). */
+  tableIntent?: boolean;
+};
 export type AiToolExtension = {
   definition: AiToolDefinition;
-  run: (args: Record<string, unknown>) => Promise<AiToolResult>;
+  run: (args: Record<string, unknown>, context?: AiToolContext) => Promise<AiToolResult>;
 };
 
 export const aiToolExtensions: AiToolExtension[] = [
@@ -33,6 +50,14 @@ export const aiToolExtensions: AiToolExtension[] = [
     definition,
     run: (args: Record<string, unknown>) => runProcurementExtraTool(definition.name, args),
   })),
+  // m9-ai-export (B5): purchase-line table with an Excel download.
+  purchaseTableTool,
+  // P7 (admin spec §4.6): floor tables, labour (admin only, audited) and team sales activity, admin only.
+  productionTableTool,
+  labourTableTool,
+  salesActivityTableTool,
+  // Admin spec §4.4 (היום): sales this month vs last month as a 2-row table, admin only.
+  salesPeriodComparisonTool,
 ];
 
 export function findAiToolExtension(name: string) {

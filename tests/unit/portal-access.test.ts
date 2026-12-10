@@ -43,7 +43,7 @@ beforeEach(() => {
 });
 describe("module access boundaries", () => {
   it("lands each role in the right workspace", () => {
-    expect(landingForRole("sales")).toBe("/sales/dashboard");
+    expect(landingForRole("sales")).toBe("/sales");
     expect(landingForRole("purchasing")).toBe("/purchasing");
     expect(landingForRole("admin")).toBe("/admin");
   });
@@ -58,7 +58,7 @@ describe("module access boundaries", () => {
   });
   it.each([
     "/api/admin/users",
-    "/api/admin/bina/finance",
+    "/api/admin/bina/work-orders",
     "/api/admin/operations",
     "/api/admin/operations?view=other",
   ])("denies purchasing access to %s", (path) =>
@@ -66,6 +66,16 @@ describe("module access boundaries", () => {
       canUseAdminApi("purchasing", new Request("https://x.test" + path)),
     ).toBe(false),
   );
+  it("lets purchasing read open invoices and BINA freshness (admin UX spec F0), never write them", () => {
+    expect(canUseAdminApi("purchasing", new Request("https://x.test/api/admin/bina/finance"))).toBe(true);
+    expect(canUseAdminApi("purchasing", new Request("https://x.test/api/admin/bina/sync-status"))).toBe(true);
+    expect(canUseAdminApi("purchasing", new Request("https://x.test/api/admin/bina/finance", { method: "POST" }))).toBe(false);
+    expect(canOpenPage("purchasing", "/purchasing/finance")).toBe(true);
+    expect(canOpenPage("purchasing", "/alerts")).toBe(true);
+    expect(canOpenPage("sales", "/purchasing/finance")).toBe(false);
+    expect(canOpenPage("purchasing", "/admin/hr/attendance")).toBe(false);
+    expect(canOpenPage("admin", "/admin/session/abc")).toBe(true);
+  });
   it("allows purchasing reports and exports, never operations writes", () => {
     expect(
       canUseAdminApi(
@@ -83,6 +93,13 @@ describe("module access boundaries", () => {
         }),
       ),
     ).toBe(false);
+  });
+  it("lets purchasing read supplier capabilities (spec §5.15), never write them or read the operations workspace", () => {
+    expect(canUseAdminApi("purchasing", new Request("https://x.test/api/admin/operations?view=capabilities"))).toBe(true);
+    expect(canUseAdminApi("purchasing", new Request("https://x.test/api/admin/operations?view=capabilities", { method: "POST" }))).toBe(false);
+    expect(canUseAdminApi("purchasing", new Request("https://x.test/api/admin/operations", { method: "POST" }))).toBe(false);
+    expect(canUseAdminApi("purchasing", new Request("https://x.test/api/admin/operations"))).toBe(false);
+    expect(canUseAdminApi("sales", new Request("https://x.test/api/admin/operations?view=capabilities"))).toBe(false);
   });
   it("rejects tool and query-plan escalation independently of prompt", () => {
     expect(

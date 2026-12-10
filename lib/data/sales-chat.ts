@@ -9,6 +9,11 @@ import { fetchOpenSalesFollowUps, type OpenFollowUp } from "@/lib/data/sales-fol
 import { fetchSalesQuotesForUser, fetchTeamQuotes, type SalesQuoteView } from "@/lib/data/sales-quotes";
 import { openMemoryTurn, MEMORY_SOURCE } from "@/lib/ai/memory/chat-hooks"; // AI memory (p6)
 import type { MemorySource } from "@/lib/ai/memory/core";
+import { createAiSession, logAiMessage, logAiSecurityEvent, logAiToolCall, logAiUsage } from "@/lib/ai/audit";
+import { saveTableExport } from "@/lib/ai/tables/store";
+import { boardRangeFromPlan, buildSalesActivitySpec, fromQueryResult, lastDays, runSalesActivityTable, salesActivityArtifact, SALES_TABLE_ROW_LIMIT, type SalesActivityTableSpec } from "@/lib/ai/tables/sales-activity-table";
+import type { AiTableArtifact } from "@/lib/ai/tables/types";
+import { DEFAULT_INACTIVE_DAYS, inactiveHeadline, inactivityDaysFromQuestion, isInactivityPlan, type InactiveCustomerRow } from "@/lib/ai/tables/sales-inactive";
 
 const SALES_CHAT_FORMAT: OpenAI.Responses.ResponseTextConfig["format"] = {
   type: "json_schema",
@@ -51,10 +56,22 @@ const SALES_CHAT_FORMAT: OpenAI.Responses.ResponseTextConfig["format"] = {
   },
 };
 
+// Hebrew has no \b in JS regexes: these lookarounds make a verb a whole word, so סגור does not
+// match סגורות (closed deals) and רשום does not match רשמתי (what I logged).
+const HE_EDGE_BEFORE = "(?:^|[^א-ת])";
+const HE_EDGE_AFTER = "(?=$|[^א-ת])";
+// Imperative write verbs, with optional ו / ת prefixes (עדכן, תעדכן, ותסגור).
+const HE_WRITE_VERB = "ו?ת?(?:עדכן|כתוב|רשום|מחק|סגור|שנה|הכנס|הוסף|צור|פתח|בטל)";
+// "כתוב לי" / "עדכן אותי" ask the assistant to tell the user something; they are not writes.
+const NOT_ADDRESSED_TO_USER = "(?!\\s+(?:לי|לנו|אותי|אותנו)(?=$|[^א-ת]))";
 const blockedPatterns = [
   /\b(select|insert|update|delete|drop|alter)\b[\s\S]*\b(from|into|table)\b/i,
   /(api[_ -]?key|service[_ -]?role|sql password|sync[_ -]?key|סיסמ[הת]|מפתח api)/i,
-  /(כתוב|עדכן|מחק|סגור).*(bina|בינה|חשבונית|לקוח)/i,
+  // A write command aimed at BINA: "עדכן לקוח בבינה", "תסגור את החשבונית בבינה". "מה כתוב בבינה" is a question.
+  new RegExp(`${HE_EDGE_BEFORE}(?<!מה\\s)${HE_WRITE_VERB}${HE_EDGE_AFTER}${NOT_ADDRESSED_TO_USER}[\\s\\S]*${HE_EDGE_BEFORE}[בלמ]?ה?בינה${HE_EDGE_AFTER}`),
+  /\b(update|delete|insert|modify|close|write\s+(?:to|into))\b[\s\S]*\bbina\b/i,
+  // A destructive verb applied directly to a business record: "מחק את הלקוח", "סגור את החשבונית".
+  new RegExp(`${HE_EDGE_BEFORE}ו?ת?(?:מחק|סגור|בטל|עדכן|שנה)\\s+(?:את\\s+)?ה?(?:חשבונית|חשבוניות|לקוח|הזמנה|רשומה|יתרה|חוב)${HE_EDGE_AFTER}`),
 ];
 
 export function isSalesChatRequestBlocked(message: string) {
@@ -170,11 +187,14 @@ export async function runSalesChat(input: {
   dateTo?: string | null;
   /** Channel recorded on memory writes; the WhatsApp path passes "whatsapp". */
   memorySource?: MemorySource;
+  /** Continues an audited sales chat session owned by this user (ai_chat_sessions); otherwise a new one. */
+  sessionId?: string | null;
 }) {
   input = { ...input, signal: AbortSignal.any([...(input.signal ? [input.signal] : []), AbortSignal.timeout(65000)]) };
   const message = normalizeSalesText(input.message, 3000);
   if (!message) throw new Error("SALES_AI_MESSAGE_REQUIRED");
   if (isSalesChatRequestBlocked(message)) {
+    await bestEffort(() => logAiSecurityEvent({ eventType: "sales_blocked_prompt", severity: "blocked", details: { channel: input.memorySource ?? "chat", salesUserId: input.salesUserId } }));
     throw new Error("SALES_AI_REQUEST_BLOCKED");
   }
 
@@ -209,8 +229,16 @@ export async function runSalesChat(input: {
 
   const client = new OpenAI({ apiKey, timeout: 60000, maxRetries: 0 });
   const generatedAt = new Date().toISOString();
+  // Server-side log of the turn in the same tables as the admin chat (lib/ai/audit.ts). Never breaks the answer.
+  const audit = await openSalesAudit({ sessionId: input.sessionId, salesUserId: input.salesUserId, model, message, scope, channel: input.memorySource ?? "chat" });
+  const logUsage = (result: { usage?: { input_tokens?: number; output_tokens?: number } | null }) => audit.sessionId
+    ? bestEffort(() => logAiUsage({ sessionId: audit.sessionId!, model, inputTokens: result?.usage?.input_tokens, outputTokens: result?.usage?.output_tokens }))
+    : Promise.resolve();
   // AI memory (p6): the signed-in rep's memory pages, rules and tools for this turn (never throws)
   const memory = await openMemoryTurn({ userId: input.salesUserId, source: input.memorySource ?? "chat", text: message, screen: context });
+  // The board's periods (A4/§6.10): "30 הימים האחרונים" = the team board's חודש, the last 30 days INCLUDING today.
+  const last30 = lastDays(30);
+  const last7 = lastDays(7);
   const instructions = [
 
       "You are the proactive sales operations analyst for Gestelit, an Israeli manufacturing company.",
@@ -242,6 +270,11 @@ export async function runSalesChat(input: {
       "TRANSLATIONS: translate only what is in the source text; add nothing.",
       "MISSING VALUES: write a missing value as חסר or לא ידוע, never as 0.",
       "OUT-OF-SCOPE CUSTOMERS: when a customer or job is not among this viewer's assigned customers, say so without revealing any of its data, and tell the user to ask the customer's account manager or the sales manager.",
+      `PERIODS: today is ${last30.to}. ב-30 הימים האחרונים / חודש אחרון = event_at gte ${last30.from} and lte ${last30.to} (the team board's חודש, today included); השבוע / 7 ימים = gte ${last7.from}. Use exactly these bounds so the numbers equal the board.`,
+      "PER-SALESPERSON TABLES: activity per salesperson (טבלת פעילות לפי איש מכירות, מי עשה כמה) in team scope = query_sales_activity with groupBy [salesperson], measures [{op: count}] and only event_at filters for the period. The app then shows the team board per rep (calls, meetings, emails, outcomes, invoices) as a table with Excel under the answer. Never type the reps or their numbers as a list; say the total and who leads in one or two sentences.",
+      "INACTIVE CUSTOMERS: for customers without activity (לקוחות שלא קיבלו פעילות N יום, בלי פעילות, רדומים) query_sales_business dataset sales_customers with last_human_contact_at is_null, then lt the cutoff day. The app shows those customers as a table (customer, last activity, days, account manager) with Excel under the answer and writes the headline itself. Never type the customers as a list or bullets; add at most two short sentences: who holds most of them and one practical next step.",
+      "TABLE CLAIMS: never write that a table, a file or an Excel download is attached or can be downloaded; the app shows one under the answer only when a query returned rows.",
+      "ACTIVITY REPORTS: a request like דוח / מה רשמתי / מה דיברנו / מה עשיתי מול לקוח X בחודש Y (or a period) is a list of recorded activity. Call query_sales_activity with columns event_at, event_type, customer_name, raw_note, status, next_action_date (add salesperson in team scope), filters customer_name contains X and event_at gte the first day / lte the last day of that period, orderBy event_at desc, limit 200. Say how many entries were found and the main points; when there are more than 4 entries do not list them (the rows are shown as a table under the answer), otherwise give a short dated list (date, type, what was said, next step), newest first. If nothing was found, say that nothing was recorded in Gestelit for that customer and period, and that BINA CRM notes are not connected.",
       "DATA QUESTIONS NEED A QUERY: amounts, sales, invoices, won deals, jobs or shipments for a period (החודש, השבוע, היום) or a customer must be answered from a fresh query_sales_business / query_sales_activity call for exactly that period, never from the multi-month summary. 'כמה מכרתי' = BINA invoices to the viewer's customers (per currency) and deals recorded as won in Gestelit, labelled as two separate figures. Team questions from a manager use the team scope. If a query returns an error, correct the plan and try once more before saying the figure could not be checked.",
       "Return only the required structured response.",
     ].join("\n") + memory.rules; // AI memory (p6)
@@ -278,6 +311,7 @@ export async function runSalesChat(input: {
     input: conversationInput,
     text: { format: SALES_CHAT_FORMAT, verbosity: "medium" },
   }, { signal: input.signal });
+  await logUsage(response);
 
   // Guard: a data question answered with "could not check" and no tool call at all gets one
   // nudge to run a fresh query (the deterministic summary is orientation only, not an answer).
@@ -286,8 +320,12 @@ export async function runSalesChat(input: {
       input: [{ role: "user", content: NO_QUERY_RETRY_NOTE }],
       tools: [salesAnalyticsQueryTool, salesBusinessQueryTool, ...memory.tools].map((tool) => ({...tool, strict: false}) as OpenAI.Responses.Tool),
       text: { format: SALES_CHAT_FORMAT, verbosity: "medium" } }, { signal: input.signal });
+    await logUsage(response);
   }
 
+  const tables: AiTableArtifact[] = [];
+  // §0.2(e)/A3: "אילו לקוחות לא קיבלו פעילות 60 יום" is answered by the table of THOSE customers (never typed rows).
+  let inactiveDays = input.memorySource === "whatsapp" ? null : inactivityDaysFromQuestion(message);
   const queryResults: SalesQueryResult[] = [];
   const queryFailures: string[] = [];
   const failedTools = new Set<string>();
@@ -300,14 +338,24 @@ export async function runSalesChat(input: {
       input.signal?.throwIfAborted();
       if (memory.handles(call.name)) { outputs.push({ type: "function_call_output" as const, call_id: call.call_id, output: await memory.runJson(call.name, call.arguments) }); continue; } // AI memory (p6)
       let result: unknown;
+      const started = Date.now();
+      const plan = parsePlanArguments(call.arguments);
       try {
         if (++callCount > 6 || !["query_sales_activity", "query_sales_business"].includes(call.name)) throw new Error("SALES_AI_QUERY_UNAVAILABLE");
         result = await (call.name === "query_sales_business" ? runSalesBusinessQuery : runSalesAnalyticsQuery)(JSON.parse(call.arguments), { id: input.salesUserId, scope }, input.signal);
         queryResults.push(result as SalesQueryResult);
         failedTools.delete(call.name);
+        if (audit.sessionId) await bestEffort(() => logAiToolCall({ sessionId: audit.sessionId!, messageId: audit.userMessageId, toolName: call.name, params: plan, rowCount: Array.isArray((result as SalesQueryResult)?.rows) ? (result as SalesQueryResult).rows.length : 0, durationMs: Date.now() - started }));
+        // A5: an activity listing also becomes a downloadable table (not on WhatsApp, where nothing can be downloaded).
+        if (call.name === "query_sales_business" && input.memorySource !== "whatsapp" && isInactivityPlan(plan)) inactiveDays ??= DEFAULT_INACTIVE_DAYS;
+        if (call.name === "query_sales_activity" && input.memorySource !== "whatsapp" && tables.length < 3) {
+          const table = await buildSalesTable(plan, result as SalesQueryResult, { id: input.salesUserId, scope }, input.signal);
+          if (table && !tables.some((item) => item.id === table.id)) tables.push(table);
+        }
       } catch (error) {
         const reason = error instanceof Error ? error.message : "";
         const code = ["AI_QUERY_PLAN_INVALID", "AI_QUERY_SCOPE_FORBIDDEN", "SALES_AI_QUERY_TIMEOUT", "SALES_AI_QUERY_FORBIDDEN"].includes(reason) ? reason : "SALES_AI_QUERY_UNAVAILABLE";
+        if (audit.sessionId) await bestEffort(() => logAiToolCall({ sessionId: audit.sessionId!, messageId: audit.userMessageId, toolName: ["query_sales_activity", "query_sales_business"].includes(call.name) ? call.name : "unapproved", params: plan, durationMs: Date.now() - started, errorCode: code }));
         console.warn("SALES_AI_QUERY_FAILED", { code, tool: ["query_sales_activity", "query_sales_business"].includes(call.name) ? call.name : "unapproved", round });
         failedTools.add(call.name);
         result = code === "AI_QUERY_PLAN_INVALID" ? { error: code, hint: "Correct the plan using only the documented fields; select at most 8 columns, and order only by selected output columns. Never add identity or scope arguments." } : { error: "SALES_AI_QUERY_UNAVAILABLE" };
@@ -320,6 +368,7 @@ export async function runSalesChat(input: {
       // Round 1 sends none: the answer must come now. callCount and the memory cap bound it.
       ...(round === 0 ? {tools: [salesAnalyticsQueryTool, salesBusinessQueryTool, ...memory.tools].map(tool => ({...tool, strict:false}) as OpenAI.Responses.Tool)} : {}),
       text: { format: SALES_CHAT_FORMAT, verbosity: "medium" } }, { signal: input.signal });
+    await logUsage(response);
   }
   if (failedTools.size) queryFailures.push("לא ניתן היה לאמת חלק מהשאילתות המותאמות; הניתוח נשען על הסיכום הזמין.");
 
@@ -330,7 +379,16 @@ export async function runSalesChat(input: {
     throw new Error("SALES_AI_INVALID_RESPONSE");
   }
   const answer = validateAnswer(parsed);
-  return {
+  // One table per answer (§4.5): the inactive customers replace any activity listing read on the way.
+  let headline: string | null = null;
+  if (inactiveDays !== null) {
+    const inactive = await buildInactiveTable(inactiveDays, { id: input.salesUserId, scope }, input.signal);
+    if (inactive) {
+      tables.splice(0, tables.length, ...(inactive.table ? [inactive.table] : []));
+      headline = inactive.headline;
+    }
+  }
+  const final = {
     ...answer,
     confidence: summary.analytics.filteredCount === 0 && !queryResults.some((result) => result.scannedRows > 0) && !openFollowUps?.total && !staleQuotes?.length && !memory.used() ? "missing_data" as const : answer.confidence,
     couldNotVerify: [...new Set([...answer.couldNotVerify, ...queryFailures, ...(queryResults.some((result) => result.sourceTruncated) ? ["הדירוג או הרשומות האחרונות מתייחסים למדגם מוגבל שאינו מדורג מראש; אי אפשר להסיק ממנו דירוג או עדכניות בכלל הנתונים."] : []), ...(queryResults.some((result) => result.sourceTruncated || result.outputTruncated) ? ["השאילתה המותאמת מוגבלת במדגם או במספר שורות התוצאה."] : []), "היסטוריית קשר מלאה מ-BINA אינה מחוברת; היעדר דיווח בגסטליט אינו הוכחה שלא התקיים קשר.", ...(summary.analytics.isTruncated ? ["חלק מהניתוח מבוסס על מדגם מוגבל של פעילויות."] : [])])],
@@ -342,7 +400,110 @@ export async function runSalesChat(input: {
     generatedAt,
     dateFrom,
     dateTo,
+    tables,
+    ...(headline ? { headline } : {}),
   };
+  if (audit.sessionId)
+    await bestEffort(() => logAiMessage({ sessionId: audit.sessionId!, role: "assistant", content: final.answer, metadata: {
+      confidence: final.confidence,
+      evidence: final.evidence,
+      filtersUsed: final.filtersUsed,
+      couldNotVerify: final.couldNotVerify,
+      suggestedNextAction: final.suggestedNextAction,
+      suggestedQuestions: final.suggestedQuestions,
+      queryCount: final.queryCount,
+      scope,
+      channel: input.memorySource ?? "chat",
+      tables,
+    } }));
+  return { ...final, ...(audit.sessionId ? { sessionId: audit.sessionId } : {}) };
+}
+
+/** Audit writes must never break or delay a sales answer beyond the write itself. */
+async function bestEffort<T>(work: () => Promise<T>): Promise<T | null> {
+  try {
+    return await work();
+  } catch (error) {
+    console.warn("SALES_AI_AUDIT_FAILED", error instanceof Error ? error.message.slice(0, 120) : "unknown");
+    return null;
+  }
+}
+
+export const SALES_CHAT_AUDIT_ROLE = "sales_chat";
+
+/** Opens (or continues) the audited session and logs the user turn. Session rows use accessRole sales_chat, so they never mix into the admin chat history. */
+async function openSalesAudit(params: { sessionId?: string | null; salesUserId: string; model: string; message: string; scope: "personal" | "team"; channel: string }) {
+  const create = (sessionId: string | null) => createAiSession({
+    sessionId,
+    model: params.model,
+    adminIdentity: params.salesUserId,
+    metadataRole: SALES_CHAT_AUDIT_ROLE,
+    initialMessage: params.message,
+    metadata: { channel: params.channel, scope: params.scope },
+  });
+  let sessionId = params.sessionId ? await bestEffort(() => create(params.sessionId!)) : null;
+  // An unknown or foreign session id starts a new session instead of failing the chat.
+  if (!sessionId) sessionId = await bestEffort(() => create(null));
+  if (!sessionId) return { sessionId: null, userMessageId: null };
+  const userMessageId = await bestEffort(() => logAiMessage({ sessionId: sessionId!, role: "user", content: params.message, metadata: { channel: params.channel, scope: params.scope } }));
+  return { sessionId, userMessageId };
+}
+
+function parsePlanArguments(raw: string | null | undefined): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(raw ?? "");
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * A5: stores the validated listing plan (kind sales_activity) and returns the table artifact.
+ * When the model's own limit cut the list, the table is re-read once at the export limit so the
+ * preview and the count match the download. Never throws: a failed save just means no table.
+ */
+async function buildSalesTable(plan: Record<string, unknown>, result: SalesQueryResult, viewer: { id: string; scope: "personal" | "team" }, signal?: AbortSignal): Promise<AiTableArtifact | null> {
+  try {
+    if (!Array.isArray(result?.rows) || !result.rows.length) return null;
+    // Per salesperson over a period, team scope: the team board itself (same columns and totals as /sales/team).
+    const board = boardRangeFromPlan(plan, viewer.scope);
+    if (board) {
+      const boardSpec: SalesActivityTableSpec = { v: 2, board, scope: "team" };
+      const table = await runSalesActivityTable(boardSpec, { id: viewer.id, canViewTeam: true }, signal);
+      const saved = await saveTableExport({ ownerUserId: viewer.id, kind: "sales_activity", spec: boardSpec as unknown as Record<string, unknown> });
+      return salesActivityArtifact(table, saved);
+    }
+    const spec = buildSalesActivitySpec(plan, viewer.scope);
+    if (!spec) return null;
+    const modelLimit = typeof plan.limit === "number" ? plan.limit : 100;
+    const table = result.outputTruncated && modelLimit < SALES_TABLE_ROW_LIMIT
+      ? await runSalesActivityTable(spec, { id: viewer.id, canViewTeam: viewer.scope === "team" }, signal)
+      : fromQueryResult(spec, viewer.scope, result);
+    const saved = await saveTableExport({ ownerUserId: viewer.id, kind: "sales_activity", spec: spec as unknown as Record<string, unknown> });
+    return salesActivityArtifact(table, saved);
+  } catch (error) {
+    console.warn("SALES_AI_TABLE_FAILED", error instanceof Error ? error.message.slice(0, 80) : "unknown");
+    return null;
+  }
+}
+
+/**
+ * The inactive-customers table for this viewer (their own customers, or the team's for a manager) and its headline.
+ * No rows = no table, only the headline. Never throws: a failed read leaves the model's answer as it is.
+ */
+async function buildInactiveTable(days: number, viewer: { id: string; scope: "personal" | "team" }, signal?: AbortSignal): Promise<{ table: AiTableArtifact | null; headline: string } | null> {
+  try {
+    const spec: SalesActivityTableSpec = { v: 3, inactive: { days }, scope: viewer.scope };
+    const result = await runSalesActivityTable(spec, { id: viewer.id, canViewTeam: viewer.scope === "team" }, signal);
+    const headline = inactiveHeadline(result.rows as InactiveCustomerRow[], days, result.scope);
+    if (!result.rows.length) return { table: null, headline };
+    const saved = await saveTableExport({ ownerUserId: viewer.id, kind: "sales_activity", spec: spec as unknown as Record<string, unknown> });
+    return { table: salesActivityArtifact(result, saved), headline };
+  } catch (error) {
+    console.warn("SALES_AI_INACTIVE_TABLE_FAILED", error instanceof Error ? error.message.slice(0, 80) : "unknown");
+    return null;
+  }
 }
 
 export const NO_QUERY_RETRY_NOTE = "You answered without running any query and said the data could not be checked. Run query_sales_business or query_sales_activity now with a plan for the exact period and entities in the question (for example this month = from the 1st of the current month to today), then answer from the result. If the question needs no business data (memory, refusal, translation), return the same answer again.";

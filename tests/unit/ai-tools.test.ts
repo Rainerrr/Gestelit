@@ -50,6 +50,12 @@ describe("AI evidence retrieval", () => {
     await runAiTool("get_open_debts", { limit: 3 });
     expect(mocks.fetchBinaFinance).toHaveBeenCalledWith({ search: undefined, limit: 3, openOnly: true });
   });
+  it("a collection list reads only overdue customer invoices (party_type + overdue_only)", async () => {
+    await runAiTool("get_open_debts", { limit: 3, party_type: "customer", overdue_only: true });
+    expect(mocks.fetchBinaFinance).toHaveBeenLastCalledWith({ search: undefined, limit: 3, openOnly: true, partyType: "customer", overdueOnly: true });
+    await runAiTool("get_open_debts", { limit: 3, party_type: "everyone" });
+    expect(mocks.fetchBinaFinance).toHaveBeenLastCalledWith({ search: undefined, limit: 3, openOnly: true });
+  });
   it("looks up supplier codes as keys rather than searching names for digits", async () => {
     await runAiTool("get_supplier_evidence", { supplier_code: 60305, limit: 3 });
     expect(mocks.fetchBinaSuppliers).toHaveBeenCalledWith({ search: undefined, supplierCode: 60305, limit: 3 });

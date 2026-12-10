@@ -211,7 +211,21 @@ async function seedPortalUsers() {
   if (managerRoles.length === 0) {
     await must(db.from("sales_user_roles").insert({ sales_user_id: ids.manager, role_key: "sales_manager", reason: "visual_check_seed" }), "sales_user_roles insert");
   }
-  counts.sales_user_roles = 1;
+  // The owner is a portal admin. In the app, manage_portal_user (users screen) ends the default sales_rep grant
+  // and grants sales_admin to every admin, which carries sales_team_view. Mirror that here, or the owner sees
+  // sales as a rep and the team scope (dashboard, AI sales-activity table) is refused.
+  const adminRoles = await must(
+    db.from("sales_user_roles").select("id,role_key").eq("sales_user_id", ids.admin).is("valid_to", null),
+    "sales_user_roles admin read",
+  );
+  if (!adminRoles.some((row) => row.role_key === "sales_admin")) {
+    await must(db.from("sales_user_roles").insert({ sales_user_id: ids.admin, role_key: "sales_admin", reason: "visual_check_seed" }), "sales_user_roles admin insert");
+  }
+  const staleAdminRoles = adminRoles.filter((row) => row.role_key !== "sales_admin").map((row) => row.id);
+  if (staleAdminRoles.length) {
+    await must(db.from("sales_user_roles").update({ valid_to: new Date().toISOString() }).in("id", staleAdminRoles), "sales_user_roles admin end rep");
+  }
+  counts.sales_user_roles = 2;
   return ids;
 }
 
@@ -593,7 +607,9 @@ async function seedJobsAndSessions(orders, floor) {
   }
   await upsert("job_items", items, "id");
   await upsert("job_item_steps", steps, "id");
-  await upsert("job_item_progress", progress, "job_item_id");
+  // job_item_progress is written below from the terminal step's reported totals (as the v6 RPC does);
+  // `progress` still consumes the same random draws so every other seeded number stays the same.
+  void progress;
 
   // 60 sessions over the last 7 days; the first 8 are active right now.
   const sessions = [];
@@ -672,7 +688,38 @@ async function seedJobsAndSessions(orders, floor) {
   }
   await upsert("sessions", sessions, "id");
   await upsert("status_events", events, "id");
+  await deriveFloorBalances(steps, events);
   return { jobs: jobs.length, sessions: sessions.length, events: events.length };
+}
+
+/**
+ * What update_session_quantities_v6 maintains on a real floor: wip_balances per route step (good/scrap reported,
+ * updated at the last report) and job_item_progress from the terminal step. Derived from the seeded status_events
+ * so the jobs board, the drawer and the session pages reconcile. No random draws here.
+ */
+async function deriveFloorBalances(steps, events) {
+  const byStep = new Map();
+  for (const event of events) {
+    if (!event.job_item_step_id) continue;
+    const entry = byStep.get(event.job_item_step_id) ?? { good: 0, scrap: 0, at: null };
+    entry.good += event.quantity_good ?? 0;
+    entry.scrap += event.quantity_scrap ?? 0;
+    const at = event.ended_at ?? null;
+    if ((event.quantity_good || event.quantity_scrap) && at && (!entry.at || at > entry.at)) entry.at = at;
+    byStep.set(event.job_item_step_id, entry);
+  }
+  const balances = [];
+  const progress = new Map();
+  for (const step of steps) {
+    const totals = byStep.get(step.id) ?? { good: 0, scrap: 0, at: null };
+    if (totals.good || totals.scrap) {
+      balances.push({ id: uuid(`wip:${step.id}`), job_item_id: step.job_item_id, job_item_step_id: step.id, good_reported: totals.good, scrap_reported: totals.scrap, updated_at: totals.at ?? NOW.toISOString() });
+    }
+    if (step.is_terminal) progress.set(step.job_item_id, { job_item_id: step.job_item_id, completed_good: totals.good, completed_scrap: totals.scrap });
+  }
+  for (const step of steps) if (!progress.has(step.job_item_id)) progress.set(step.job_item_id, { job_item_id: step.job_item_id, completed_good: 0, completed_scrap: 0 });
+  await upsert("wip_balances", balances, "job_item_id,job_item_step_id");
+  await upsert("job_item_progress", [...progress.values()], "job_item_id");
 }
 
 async function seedSalesActivity(customers, userIds) {
@@ -837,6 +884,9 @@ async function seedMeetingFeatures(userIds, floor, customers) {
   ], "supplier_code");
   const { error: paperError } = await db.rpc("refresh_paper_item_catalog");
   if (paperError) throw new Error(`refresh_paper_item_catalog: ${paperError.message}`);
+  // The procurement screen reads persisted invoice lines (B6), rebuilt after each BINA sync.
+  const { error: linesError } = await db.rpc("refresh_procurement_invoice_lines");
+  if (linesError) throw new Error(`refresh_procurement_invoice_lines: ${linesError.message}`);
 
   // Two import files (landed cost), created once.
   const existingFiles = await must(db.from("import_files").select("reference"), "import files read");
@@ -935,6 +985,77 @@ async function seedMeetingFeatures(userIds, floor, customers) {
   }
 }
 
+// Customers out of touch for the לחידוש קשר view (spec §4.6): 3–6 months (attention), 6+ months (dormant) and
+// never (unknown), across three reps. Their only contact is old, so they never move into "active" on a rerun.
+const DORMANT_CUSTOMERS = [
+  { code: 7201, name: "דפוס הגליל העליון", repKey: "repA", daysAgo: 120 },
+  { code: 7202, name: "סטודיו קו ונייר", repKey: "repA", daysAgo: 230 },
+  { code: 7203, name: "מרכז הספורט עמק", repKey: "repA", daysAgo: null },
+  { code: 7204, name: "עמותת אור לנוער", repKey: "repC", daysAgo: 150 },
+  { code: 7205, name: "גלריה בנמל", repKey: "repC", daysAgo: 260 },
+  { code: 7206, name: "קפה ברחוב הראשי", repKey: "repB", daysAgo: 100 },
+];
+
+async function seedDormantCustomers(userIds) {
+  await upsert(
+    "bina_client_index",
+    DORMANT_CUSTOMERS.map((c) => ({
+      customer_code: c.code,
+      customer_name: c.name,
+      customer_group: "עסקים",
+      status: "פעיל",
+      bookkeeping_no: `VB-${c.code}`,
+      salesperson: PEOPLE[c.repKey].full_name,
+      opened_at: isoDate(-700),
+      source_filename: "visual-check-seed.xlsx",
+      source_updated_at: ago(3 * DAY),
+    })),
+    "customer_code",
+  );
+  const refs = DORMANT_CUSTOMERS.map((c) => `bina:${c.code}`);
+  const active = await must(
+    db.from("sales_account_assignments").select("id,client_ref").in("client_ref", refs).is("valid_to", null),
+    "dormant assignments read",
+  );
+  const activeByRef = new Map(active.map((a) => [a.client_ref, a.id]));
+  for (const c of DORMANT_CUSTOMERS) {
+    const row = {
+      client_ref: `bina:${c.code}`,
+      customer_code: c.code,
+      sales_user_id: userIds[c.repKey],
+      account_manager_name: PEOPLE[c.repKey].full_name,
+      ownership_source: "bina_index",
+      ownership_confidence: "exact",
+      reason: "visual_check_seed",
+    };
+    const id = activeByRef.get(row.client_ref);
+    if (id) await must(db.from("sales_account_assignments").update(row).eq("id", id), "dormant assignment update");
+    else await must(db.from("sales_account_assignments").insert(row), "dormant assignment insert");
+  }
+  await upsert(
+    "sales_activity_logs",
+    DORMANT_CUSTOMERS.filter((c) => c.daysAgo !== null).map((c) => ({
+      id: uuid(`dormant-activity:${c.code}`),
+      event_type: "call",
+      event_at: new Date(TODAY_UTC - c.daysAgo * DAY + 10 * 3_600_000).toISOString(),
+      salesperson: PEOPLE[c.repKey].full_name,
+      sales_user_id: userIds[c.repKey],
+      customer_name: c.name,
+      customer_code: String(c.code),
+      contact_person: "מנהל/ת הרכש",
+      raw_note: "שיחת היכרות, ביקשו לחזור אליהם בהמשך השנה",
+      status: "done",
+      source: "manual",
+      currency: "ILS",
+      contact_occurred: true,
+      portal_submitted_at: new Date(TODAY_UTC - c.daysAgo * DAY + 18 * 3_600_000).toISOString(),
+    })),
+    "id",
+  );
+  counts.dormant_customers = DORMANT_CUSTOMERS.length;
+}
+
+
 // ---------------------------------------------------------------- main
 const started = Date.now();
 console.log(`seeding ${SUPABASE_URL} (env ${envFile})`);
@@ -946,6 +1067,7 @@ const bina = await seedBina(orders, customers, floor);
 await seedProcurement();
 const floorCounts = await seedJobsAndSessions(orders, floor);
 await seedSalesActivity(customers, userIds);
+await seedDormantCustomers(userIds);
 await seedMeetingFeatures(userIds, floor, customers);
 await seedSyncHealth([
   { source: "DFHazmRashi", storage: "bina_dfhazmrashi", count: orders.length },

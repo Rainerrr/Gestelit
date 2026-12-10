@@ -23,7 +23,7 @@ export const procurementExtraToolDefinitions = [
     type: "function" as const,
     name: "get_paper_analysis",
     description:
-      "Read paper purchases from supplier-invoice lines per paper type x calendar year x supplier x unit x currency: amounts, quantity and weighted unit price only where the line has a unit, tons only for ton/kg units, and a per-type yearly summary with price per ton where tons are known. Default range (the paper exception to the 24-month procurement default): 1 January four years back to today in Israel; ALWAYS open the answer with range.label and say when it is a default (range.note). Grain: supplier invoice lines (חשבונית ספק), never orders. Paper classification is a first guess by item name pattern awaiting the purchasing manager's confirmation: say so when relevant (coverage.unconfirmedLines). Never sum currencies. A line without a unit is labelled יחידה חסרה; never report its quantity as 0. Import vs local, landed cost, consumption and lead time are NOT in this data yet. paper_type must be one of paperTypes (e.g. כרומו מט).",
+      "Read paper purchases from supplier-invoice lines per paper type x calendar year x supplier x unit x currency: amounts, quantity and weighted unit price only where the line has a unit, tons only for ton/kg units, and a per-type yearly summary with price per ton where tons are known. Default range (the paper exception to the year-to-date procurement default): 1 January four years back to today in Israel; ALWAYS open the answer with range.label and say when it is a default (range.note). Grain: supplier invoice lines (חשבונית ספק), never orders. Paper classification is a first guess by item name pattern awaiting the purchasing manager's confirmation: say so when relevant (coverage.unconfirmedLines). Never sum currencies. A line without a unit is labelled יחידה חסרה; never report its quantity as 0. Import vs local, landed cost, consumption and lead time are NOT in this data yet. paper_type must be one of paperTypes (e.g. כרומו מט).",
     parameters: {
       type: "object",
       properties: {
@@ -54,6 +54,8 @@ export async function runProcurementExtraTool(name: string, args: Record<string,
         defaults: data.defaults,
         formula: data.formula,
         units: "ILS; per_ton_ils = total_ils / total_tons",
+        // R7: the table shows "—" in the final columns of a file still at הערכה; the answer must agree with it.
+        statusNote: "A file with status estimated has no actual amounts yet: its final block only repeats the estimate and the table shows — there. Quote such a file's per-ton cost as הערכה, never as סופי or final cost; compare files as 'X סופי מול Y בהערכה'.",
       }),
       rowCount: files.length,
       sources: ["import_files", "import_cost_lines", "landed_cost_defaults"],

@@ -98,7 +98,8 @@ export type SalesQuoteAction =
   | { action: "won" }
   | { action: "lost"; reason?: string | null }
   | { action: "snooze" }
-  | { action: "reopen" };
+  /** `since`: the status_changed_at to restore (undo of a one-tap); default now. */
+  | { action: "reopen"; since?: string | null };
 
 export function parseSalesQuoteAction(body: unknown): SalesQuoteAction {
   const value = body && typeof body === "object" ? body as Record<string, unknown> : {};
@@ -106,7 +107,10 @@ export function parseSalesQuoteAction(body: unknown): SalesQuoteAction {
     case "won": return { action: "won" };
     case "lost": return { action: "lost", reason: normalizeSalesText(value.reason, 300) || null };
     case "snooze": return { action: "snooze" };
-    case "reopen": return { action: "reopen" };
+    case "reopen": {
+      const since = typeof value.since === "string" && !Number.isNaN(Date.parse(value.since)) ? new Date(value.since).toISOString() : null;
+      return { action: "reopen", since };
+    }
     default: throw new SalesQuoteValidationError("SALES_QUOTE_ACTION_INVALID");
   }
 }
@@ -119,24 +123,48 @@ export function salesQuotePatch(action: SalesQuoteAction, now: Date, today: stri
     case "lost": return { status: "lost", status_changed_at: changedAt, snooze_until: null, lost_reason: action.reason ?? null };
     // Snoozing clears the last reminder so the quote comes back as soon as the snooze ends.
     case "snooze": return { snooze_until: addDays(today, QUOTE_SNOOZE_DAYS), last_reminded_on: null };
-    case "reopen": return { status: "sent", status_changed_at: changedAt, snooze_until: null, lost_reason: null, last_reminded_on: null };
+    // Undo restores the previous waiting clock when given one (never a future time), so the days count is unchanged.
+    case "reopen": {
+      const since = action.since && action.since <= changedAt ? action.since : changedAt;
+      return { status: "sent", status_changed_at: since, snooze_until: null, lost_reason: null, last_reminded_on: null };
+    }
   }
 }
 
-export async function updateSalesQuoteForUser(salesUserId: string, id: string, action: SalesQuoteAction, now = new Date()) {
+/**
+ * One-tap status on a quote. The rep who owns the quote may change it; a manager (sales_team_view) may change
+ * any rep's quote (team scope covers every quote). Anyone else gets SALES_QUOTE_NOT_FOUND.
+ */
+export async function updateSalesQuoteForUser(
+  salesUserId: string,
+  id: string,
+  action: SalesQuoteAction,
+  now = new Date(),
+  options: { canViewTeam?: boolean } = {},
+) {
   const today = israelDate(now);
   const supabase = createServiceSupabase();
-  const { data, error } = await supabase
+  // Reopening a quote that is still open (undo of "דחה ליומיים") keeps its waiting clock: only the snooze clears.
+  if (action.action === "reopen" && !action.since) {
+    let current = supabase.from("sales_quotes_manual").select("status,status_changed_at").eq("id", id);
+    if (!options.canViewTeam) current = current.eq("sales_user_id", salesUserId);
+    const { data: row } = await current.maybeSingle();
+    const previous = row as { status?: string; status_changed_at?: string } | null;
+    if (previous?.status === "sent" && previous.status_changed_at) action = { action: "reopen", since: new Date(previous.status_changed_at).toISOString() };
+  }
+  let query = supabase
     .from("sales_quotes_manual")
     .update(salesQuotePatch(action, now, today))
-    .eq("id", id)
-    .eq("sales_user_id", salesUserId)
+    .eq("id", id);
+  if (!options.canViewTeam) query = query.eq("sales_user_id", salesUserId);
+  const { data, error } = await query
     .select(QUOTE_COLUMNS)
     .maybeSingle();
   if (error) throw new Error("SALES_QUOTE_UPDATE_FAILED");
   if (!data) throw new Error("SALES_QUOTE_NOT_FOUND");
   await resolveSalesNotificationsForRef("quote", id);
-  return withCadence(data as SalesQuote, today);
+  const quote = data as SalesQuote;
+  return { ...withCadence(quote, today), is_mine: quote.sales_user_id === salesUserId };
 }
 
 /** The rep's own open quotes (stale first) plus recent outcomes. Optional client filter. */

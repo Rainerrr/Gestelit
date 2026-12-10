@@ -80,6 +80,15 @@ Worker authentication and session recovery detection.
    - Navigate to /job (with pipeline presets) or /station (legacy)
 ```
 
+### Station QR deep link (`?station=<code>`)
+Station posters (printed from `/admin/manage/stations/posters`) open `/login?station=<code>`.
+The login page reads the code (`lib/worker/station-param.ts`) and, after login, forwards it to
+`/station?station=<code>`. Once the worker's stations load and no recovery dialog is open, the
+station page jumps straight to that station's start checklist when the station is assigned to the
+worker, free and has work. An occupied station or one without work shows a notice and the normal
+list. Codes outside the worker's stations are ignored. The code is removed from the URL after use,
+so going back does not jump again. Rollout steps: `docs/production-rollout-checklist.md`.
+
 ### Recovery Dialog
 Shows when worker has a recoverable session:
 - Job information

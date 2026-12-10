@@ -1,190 +1,114 @@
 "use client";
 
-import { useEffect, useState, useCallback, useRef, use } from "react";
-import { useRouter } from "next/navigation";
-import { ArrowRight, Clock, Package, PackageX, AlertTriangle, TrendingDown, Settings, Building, User, Calendar, RefreshCw, XCircle } from "lucide-react";
+import { Suspense, useCallback, useEffect, useMemo, useState, use } from "react";
+import Link from "next/link";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Separator } from "@/components/ui/separator";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { AdminLayout } from "../../_components/admin-layout";
-import { VisSessionTimeline } from "../../_components/vis-session-timeline";
-import { useSessionTimeline } from "@/hooks/useSessionTimeline";
-import {
-  getStatusColorFromDictionary,
-  getStatusLabelFromDictionary,
-  useStatusDictionary,
-} from "../../_components/status-dictionary";
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { AppPage } from "@/components/kit/page/app-page";
+import { PageHeader } from "@/components/kit/page/page-header";
+import { Section } from "@/components/kit/page/section";
+import { FigureStrip, type FigureItem } from "@/components/kit/data/figure-strip";
+import { DataTable, type DataColumn } from "@/components/kit/data/data-table";
+import { ExportButton } from "@/components/kit/data/export-button";
+import { CompareBar } from "@/components/kit/data/compare-bar";
+import { Dash, Duration, Num } from "@/components/kit/data/cells";
+import { StatusMark } from "@/components/kit/data/status-mark";
+import { EmptyLine, InlineError, RefreshingHint, SkeletonRows } from "@/components/kit/data/states";
+import { AskChip } from "@/components/ai/ask-chip";
+import { FloorMessageSheetFromUrl } from "@/components/chat/chat-ui";
+import { kit } from "@/components/kit/tokens";
 import { useAdminGuard } from "@/hooks/useAdminGuard";
-import { useRealtimeSession, type ConnectionState } from "@/lib/hooks/useRealtimeSession";
+import { useSessionTimeline } from "@/hooks/useSessionTimeline";
+import { useRealtimeSession } from "@/lib/hooks/useRealtimeSession";
 import { useLiveDuration } from "@/lib/hooks/useLiveDuration";
-import { SessionReportsWidget } from "./_components/session-reports-widget";
-import { ProductionOverviewTable } from "./_components/production-overview-table";
-import { SessionStatistics } from "./_components/session-statistics";
-import type { StatusEventState, StationReason } from "@/lib/types";
-import {
-  calculateSessionFlags,
-  hasAnyFlag,
-  minimumGoodPerHour,
-  type RatedSpeedOptions,
-} from "@/lib/utils/session-flags";
-import {
-  SESSION_FLAG_THRESHOLDS,
-  SESSION_FLAG_LABELS,
-} from "@/lib/config/session-flags";
-import { cn } from "@/lib/utils";
+import { useStatusDictionary } from "../../_components/status-dictionary";
+import { calculateSessionFlags, minimumGoodPerHour, type RatedSpeedOptions } from "@/lib/utils/session-flags";
+import { SESSION_FLAG_THRESHOLDS } from "@/lib/config/session-flags";
+import { date, dateTime, hm, int, shortDate, time } from "@/lib/format/display";
+import { xlsxFilename } from "@/lib/export/xlsx-filename";
+import type { XlsxSheet } from "@/lib/export/xlsx";
+import type { StationReason } from "@/lib/types";
+import { buildSessionEvents, buildTimeStrip, KIND_LABELS, sessionMinutes, type EventKind, type SessionEvent } from "./_components/session-events";
+import { SessionTimeStrip } from "./_components/session-time-strip";
 
-type Props = {
-  params: Promise<{ id: string }>;
-};
+/**
+ * משמרת (admin spec §5.5): what happened in one shift, for gross/net disputes (P6).
+ * PageHeader (station · worker; back to the job) → FigureStrip (gross · net · setup · stoppage · good · scrap; the
+ * time figures filter the events) → the shift along the clock → CompareBar with its own legend → events (⤓).
+ * A force-closed shift reads "נסגרה אוטומטית", never "completed". Ending a live shift is in ⋯ with a confirm.
+ */
 
-const formatDateTime = (dateStr: string) =>
-  new Intl.DateTimeFormat("he-IL", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(dateStr));
+type Props = { params: Promise<{ id: string }> };
 
-const formatDate = (dateStr: string) =>
-  new Intl.DateTimeFormat("he-IL", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  }).format(new Date(dateStr));
-
-const formatTime = (dateStr: string) =>
-  new Intl.DateTimeFormat("he-IL", {
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(dateStr));
-
-const formatDuration = (seconds: number) => {
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor((seconds % 3600) / 60);
-  const secs = seconds % 60;
-
-  if (hours > 0) {
-    return `${hours}:${String(minutes).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
-  }
-  return `${minutes}:${String(secs).padStart(2, "0")}`;
-};
-
-const formatMinutes = (seconds: number) => {
-  const mins = Math.floor(seconds / 60);
-  return `${mins} דק׳`;
-};
-
-const formatProductionRate = (totalGood: number, activeTimeSeconds: number) => {
-  if (activeTimeSeconds <= 0) return "0";
-  const rate = totalGood / (activeTimeSeconds / 3600);
-  return rate.toFixed(1);
-};
-
-// Helper to create dark-theme friendly status styles from hex color
-const getStatusStyle = (hex: string) => ({
-  bg: `rgba(${parseInt(hex.slice(1, 3), 16)}, ${parseInt(hex.slice(3, 5), 16)}, ${parseInt(hex.slice(5, 7), 16)}, 0.15)`,
-  border: `rgba(${parseInt(hex.slice(1, 3), 16)}, ${parseInt(hex.slice(3, 5), 16)}, ${parseInt(hex.slice(5, 7), 16)}, 0.4)`,
-  text: hex,
-  dot: hex,
-});
-
-// Connection indicator component
-const ConnectionIndicator = ({ state }: { state: ConnectionState }) => {
-  const stateConfig = {
-    connected: { color: "bg-emerald-500", pulse: true, label: "מחובר" },
-    connecting: { color: "bg-amber-500", pulse: true, label: "מתחבר..." },
-    disconnected: { color: "bg-amber-500", pulse: true, label: "מתחבר מחדש..." },
-    error: { color: "bg-red-500", pulse: false, label: "לא מחובר" },
-  };
-
-  const config = stateConfig[state];
-
-  return (
-    <div className="flex items-center gap-2">
-      <span
-        className={cn(
-          "h-2 w-2 rounded-full",
-          config.color,
-          config.pulse && "animate-pulse"
-        )}
-      />
-      <span className="text-xs text-muted-foreground hidden sm:inline">
-        {config.label}
+const eventColumns: DataColumn<SessionEvent>[] = [
+  { key: "at", header: "שעה", width: 64, cell: (row) => <span className="num" title={dateTime(row.at)}>{time(row.at)}</span> },
+  {
+    key: "event",
+    header: "אירוע",
+    width: 168,
+    cell: (row) => (
+      <span className="inline-flex min-w-0 items-center gap-2">
+        <span className="truncate">{row.event}</span>
+        {row.mark ? <StatusMark tone={row.mark.tone} text={row.mark.text} /> : null}
       </span>
-    </div>
-  );
-};
+    ),
+  },
+  { key: "reason", header: "סיבה / פירוט", cell: (row) => <span className="text-muted-foreground" title={row.reason ?? undefined}>{row.reason ?? ""}</span> },
+  { key: "minutes", header: "משך (ש:ד)", width: 84, numeric: true, cell: (row) => (row.minutes === null ? null : <Duration minutes={row.minutes} />) },
+  { key: "worker", header: "עובד", width: 140, hideBelow: "lg", cell: (row) => row.worker ?? "" },
+];
 
 export default function SessionDetailPage({ params }: Props) {
   const { id: sessionId } = use(params);
-  const router = useRouter();
-
-  // Apply admin guard to check session validity and track activity
   const { hasAccess } = useAdminGuard();
-
   const [stationReasons, setStationReasons] = useState<StationReason[] | null>(null);
   const [ratedSpeed, setRatedSpeed] = useState<RatedSpeedOptions>({});
-  const [isEndSessionDialogOpen, setEndSessionDialogOpen] = useState(false);
-  const [isEndingSession, setIsEndingSession] = useState(false);
+  const [endOpen, setEndOpen] = useState(false);
+  const [ending, setEnding] = useState(false);
+  const [endError, setEndError] = useState<string | null>(null);
+  const [kind, setKind] = useState<EventKind | null>(null);
+  const [image, setImage] = useState<string | null>(null);
 
-  // Use real-time session hook
-  const {
-    session,
-    isLoading,
-    isRefreshing,
-    connectionState,
-    error,
-    refresh,
-  } = useRealtimeSession({
+  const { session, isLoading, isRefreshing, connectionState, error, refresh } = useRealtimeSession({
     sessionId: hasAccess ? sessionId : null,
     enabled: hasAccess,
   });
+  const { statuses } = useStatusDictionary(session?.stationId ? [session.stationId] : []);
 
-  // Load status dictionary for this station
-  const { dictionary, statuses } = useStatusDictionary(
-    session?.stationId ? [session.stationId] : [],
-  );
-
-  // Fetch station_reasons for malfunction labels
+  // Station reasons (malfunction labels) and the rated speed for "מתחת לתקן" (G16): read-only GETs.
   useEffect(() => {
     if (!session?.stationId) return;
-
-    const fetchStationReasons = async () => {
+    let cancelled = false;
+    (async () => {
       try {
-        const response = await fetch(`/api/admin/stations/${session.stationId}`, {
-          credentials: "include",
-        });
-        if (response.ok) {
-          const data = await response.json();
-          setStationReasons(data.station?.station_reasons ?? null);
-          const rated = Number(data.station?.rated_units_per_hour);
-          if (rated > 0) {
-            // Low output = below a % of the station's rated speed (G16); the % lives in hr_settings.
-            const settingsResponse = await fetch("/api/admin/hr/settings", { credentials: "include" }).catch(() => null);
-            const settings = settingsResponse?.ok ? await settingsResponse.json().catch(() => null) : null;
-            const lowOutputPct = Number(settings?.settings?.lowOutputPct);
-            setRatedSpeed({ ratedUnitsPerHour: rated, lowOutputPct: lowOutputPct > 0 ? lowOutputPct : undefined });
-          }
+        const response = await fetch(`/api/admin/stations/${session.stationId}`, { credentials: "include" });
+        if (!response.ok || cancelled) return;
+        const data = await response.json();
+        setStationReasons(data.station?.station_reasons ?? null);
+        const rated = Number(data.station?.rated_units_per_hour);
+        if (rated > 0) {
+          const settingsResponse = await fetch("/api/admin/hr/settings", { credentials: "include" }).catch(() => null);
+          const settings = settingsResponse?.ok ? await settingsResponse.json().catch(() => null) : null;
+          const lowOutputPct = Number(settings?.settings?.lowOutputPct);
+          if (!cancelled) setRatedSpeed({ ratedUnitsPerHour: rated, lowOutputPct: lowOutputPct > 0 ? lowOutputPct : undefined });
         }
-      } catch (err) {
-        console.error("[session-page] Failed to fetch station reasons", err);
+      } catch {
+        /* labels fall back to the description */
       }
-    };
-
-    void fetchStationReasons();
+    })();
+    return () => { cancelled = true; };
   }, [session?.stationId]);
 
-  // Load timeline data
   const timeline = useSessionTimeline({
     sessionId: session?.id ?? null,
     startedAt: session?.startedAt ?? null,
@@ -195,525 +119,307 @@ export default function SessionDetailPage({ params }: Props) {
   });
 
   const isActive = session?.status === "active" && !session?.endedAt;
+  const { seconds: liveSeconds } = useLiveDuration(session?.startedAt ?? new Date().toISOString(), session?.endedAt ?? null);
 
-  // Use live duration hook for active sessions
-  const { seconds: liveDurationSeconds } = useLiveDuration(
-    session?.startedAt ?? new Date().toISOString(),
-    session?.endedAt ?? null
+  // Reload the timeline when the live shift changes status.
+  const lastChange = session?.lastStatusChangeAt ?? null;
+  const reloadTimeline = timeline.reload;
+  useEffect(() => {
+    if (lastChange) void reloadTimeline();
+  }, [lastChange]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const events = useMemo(
+    () => (session ? buildSessionEvents({ session, segments: timeline.segments, statuses, stationReasons }) : []),
+    [session, timeline.segments, statuses, stationReasons],
+  );
+  const shownEvents = useMemo(() => {
+    if (!kind) return events;
+    if (kind === "scrap") return events.filter((event) => event.kind === "scrap");
+    return events.filter((event) => event.kind === kind || (kind === "stoppage" && event.kind === "malfunction"));
+  }, [events, kind]);
+
+  const stripParts = useMemo(
+    () => (timeline.startTs && timeline.endTs ? buildTimeStrip(timeline.segments, statuses, timeline.startTs, timeline.endTs) : []),
+    [timeline.segments, timeline.startTs, timeline.endTs, statuses],
   );
 
-  // Combined refresh handler that reloads both session and timeline
-  const handleRefresh = useCallback(async () => {
-    await Promise.all([refresh(), timeline.reload()]);
-  }, [refresh, timeline]);
-
-  // Handler to end the session
-  const handleEndSession = useCallback(async () => {
-    setIsEndingSession(true);
+  const handleEnd = useCallback(async () => {
+    setEnding(true);
+    setEndError(null);
     try {
-      const response = await fetch(`/api/admin/sessions/${sessionId}/end`, {
-        method: "POST",
-        credentials: "include",
-      });
-      if (!response.ok) {
-        throw new Error("Failed to end session");
-      }
-      setEndSessionDialogOpen(false);
+      const response = await fetch(`/api/admin/sessions/${sessionId}/end`, { method: "POST", credentials: "include" });
+      if (!response.ok) throw new Error("END_FAILED");
+      setEndOpen(false);
       await refresh();
-    } catch (err) {
-      console.error("[session-page] Failed to end session:", err);
+    } catch {
+      setEndError("סיום המשמרת נכשל. נסו שוב.");
     } finally {
-      setIsEndingSession(false);
+      setEnding(false);
     }
   }, [sessionId, refresh]);
 
-  // Detect status changes from SSE and trigger timeline reload
-  const lastStatusChangeRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    if (!session?.lastStatusChangeAt) return;
-
-    // Skip initial load
-    if (lastStatusChangeRef.current === null) {
-      lastStatusChangeRef.current = session.lastStatusChangeAt;
-      return;
-    }
-
-    // Detect change and reload timeline
-    if (lastStatusChangeRef.current !== session.lastStatusChangeAt) {
-      lastStatusChangeRef.current = session.lastStatusChangeAt;
-      void timeline.reload();
-    }
-  }, [session?.lastStatusChangeAt, timeline]);
-
-  const renderStatusBadge = (status: StatusEventState | null | undefined) => {
-    if (!status) {
-      return (
-        <Badge variant="secondary" className="border-input bg-secondary text-muted-foreground">
-          ללא סטטוס
-        </Badge>
-      );
-    }
-    const statusHex = getStatusColorFromDictionary(
-      status,
-      dictionary,
-      session?.stationId ?? undefined,
-    );
-    const statusStyle = getStatusStyle(statusHex);
-    const statusLabel = getStatusLabelFromDictionary(
-      status,
-      dictionary,
-      session?.stationId ?? undefined,
-    );
+  if (isLoading || (!session && !error)) {
     return (
-      <span
-        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold"
-        style={{
-          backgroundColor: statusStyle.bg,
-          borderWidth: '1px',
-          borderStyle: 'solid',
-          borderColor: statusStyle.border,
-        }}
-      >
-        <span
-          className="w-1.5 h-1.5 rounded-full"
-          style={{ backgroundColor: statusStyle.dot }}
-        />
-        <span style={{ color: statusStyle.text }}>{statusLabel}</span>
-      </span>
-    );
-  };
-
-  // Loading state with AdminLayout
-  if (isLoading) {
-    return (
-      <AdminLayout
-        header={
-          <div className="flex items-center gap-3">
-            <Button onClick={() => router.back()} variant="ghost" size="sm" className="text-muted-foreground hover:bg-accent hover:text-foreground">
-              <ArrowRight className="h-4 w-4" />
-            </Button>
-            <Separator orientation="vertical" className="h-5" />
-            <div className="flex items-center gap-2">
-              <Building className="h-5 w-5 text-primary" />
-              <h1 className="text-lg font-semibold text-foreground">פרטי משמרת</h1>
-            </div>
-          </div>
-        }
-      >
-        <div className="flex min-h-[400px] items-center justify-center">
-          <div className="text-center">
-            <div className="mx-auto mb-4 h-8 w-8 animate-spin rounded-full border-4 border-border border-t-primary" />
-            <p className="text-sm text-muted-foreground">טוען פרטי משמרת...</p>
-          </div>
-        </div>
-      </AdminLayout>
+      <AppPage variant="fluid" className="space-y-3">
+        <PageHeader title="משמרת" back={{ href: "/admin/jobs", label: "עבודות" }} showTitleOnPhone />
+        <FigureStrip loading items={["ברוטו", "נטו", "הכנה", "השבתה", "תקינות", "פסולים"].map((label) => ({ key: label, label, value: "—" }))} variant="grid" />
+        <div className={kit.surface}><SkeletonRows count={8} variant="row" /></div>
+      </AppPage>
     );
   }
 
-  // Error state with AdminLayout
   if (error || !session) {
     return (
-      <AdminLayout
-        header={
-          <div className="flex items-center gap-3">
-            <Button onClick={() => router.back()} variant="ghost" size="sm" className="text-muted-foreground hover:bg-accent hover:text-foreground">
-              <ArrowRight className="h-4 w-4" />
-            </Button>
-            <Separator orientation="vertical" className="h-5" />
-            <div className="flex items-center gap-2">
-              <Building className="h-5 w-5 text-primary" />
-              <h1 className="text-lg font-semibold text-foreground">פרטי משמרת</h1>
-            </div>
-          </div>
-        }
-      >
-        <div className="flex min-h-[400px] items-center justify-center">
-          <Card className="w-full max-w-md border-border bg-card/50">
-            <CardContent className="pt-6 text-center">
-              <AlertTriangle className="mx-auto mb-4 h-12 w-12 text-primary" />
-              <h2 className="mb-2 text-lg font-semibold text-foreground">שגיאה בטעינת המשמרת</h2>
-              <p className="mb-4 text-sm text-muted-foreground">
-                {error === "SESSION_NOT_FOUND"
-                  ? "המשמרת לא נמצאה במערכת"
-                  : "אירעה שגיאה בטעינת פרטי המשמרת"}
-              </p>
-              <Button onClick={() => router.back()} variant="outline" className="border-input bg-secondary text-foreground/80 hover:bg-accent hover:text-foreground">
-                <ArrowRight className="ml-2 h-4 w-4" />
-                חזרה
-              </Button>
-            </CardContent>
-          </Card>
-        </div>
-      </AdminLayout>
+      <AppPage variant="fluid" className="space-y-3">
+        <PageHeader title="משמרת" back={{ href: "/admin/jobs", label: "עבודות" }} showTitleOnPhone />
+        <InlineError text={error === "SESSION_NOT_FOUND" ? "המשמרת לא נמצאה." : "לא הצלחנו לטעון את המשמרת."} onRetry={error === "SESSION_NOT_FOUND" ? undefined : () => void refresh()} />
+      </AppPage>
     );
   }
 
+  const minutes = sessionMinutes(session, isActive ? liveSeconds : undefined);
+  const flags = calculateSessionFlags(session, session.stoppageTimeSeconds, session.setupTimeSeconds, ratedSpeed);
+  const forced = Boolean(session.forcedClosedAt);
+  const stoppageLimit = Math.round(SESSION_FLAG_THRESHOLDS.stoppageTimeSeconds / 60);
+  const setupLimit = Math.round(SESSION_FLAG_THRESHOLDS.setupTimeSeconds / 60);
+  const scrapLimit = SESSION_FLAG_THRESHOLDS.maxScrap;
+  // Any scrap is flagged (threshold 1); "מעל סף" (red) only when it is above the threshold, "בסף" (amber) at it.
+  const scrapOver = flags.highScrap && session.totalScrap > scrapLimit;
+  const jobHref = `/admin/jobs?job=${encodeURIComponent(session.jobNumber || session.jobId)}`;
+
+  // Date and clock range in one LTR run (§1.7), so it reads "7.12 14:02–16:17" like the time strip under it.
+  const range = `${shortDate(session.startedAt)} ${time(session.startedAt)}–${session.endedAt ? time(session.endedAt) : "עכשיו"}`;
+  const marks = [
+    forced ? <StatusMark key="forced" tone="muted" text="נסגרה אוטומטית" title={`המערכת סגרה את המשמרת ב-${dateTime(session.forcedClosedAt)}`} /> : null,
+    session.status === "aborted" && !forced ? <StatusMark key="aborted" tone="muted" text="בוטלה" /> : null,
+    isActive ? <StatusMark key="active" tone="neutral" text="פעילה" /> : null,
+    flags.highScrap ? <StatusMark key="scrap" tone={scrapOver ? "late" : "due"} text={scrapOver ? "פסולים מעל סף" : "פסולים בסף"} title={`סף: ${int(scrapLimit)} פסולים למשמרת`} /> : null,
+    flags.lowProduction ? <StatusMark key="low" tone="due" text="מתחת לתקן" title={`פחות מ-${int(Math.round(minimumGoodPerHour(ratedSpeed)))} תקינות לשעת ייצור`} /> : null,
+    isActive && connectionState !== "connected" ? <span key="conn" className="text-[12px] text-muted-foreground">{connectionState === "error" ? "העדכון החי נותק" : "מתחבר מחדש…"}</span> : null,
+  ].filter(Boolean);
+
+  const kindFigure = (key: EventKind) => ({
+    onSelect: () => setKind((current) => (current === key ? null : key)),
+    active: kind === key,
+  });
+  const figures: FigureItem[] = [
+    { key: "gross", label: "ברוטו", value: hm(minutes.gross), title: "זמן השעון מפתיחת המשמרת עד סגירתה" },
+    { key: "net", label: "נטו", value: hm(minutes.net), title: "ברוטו פחות הכנה והשבתה", ...kindFigure("production") },
+    { key: "setup", label: "הכנה", value: hm(minutes.setup), tone: flags.highSetup ? "due" : "neutral", title: `סף: ${int(setupLimit)} דק׳`, ...kindFigure("setup") },
+    { key: "stoppage", label: "השבתה", value: hm(minutes.stoppage), tone: flags.highStoppage ? "due" : "neutral", title: `סף: ${int(stoppageLimit)} דק׳`, ...kindFigure("stoppage") },
+    { key: "good", label: "תקינות", value: int(session.totalGood) },
+    { key: "scrap", label: "פסולים", value: int(session.totalScrap), sub: `סף ${int(scrapLimit)}`, tone: scrapOver ? "late" : flags.highScrap ? "due" : "neutral", ...kindFigure("scrap") },
+  ];
+
+  const exportSheets: XlsxSheet[] = [{
+    name: "אירועים",
+    columns: [
+      { key: "at", label: "זמן", type: "datetime" },
+      { key: "event", label: "אירוע", type: "text" },
+      { key: "reason", label: "סיבה / פירוט", type: "text" },
+      { key: "hours", label: "משך (שעות)", type: "hours" },
+      { key: "worker", label: "עובד", type: "text" },
+      { key: "mark", label: "מצב", type: "text" },
+    ],
+    rows: events.map((event) => ({
+      at: event.at,
+      event: event.event,
+      reason: event.reason,
+      hours: event.minutes === null ? null : event.minutes / 60,
+      worker: event.worker,
+      mark: event.mark?.text ?? null,
+    })),
+  }];
+
+  const title = `משמרת · ${session.stationName} · ${session.workerName}`;
+  const periods = session.productionPeriods ?? [];
+
   return (
-    <AdminLayout
-      header={
-        <div className="space-y-2 sm:space-y-0">
-          {/* Top row: navigation + station info + actions */}
-          <div className="flex items-center gap-2 sm:gap-3">
-            <Button onClick={() => router.back()} variant="ghost" size="sm" className="shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground">
-              <ArrowRight className="h-4 w-4" />
-            </Button>
-            <Separator orientation="vertical" className="h-5 hidden sm:block" />
-            {/* Station */}
-            <div className="flex items-center gap-1.5 min-w-0">
-              <Building className="h-4 w-4 text-blue-500 shrink-0" />
-              <span className="font-medium text-foreground truncate">{session.stationName}</span>
-            </div>
-            <Separator orientation="vertical" className="h-4 hidden sm:block" />
-            {/* Worker */}
-            <div className="hidden sm:flex items-center gap-1.5">
-              <User className="h-4 w-4 text-emerald-500" />
-              <span className="text-sm text-muted-foreground">{session.workerName}</span>
-            </div>
-            <Separator orientation="vertical" className="h-4 hidden md:block" />
-            {/* Start date and time */}
-            <div className="hidden md:flex items-center gap-1.5">
-              <Calendar className="h-4 w-4 text-amber-500" />
-              <span className="text-sm text-muted-foreground">
-                {formatDate(session.startedAt)} · {formatTime(session.startedAt)}
-              </span>
-            </div>
-            <ConnectionIndicator state={connectionState} />
-            <div className="flex-1" />
-            {/* Desktop actions - hidden on mobile */}
-            <div className="hidden sm:flex items-center gap-2">
-              {isActive && (
-                <>
-                  <Badge className="border-emerald-500/30 bg-emerald-500/10 text-emerald-400">
-                    פעילה
-                  </Badge>
-                  <Button
-                    onClick={() => setEndSessionDialogOpen(true)}
-                    variant="destructive"
-                    size="sm"
-                    className="bg-red-600 hover:bg-red-700 border-0 font-medium"
-                  >
-                    <XCircle className="h-4 w-4 ml-1" />
-                    סיום משמרת
-                  </Button>
-                </>
-              )}
-              <Button
-                onClick={() => void handleRefresh()}
-                variant="ghost"
-                size="sm"
-                disabled={isRefreshing}
-                className="text-muted-foreground hover:bg-accent hover:text-foreground"
-              >
-                <RefreshCw className={cn("h-4 w-4", isRefreshing && "animate-spin")} />
-              </Button>
-            </div>
-          </div>
-          {/* Mobile actions row */}
-          <div className="flex sm:hidden items-center gap-2">
-            {isActive && (
-              <>
-                <Badge className="border-emerald-500/30 bg-emerald-500/10 text-emerald-400">
-                  פעילה
-                </Badge>
-                <Button
-                  onClick={() => setEndSessionDialogOpen(true)}
-                  variant="destructive"
-                  size="sm"
-                  className="bg-red-600 hover:bg-red-700 border-0 font-medium"
-                >
-                  <XCircle className="h-4 w-4 ml-1" />
-                  סיום משמרת
-                </Button>
-              </>
-            )}
-            <div className="flex-1" />
-            <Button
-              onClick={() => void handleRefresh()}
-              variant="ghost"
-              size="sm"
-              disabled={isRefreshing}
-              className="text-muted-foreground hover:bg-accent hover:text-foreground"
-            >
-              <RefreshCw className={cn("h-4 w-4", isRefreshing && "animate-spin")} />
-            </Button>
-          </div>
+    <AppPage variant="fluid" className="space-y-3">
+      <PageHeader
+        title={title}
+        showTitleOnPhone
+        back={{ href: jobHref, label: `עבודה ${session.jobNumber}` }}
+        context={
+          <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+            {session.endedAt ? <bdi dir="ltr" className="num">{range}</bdi> : <span className="num"><bdi dir="ltr">{`${shortDate(session.startedAt)} ${time(session.startedAt)}`}</bdi>–עכשיו</span>}
+            <span>·</span>
+            <Link href={jobHref} className="hover:underline">עבודה <bdi dir="ltr" className="num">{session.jobNumber}</bdi></Link>
+            {marks.length ? <span className="inline-flex flex-wrap items-center gap-x-2">· {marks}</span> : null}
+            {isRefreshing ? <RefreshingHint /> : null}
+          </span>
+        }
+        exportSlot={
+          <ExportButton<SessionEvent>
+            label="ייצוא אירועים"
+            filename={xlsxFilename(`משמרת ${session.stationName} ${session.workerName}`, { from: session.startedAt, to: session.endedAt ?? new Date() }).replace(/\.xlsx$/, "")}
+            sheets={exportSheets}
+            disabled={events.length === 0}
+            details={{
+              title: `משמרת ${session.stationName} · ${session.workerName}`,
+              range: `${dateTime(session.startedAt)}–${session.endedAt ? dateTime(session.endedAt) : "פעילה"}`,
+              filters: { "עבודה": session.jobNumber, "תחנה": session.stationName, "עובד": session.workerName },
+              source: "Gestelit: סטטוסים ודיווחי רצפה של המשמרת",
+              caveats: [
+                `ברוטו ${hm(minutes.gross)} · נטו ${hm(minutes.net)} · הכנה ${hm(minutes.setup)} · השבתה ${hm(minutes.stoppage)}.`,
+                ...(forced ? ["המשמרת נסגרה אוטומטית על ידי המערכת."] : []),
+              ],
+            }}
+          />
+        }
+        overflow={[
+          { label: "סיום המשמרת…", onSelect: () => setEndOpen(true), hidden: !isActive },
+          { label: "הודעה לרצפה", href: session.stationId ? `/admin/session/${session.id}?message=1&station=${encodeURIComponent(session.stationId)}` : `/admin/session/${session.id}?message=1` },
+        ]}
+        screen={{
+          screen: "jobs",
+          filters: { משמרת: title, עבודה: session.jobNumber },
+          counts: { gross: minutes.gross, net: minutes.net, setup: minutes.setup, stoppage: minutes.stoppage, good: session.totalGood, scrap: session.totalScrap },
+          selection: [{ type: "session", id: session.id, label: title }],
+        }}
+      />
+
+      <FigureStrip items={figures} variant="grid" ariaLabel="סיכום המשמרת" />
+
+      <div className="grid gap-4 lg:grid-cols-[1fr_auto] lg:items-start">
+        {timeline.isLoading && !stripParts.length ? (
+          <SkeletonRows count={2} variant="line" />
+        ) : timeline.error ? (
+          <InlineError text="ציר המשמרת לא נטען." onRetry={() => void timeline.reload()} />
+        ) : (
+          <SessionTimeStrip parts={stripParts} startTs={timeline.startTs ?? 0} endTs={timeline.endTs ?? 0} live={isActive} />
+        )}
+        <div className="space-y-1">
+          <CompareBar
+            actual={session.totalGood}
+            target={session.plannedQuantity}
+            scrap={session.totalScrap}
+            width={160}
+            labels={{ actual: "תקינות", scrap: "פסולות" }}
+          />
+          <p className="text-[12px] text-ink-3">{session.plannedQuantity ? "יעד: כמות המוצר בעבודה" : "לא הוגדר יעד לעבודה"}</p>
         </div>
-      }
-    >
-      <div className="space-y-6">
-        {/* Performance Flags Banner */}
-        {(() => {
-          const flags = calculateSessionFlags(session, session.stoppageTimeSeconds, session.setupTimeSeconds, ratedSpeed);
-          if (!hasAnyFlag(flags)) return null;
-
-          const activeTimeSeconds = Math.max(0, session.durationSeconds - session.stoppageTimeSeconds - session.setupTimeSeconds);
-
-          return (
-            <Card className="border-amber-500/30 bg-amber-500/5">
-              <CardContent className="py-4">
-                <div className="flex items-start gap-3">
-                  <AlertTriangle className="h-5 w-5 text-amber-500 shrink-0 mt-0.5" />
-                  <div className="space-y-3 flex-1">
-                    <p className="text-sm font-medium text-amber-400">
-                      נמצאו בעיות ביצועים בעבודה זו
-                    </p>
-                    <div className="grid gap-2 sm:grid-cols-3">
-                      {flags.highStoppage && (
-                        <div className="flex items-center gap-2 rounded-lg border border-amber-500/20 bg-amber-500/10 px-3 py-2">
-                          <AlertTriangle className="h-4 w-4 text-amber-500" />
-                          <div className="text-xs">
-                            <p className="font-medium text-amber-400">{SESSION_FLAG_LABELS.high_stoppage}</p>
-                            <p className="text-muted-foreground">
-                              {formatMinutes(session.stoppageTimeSeconds)} (סף: {formatMinutes(SESSION_FLAG_THRESHOLDS.stoppageTimeSeconds)})
-                            </p>
-                          </div>
-                        </div>
-                      )}
-                      {flags.highSetup && (
-                        <div className="flex items-center gap-2 rounded-lg border border-blue-500/20 bg-blue-500/10 px-3 py-2">
-                          <Settings className="h-4 w-4 text-blue-500" />
-                          <div className="text-xs">
-                            <p className="font-medium text-blue-400">{SESSION_FLAG_LABELS.high_setup}</p>
-                            <p className="text-muted-foreground">
-                              {formatMinutes(session.setupTimeSeconds)} (סף: {formatMinutes(SESSION_FLAG_THRESHOLDS.setupTimeSeconds)})
-                            </p>
-                          </div>
-                        </div>
-                      )}
-                      {flags.highScrap && (
-                        <div className="flex items-center gap-2 rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2">
-                          <PackageX className="h-4 w-4 text-red-500" />
-                          <div className="text-xs">
-                            <p className="font-medium text-red-400">{SESSION_FLAG_LABELS.high_scrap}</p>
-                            <p className="text-muted-foreground">
-                              {session.totalScrap} פסולים (סף: {SESSION_FLAG_THRESHOLDS.maxScrap})
-                            </p>
-                          </div>
-                        </div>
-                      )}
-                      {flags.lowProduction && (
-                        <div className="flex items-center gap-2 rounded-lg border border-amber-500/20 bg-amber-500/10 px-3 py-2">
-                          <TrendingDown className="h-4 w-4 text-amber-500" />
-                          <div className="text-xs">
-                            <p className="font-medium text-amber-400">{SESSION_FLAG_LABELS.low_production}</p>
-                            <p className="text-muted-foreground">
-                              {formatProductionRate(session.totalGood, activeTimeSeconds)}/שעה (סף: {Math.round(minimumGoodPerHour(ratedSpeed)).toLocaleString("he-IL")}{ratedSpeed.ratedUnitsPerHour ? " לפי קצב מדורג" : ""})
-                            </p>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          );
-        })()}
-
-        {/* Session Details Card - Editorial Grid Design */}
-        <Card className="border-border bg-card/50 border-r-4 border-r-primary overflow-hidden relative">
-          {/* Active Indicator - Top Left */}
-          {isActive && (
-            <div className="absolute top-4 left-4 flex items-center gap-2 z-10">
-              <span className="h-2.5 w-2.5 rounded-full bg-emerald-500 animate-pulse" />
-              <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400">פעילה</span>
-            </div>
-          )}
-          <CardContent className="p-0">
-            {/* Header */}
-            <div className="px-6 pt-5 pb-4">
-              <h2 className="text-sm font-medium text-muted-foreground tracking-wide">
-                פרטי משמרת
-              </h2>
-            </div>
-
-            {/* Main Info Grid - 3 columns */}
-            <div className="px-6 pb-5">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
-                {/* Station */}
-                <div className="space-y-1">
-                  <p className="text-xs text-muted-foreground uppercase tracking-wider">תחנה</p>
-                  <p className="text-lg font-semibold text-foreground truncate" title={session.stationName}>
-                    {session.stationName}
-                  </p>
-                  <p className="text-sm text-muted-foreground tabular-nums">
-                    {session.stationCode}
-                  </p>
-                </div>
-
-                {/* Worker */}
-                <div className="space-y-1">
-                  <p className="text-xs text-muted-foreground uppercase tracking-wider">עובד</p>
-                  <p className="text-lg font-semibold text-foreground truncate" title={session.workerName}>
-                    {session.workerName}
-                  </p>
-                  <p className="text-sm text-muted-foreground tabular-nums">
-                    {session.workerCode}
-                  </p>
-                </div>
-
-                {/* Duration */}
-                <div className="space-y-1">
-                  <p className="text-xs text-muted-foreground uppercase tracking-wider">משך זמן</p>
-                  <p className="text-3xl font-bold text-foreground tabular-nums">
-                    {formatDuration(isActive ? liveDurationSeconds : session.durationSeconds)}
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {/* Divider */}
-            <div className="border-t border-border" />
-
-            {/* Bottom Section - Times & Status */}
-            <div className="px-6 py-4">
-              {/* Times Row */}
-              <div className="flex flex-wrap items-center gap-x-8 gap-y-2 mb-4">
-                <div className="flex items-center gap-2">
-                  <span className="text-sm text-muted-foreground">התחלה</span>
-                  <span className="text-sm font-medium text-foreground tabular-nums">
-                    {formatTime(session.startedAt)}
-                  </span>
-                  <span className="text-xs text-muted-foreground">·</span>
-                  <span className="text-xs text-muted-foreground tabular-nums">
-                    {formatDate(session.startedAt)}
-                  </span>
-                </div>
-
-                <div className="hidden sm:block text-muted-foreground/30">│</div>
-
-                <div className="flex items-center gap-2">
-                  <span className="text-sm text-muted-foreground">סיום</span>
-                  {session.endedAt ? (
-                    <>
-                      <span className="text-sm font-medium text-foreground tabular-nums">
-                        {formatTime(session.endedAt)}
-                      </span>
-                      <span className="text-xs text-muted-foreground">·</span>
-                      <span className="text-xs text-muted-foreground tabular-nums">
-                        {formatDate(session.endedAt)}
-                      </span>
-                    </>
-                  ) : (
-                    <span className="text-sm font-medium text-emerald-500">פעילה</span>
-                  )}
-                </div>
-              </div>
-
-              {/* Status Badges */}
-              <div className="flex flex-wrap items-center gap-2">
-                {session.status === "completed" && (
-                  <Badge variant="secondary" className="bg-muted text-muted-foreground dark:bg-muted/50">
-                    הושלמה
-                  </Badge>
-                )}
-                {session.status === "aborted" && (
-                  <Badge variant="destructive" className="bg-destructive/90 dark:bg-destructive/80">
-                    בוטלה
-                  </Badge>
-                )}
-                {renderStatusBadge(session.currentStatus)}
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Session Statistics */}
-        <SessionStatistics
-          totalGood={session.totalGood}
-          totalScrap={session.totalScrap}
-          durationSeconds={session.durationSeconds}
-          stoppageTimeSeconds={session.stoppageTimeSeconds}
-          setupTimeSeconds={session.setupTimeSeconds}
-          productionPeriods={session.productionPeriods ?? []}
-          isActive={isActive}
-          liveDurationSeconds={liveDurationSeconds}
-        />
-
-        {/* Timeline Card */}
-        <Card className="border-border bg-card/50">
-          <CardHeader className="pb-3">
-            <CardTitle className="flex items-center gap-2 text-lg text-foreground">
-              <Clock className="h-5 w-5 text-muted-foreground" />
-              ציר זמן סטטוסים
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            {timeline.isLoading ? (
-              <div className="flex h-[140px] items-center justify-center">
-                <p className="text-sm text-muted-foreground">טוען ציר זמן...</p>
-              </div>
-            ) : timeline.error ? (
-              <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-400">
-                {timeline.error}
-              </div>
-            ) : (
-              <VisSessionTimeline
-                segments={timeline.segments}
-                startTs={timeline.startTs}
-                endTs={timeline.endTs}
-                nowTs={timeline.nowTs}
-                isActive={timeline.isActive}
-                dictionary={dictionary}
-                stationId={session?.stationId}
-                jobItemDistribution={session?.jobItemDistribution ?? null}
-              />
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Session Reports Widget */}
-        <SessionReportsWidget
-          malfunctions={session.malfunctions ?? []}
-          generalReports={session.generalReports ?? []}
-          scrapReports={session.scrapReports ?? []}
-          stationReasons={stationReasons}
-          sessionStatus={session.status}
-        />
-
-        {/* Production Overview Card */}
-        <Card className="border-border bg-card/50">
-          <CardHeader className="pb-3">
-            <CardTitle className="flex items-center gap-2 text-lg text-foreground">
-              <Package className="h-5 w-5 text-muted-foreground" />
-              סקירת ייצור
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <ProductionOverviewTable productionPeriods={session.productionPeriods ?? []} />
-          </CardContent>
-        </Card>
       </div>
 
-      {/* End Session Confirmation Dialog */}
-      <Dialog open={isEndSessionDialogOpen} onOpenChange={setEndSessionDialogOpen}>
-        <DialogContent className="border-border bg-card text-right sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="text-xl font-bold text-foreground">לסיים את המשמרת?</DialogTitle>
-            <DialogDescription className="text-muted-foreground">
-              פעולה זו תסיים את המשמרת עבור {session.workerName} בתחנה {session.stationName}.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter className="flex-row-reverse justify-start gap-2 sm:flex-row-reverse">
-            <Button
-              variant="destructive"
-              onClick={() => void handleEndSession()}
-              disabled={isEndingSession}
-              className="bg-red-600 hover:bg-red-700 border-0 font-medium"
-            >
-              {isEndingSession ? "מסיים..." : "כן, סיים משמרת"}
-            </Button>
-            <Button
-              variant="outline"
-              onClick={() => setEndSessionDialogOpen(false)}
-              className="border-input bg-secondary text-foreground/80 hover:bg-accent hover:text-foreground"
-            >
-              ביטול
-            </Button>
-          </DialogFooter>
+      <div className="flex flex-wrap items-center gap-2">
+        <AskChip
+          label="זמן ברוטו מול נטו בעבודה הזו"
+          prompt={`זמן ברוטו מול נטו בעבודה ${session.jobNumber}: לפי תחנה ולפי משמרת, עם זמני הכנה והשבתה. טבלה עם אקסל.`}
+          scope={{ sessionId: session.id, jobNumber: session.jobNumber }}
+        />
+        {kind ? (
+          <button type="button" onClick={() => setKind(null)} className="inline-flex h-8 items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-3 text-[13px] text-primary">
+            {KIND_LABELS[kind as keyof typeof KIND_LABELS] ?? kind} ✕
+          </button>
+        ) : null}
+      </div>
+
+      <Section title="אירועים" count={shownEvents.length} refreshing={timeline.isLoading && events.length > 0}>
+        <DataTable<SessionEvent>
+          columns={[
+            ...eventColumns,
+            {
+              key: "image",
+              header: "",
+              width: 64,
+              noExport: true,
+              cell: (row) => (row.imageUrl ? (
+                <Button variant="link" size="sm" className="h-auto p-0 text-[13px]" onClick={() => setImage(row.imageUrl)}>תמונה</Button>
+              ) : null),
+            },
+          ]}
+          rows={shownEvents}
+          rowKey={(row) => row.id}
+          density="compact"
+          loading={timeline.isLoading && events.length === 0}
+          error={timeline.error ? "האירועים לא נטענו." : null}
+          onRetry={() => void timeline.reload()}
+          empty={<EmptyLine text={kind ? `אין אירועי ${KIND_LABELS[kind as keyof typeof KIND_LABELS] ?? ""} במשמרת.` : "לא נרשמו סטטוסים או דיווחים במשמרת."} />}
+          screenContext={{ kind: "sessions", params: { sessionId: session.id, filter: kind } }}
+          mobileRow={(row) => (
+            <div className="min-w-0">
+              <div className="flex items-baseline justify-between gap-3 text-[15px]">
+                <span className="truncate">{row.event}{row.mark ? ` · ${row.mark.text}` : ""}</span>
+                <span className="shrink-0 num">{row.minutes === null ? "" : hm(row.minutes)}</span>
+              </div>
+              <div className="mt-0.5 truncate text-[13px] text-muted-foreground"><span className="num">{time(row.at)}</span>{row.reason ? ` · ${row.reason}` : ""}</div>
+            </div>
+          )}
+        />
+      </Section>
+
+      {periods.length ? (
+        <Section title="ייצור לפי מוצר" count={periods.length}>
+          <DataTable
+            columns={[
+              { key: "item", header: "מוצר", minWidth: 120, cell: (period) => <span title={period.jobItemName}>{period.jobItemName}</span> },
+              {
+                key: "time",
+                header: "זמן",
+                width: 112,
+                cell: (period) => (period.endedAt
+                  ? <bdi dir="ltr" className="num">{time(period.startedAt)}–{time(period.endedAt)}</bdi>
+                  : <span className="num"><bdi dir="ltr">{time(period.startedAt)}</bdi>–עכשיו</span>),
+              },
+              { key: "good", header: "תקינות במשמרת", width: 112, numeric: true, cell: (period) => <Num value={period.quantityGood} /> },
+              { key: "scrap", header: "פסולים במשמרת", width: 112, numeric: true, cell: (period) => (period.quantityScrap ? <Num value={period.quantityScrap} /> : null) },
+              {
+                // The legend ("243 תקינות · 1 פסולות / 5,000") needs ~190px next to the bar; the column gives it room
+                // and "מוצר" takes the rest, so the target is never cut at the surface edge.
+                key: "step",
+                header: "בתחנה, כל המשמרות / יעד",
+                width: 296,
+                truncate: false,
+                hideBelow: "lg",
+                cell: (period) => <CompareBar actual={period.stepTotalGood} target={period.plannedQuantity} scrap={period.stepTotalScrap} width={64} />,
+              },
+            ]}
+            rows={periods}
+            rowKey={(period) => `${period.jobItemId}-${period.startedAt}`}
+            density="compact"
+            empty={<EmptyLine text="לא דווחה כמות במשמרת." />}
+          />
+        </Section>
+      ) : null}
+
+      <p className="text-[12px] text-ink-3">
+        {/* Codes are LTR tokens: isolated and unbroken, so "VIS-BND" never splits or reorders on a phone. */}
+        נפתחה {dateTime(session.startedAt)}{session.endedAt ? ` · נסגרה ${dateTime(session.endedAt)}` : ""} · תחנה {session.stationName}
+        {session.stationCode ? <> <span className="whitespace-nowrap">(<bdi dir="ltr">{session.stationCode}</bdi>)</span></> : null} · עובד {session.workerName}
+        {session.workerCode ? <> <span className="whitespace-nowrap">(<bdi dir="ltr" className="num">{session.workerCode}</bdi>)</span></> : null}
+        {session.plannedQuantity === null ? null : ` · יעד העבודה ${int(session.plannedQuantity)}`}
+        {forced ? ` · נסגרה אוטומטית ${date(session.forcedClosedAt)}` : ""}
+      </p>
+
+      <AlertDialog open={endOpen} onOpenChange={setEndOpen}>
+        <AlertDialogContent dir="rtl">
+          <AlertDialogHeader>
+            <AlertDialogTitle>לסיים את המשמרת?</AlertDialogTitle>
+            <AlertDialogDescription>המשמרת של {session.workerName} בתחנה {session.stationName} תסתיים עכשיו.</AlertDialogDescription>
+          </AlertDialogHeader>
+          {endError ? <p role="alert" className="text-[13px] text-late">{endError}</p> : null}
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={ending}>ביטול</AlertDialogCancel>
+            <AlertDialogAction onClick={(event) => { event.preventDefault(); void handleEnd(); }} disabled={ending} className="bg-transparent text-late hover:bg-late-tint">
+              {ending ? "מסיים…" : "סיום המשמרת"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <Dialog open={Boolean(image)} onOpenChange={(open) => !open && setImage(null)}>
+        <DialogContent className="max-w-3xl p-2">
+          <DialogTitle className="sr-only">תמונה מהדיווח</DialogTitle>
+          {image ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={image} alt="תמונה מהדיווח" className="max-h-[80vh] w-full rounded object-contain" />
+          ) : <Dash />}
         </DialogContent>
       </Dialog>
-    </AdminLayout>
+      {/* הודעה לרצפה (§5.11), opened from ⋯ through ?message=1&station=<id>. */}
+      <Suspense fallback={null}>
+        <FloorMessageSheetFromUrl />
+      </Suspense>
+    </AppPage>
   );
 }

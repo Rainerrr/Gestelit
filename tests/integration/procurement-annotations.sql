@@ -15,6 +15,8 @@ CROSS JOIN (VALUES
  (6,'',0,0,10),
  (7,'_',0,0,0)
 ) AS x(n,code,qty,price,amount) WHERE base.bina_id='48202';
+-- Since 20261211120000 the RPC reads the persisted lines: refresh them after the fixture writes.
+SELECT public.refresh_procurement_invoice_lines();
 CREATE TEMP TABLE qa_procurement_result AS SELECT public.get_procurement_analysis('2024-11-01','2026-12-31','QA procurement 20261124 fixture') AS result;
 DO $test$ DECLARE r jsonb; BEGIN
  SELECT result INTO r FROM qa_procurement_result;

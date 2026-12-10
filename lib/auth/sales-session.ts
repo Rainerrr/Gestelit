@@ -88,6 +88,32 @@ export async function loadSalesAuthorization(
   return parseSalesAuthorizationRows(roleRows, scopesResult.data ?? []);
 }
 
+/**
+ * The portal admin (the owner) always gets the team views (admin spec §2.2/§5.22): the users screen grants
+ * sales_admin to every admin, but a missing or stale grant must not drop the owner onto a rep's own "היום".
+ * Any grants on record are kept; sales_admin and every sales scope are added on top.
+ */
+export async function loadPortalAdminSalesAuthorization(
+  salesUserId: string,
+  supabase = createServiceSupabase(),
+): Promise<{ roles: SalesRole[]; scopes: SalesScope[] }> {
+  let granted: { roles: SalesRole[]; scopes: SalesScope[] } = { roles: [], scopes: [] };
+  try {
+    granted = await loadSalesAuthorization(salesUserId, supabase);
+  } catch (error) {
+    if (!(error instanceof Error) || error.message !== "SALES_FORBIDDEN") throw error;
+  }
+  return portalAdminSalesAuthorization(granted);
+}
+
+export function portalAdminSalesAuthorization(granted: { roles: SalesRole[]; scopes: SalesScope[] }) {
+  const roles = granted.roles.filter((role) => role !== "sales_rep");
+  return {
+    roles: Array.from(new Set<SalesRole>([...roles, "sales_admin"])),
+    scopes: Array.from(new Set<SalesScope>([...granted.scopes, ...SALES_SCOPES])),
+  };
+}
+
 export function createSalesResponseWithSession<T>(
   data: T,
   user: SalesUser,
@@ -114,7 +140,9 @@ export async function getSalesSessionUser(): Promise<SalesUser | null> {
   if (!data) return null;
   if (data.portal_role === "purchasing") throw new Error("SALES_FORBIDDEN");
   const supabase = createServiceSupabase();
-  const { roles, scopes } = await loadSalesAuthorization(data.id, supabase);
+  const { roles, scopes } = data.portal_role === "admin"
+    ? await loadPortalAdminSalesAuthorization(data.id, supabase)
+    : await loadSalesAuthorization(data.id, supabase);
   return {
     ...data,
     roles,

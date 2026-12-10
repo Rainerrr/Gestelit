@@ -1,10 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { useNotification } from "@/contexts/NotificationContext";
-import { Plus, AlertCircle } from "lucide-react";
+import { Plus } from "lucide-react";
+import { EmptyLine, InlineError, SkeletonRows } from "@/components/kit/data/states";
 import type { MachineState, StatusDefinition, StatusReportType } from "@/lib/types";
 import {
   createStatusDefinitionAdminApi,
@@ -176,64 +176,28 @@ export const GlobalStatusesManagement = () => {
     );
   });
 
+  // Rendered inside the תחנות "סטטוסים כלליים" sheet, which carries the title: a toolbar, then the list.
   return (
-    <div className="rounded-xl border border-border bg-card/50 backdrop-blur-sm overflow-hidden">
-      {/* Header */}
-      <div className="px-4 py-4 border-b border-border flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h3 className="text-base font-semibold text-foreground">ניהול סטטוסים גלובליים</h3>
-          <p className="text-xs text-muted-foreground mt-1">
-            סטטוסים זמינים בכל התחנות. סטטוסים מוגנים לא ניתנים לעריכה או מחיקה.
-          </p>
-        </div>
-        <div className="flex items-center gap-2 self-end sm:self-auto">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={handleAddStatus}
-            disabled={isLoading || isSaving}
-            className="border-input bg-secondary text-foreground/80 hover:bg-muted"
-          >
-            <Plus className="h-4 w-4 ml-1.5" />
-            <span>הוסף</span>
+    <div className="space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-[12px] text-ink-3">סטטוסים מוגנים לא נערכים ולא נמחקים.</p>
+        <div className="flex items-center gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={handleAddStatus} disabled={isLoading || isSaving}>
+            <Plus className="h-4 w-4" />
+            הוספה
           </Button>
-          <Button
-            type="button"
-            size="sm"
-            onClick={() => void handleSave()}
-            disabled={isLoading || isSaving}
-            className="bg-primary text-primary-foreground hover:bg-primary/90"
-          >
-            {isSaving ? "שומר..." : "שמור"}
+          <Button type="button" size="sm" onClick={() => void handleSave()} disabled={isLoading || isSaving}>
+            {isSaving ? "שומר…" : "שמירה"}
           </Button>
         </div>
       </div>
-
-      {/* Content */}
-      <div className="p-4 space-y-3">
-        {error && (
-          <Alert
-            variant="destructive"
-            className="border-red-500/30 bg-red-500/10 text-right text-sm text-red-400"
-          >
-            <div className="flex items-center gap-2">
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <AlertDescription>{error}</AlertDescription>
-            </div>
-          </Alert>
-        )}
+      <div className="space-y-3">
+        {error ? <InlineError text={error} onRetry={() => void loadStatuses()} /> : null}
 
         {isLoading ? (
-          <div className="rounded-lg border border-dashed border-input bg-muted/30 px-4 py-8 text-center">
-            <p className="text-sm text-muted-foreground">טוען סטטוסים...</p>
-          </div>
+          <SkeletonRows count={4} variant="row" />
         ) : sortedStatuses.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-input bg-muted/30 px-4 py-8 text-center">
-            <p className="text-sm text-muted-foreground">
-              אין סטטוסים גלובליים. הוסיפו סטטוס חדש כדי להתחיל.
-            </p>
-          </div>
+          <EmptyLine text="אין סטטוסים כלליים. העובדים יראו רק את סטטוסי התחנה." />
         ) : (
           <div className="space-y-2">
             {sortedStatuses.map((status) => (

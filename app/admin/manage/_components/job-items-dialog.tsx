@@ -349,7 +349,7 @@ export const JobItemsDialog = ({
           {error && (
             <Alert
               variant="destructive"
-              className="border-red-500/30 bg-red-500/10 text-right text-sm text-red-400"
+              className="border-late/30 bg-late-tint text-right text-sm text-late"
             >
               <AlertDescription>{error}</AlertDescription>
             </Alert>
@@ -416,7 +416,7 @@ export const JobItemsDialog = ({
                               {item.is_pipeline_locked && (
                                 <Badge
                                   variant="secondary"
-                                  className="text-[10px] bg-amber-500/10 text-amber-400 border-amber-500/30 flex-shrink-0"
+                                  className="text-[10px] bg-due-tint text-due border-due/40 flex-shrink-0"
                                 >
                                   נעול
                                 </Badge>
@@ -424,7 +424,7 @@ export const JobItemsDialog = ({
                               {hasQASteps && (
                                 <Badge
                                   variant="secondary"
-                                  className="text-[10px] bg-amber-500/10 text-amber-400 border-amber-500/30 flex-shrink-0 gap-0.5"
+                                  className="text-[10px] bg-due-tint text-due border-due/40 flex-shrink-0 gap-0.5"
                                 >
                                   <ClipboardCheck className="h-2.5 w-2.5" />
                                   QA
@@ -456,7 +456,7 @@ export const JobItemsDialog = ({
                               <Button
                                 variant="ghost"
                                 size="icon"
-                                className="h-7 w-7 text-muted-foreground hover:text-red-400 hover:bg-red-500/10"
+                                className="h-7 w-7 text-muted-foreground hover:text-late hover:bg-late-tint"
                                 onClick={() => void handleDeleteItem(item.id)}
                                 disabled={isSaving}
                               >
@@ -484,9 +484,9 @@ export const JobItemsDialog = ({
                                       className={cn(
                                         "flex items-center gap-2 p-2 rounded transition-colors",
                                         isFirst
-                                          ? "bg-emerald-500/5 border border-emerald-500/20"
+                                          ? "bg-ok-tint border border-ok/30"
                                           : isLast
-                                            ? "bg-blue-500/5 border border-blue-500/20"
+                                            ? "bg-sunken border border-border"
                                             : "bg-secondary/50 border border-input/50",
                                       )}
                                     >
@@ -494,11 +494,11 @@ export const JobItemsDialog = ({
                                       <Badge
                                         variant="outline"
                                         className={cn(
-                                          "h-5 w-5 p-0 flex items-center justify-center text-[10px] font-mono flex-shrink-0",
+                                          "h-5 w-5 p-0 flex items-center justify-center text-[10px] num flex-shrink-0",
                                           isFirst
-                                            ? "border-emerald-500/50 text-emerald-400 bg-emerald-500/10"
+                                            ? "border-ok/30 text-ok bg-ok-tint"
                                             : isLast
-                                              ? "border-blue-500/50 text-blue-400 bg-blue-500/10"
+                                              ? "border-border text-muted-foreground bg-sunken"
                                               : "border-input text-muted-foreground",
                                         )}
                                       >
@@ -523,8 +523,8 @@ export const JobItemsDialog = ({
                                         className={cn(
                                           "h-7 w-7 rounded border flex items-center justify-center transition-colors flex-shrink-0",
                                           step.requires_first_product_approval
-                                            ? "border-amber-500 bg-amber-500/20 text-amber-400"
-                                            : "border-border bg-muted/50 text-muted-foreground hover:border-amber-400/50 hover:bg-amber-500/10",
+                                            ? "border-due bg-due-tint text-due"
+                                            : "border-border bg-muted/50 text-muted-foreground hover:border-due/50 hover:bg-due-tint",
                                           isUpdating && "opacity-50",
                                         )}
                                         title="דרוש אישור מוצר ראשון"
@@ -591,7 +591,7 @@ export const JobItemsDialog = ({
                                 <span className="text-xs text-muted-foreground">|</span>
                                 <span className="text-xs text-muted-foreground">
                                   הושלמו:{" "}
-                                  <span className="font-medium text-emerald-400">
+                                  <span className="font-medium text-ok">
                                     {(item.progress?.completed_good ?? 0).toLocaleString()}
                                   </span>
                                 </span>
@@ -599,7 +599,7 @@ export const JobItemsDialog = ({
                                   <div className="w-full h-1.5 bg-secondary rounded-full overflow-hidden">
                                     <div
                                       className={`h-full transition-all ${
-                                        progressPercent >= 100 ? "bg-emerald-500" : "bg-primary"
+                                        progressPercent >= 100 ? "bg-ok" : "bg-primary"
                                       }`}
                                       style={{ width: `${progressPercent}%` }}
                                     />

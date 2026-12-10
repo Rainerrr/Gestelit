@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { format, parseISO } from "date-fns";
 import {
   Dialog,
   DialogContent,
@@ -15,10 +14,9 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { DatePicker } from "@/components/ui/date-picker";
 import { Switch } from "@/components/ui/switch";
 import { useNotification } from "@/contexts/NotificationContext";
-import { Plus, Trash2, Calendar } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import type {
   MachineState,
   MaintenanceService,
@@ -41,13 +39,15 @@ import {
   updateStatusDefinitionAdminApi,
 } from "@/lib/api/admin-management";
 import { StatusCard } from "./status-card";
+import { stationTypeLabel } from "@/app/admin/stations/_components/station-labels";
 
 type StationFormDialogProps = {
   mode: "create" | "edit";
   station?: Station | null;
   stationTypes: string[];
   onSubmit: (payload: Partial<Station>) => Promise<void>;
-  trigger: ReactNode;
+  /** Optional: omit when the dialog is opened from a ⋯ menu or a URL param (controlled `open`). */
+  trigger?: ReactNode;
   loading?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -284,7 +284,7 @@ export const StationFormDialog = ({
         setMaintenanceServices([]);
       }
     } catch {
-      // Error notification is handled by the parent (management-dashboard friendlyError)
+      // Error notification is handled by the parent (the תחנות screen shows a toast)
     }
   };
 
@@ -448,7 +448,7 @@ export const StationFormDialog = ({
 
   return (
     <Dialog open={controlledOpen} onOpenChange={handleDialogOpenChange}>
-      <DialogTrigger asChild>{trigger}</DialogTrigger>
+      {trigger ? <DialogTrigger asChild>{trigger}</DialogTrigger> : null}
       <DialogContent className="text-right sm:max-w-2xl border-border bg-card">
         <DialogHeader>
           <DialogTitle className="text-foreground">{dialogTitle}</DialogTitle>
@@ -501,6 +501,7 @@ export const StationFormDialog = ({
               inputPlaceholder="שם סוג תחנה חדש"
               helperText="בחרו סוג קיים או הוסיפו סוג חדש"
               inputId="station_type_input"
+              getOptionLabel={stationTypeLabel}
             />
           </div>
 
@@ -584,7 +585,7 @@ export const StationFormDialog = ({
                       size="icon"
                       onClick={() => handleDeleteReason(index)}
                       disabled={loading}
-                      className="h-7 w-7 shrink-0 text-muted-foreground hover:text-red-400 hover:bg-red-500/10"
+                      className="h-7 w-7 shrink-0 text-muted-foreground hover:text-late hover:bg-late-tint"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </Button>
@@ -745,7 +746,7 @@ export const StationFormDialog = ({
                 onClick={() => setIsActive(true)}
                 className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-md text-sm font-medium transition-all ${
                   isActive
-                    ? "bg-emerald-500 text-white shadow-sm"
+                    ? "bg-primary-tint text-primary ring-1 ring-inset ring-primary/50"
                     : "text-muted-foreground hover:text-foreground/80 hover:bg-muted"
                 }`}
               >
@@ -757,7 +758,7 @@ export const StationFormDialog = ({
                 onClick={() => setIsActive(false)}
                 className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-md text-sm font-medium transition-all ${
                   !isActive
-                    ? "bg-muted text-white shadow-sm"
+                    ? "bg-primary-tint text-primary ring-1 ring-inset ring-primary/50"
                     : "text-muted-foreground hover:text-foreground/80 hover:bg-muted"
                 }`}
               >

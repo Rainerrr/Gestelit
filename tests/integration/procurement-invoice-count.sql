@@ -1,4 +1,4 @@
--- Run after migrations 20261210140000..20261210142000 on a LOCAL or Supabase-branch copy only.
+-- Run after migrations 20261210140000..20261210142000 (and 20261211120000+, which persist the lines) on a LOCAL or Supabase-branch copy only.
 -- Self-contained synthetic fixtures (no production rows needed); always rolled back.
 BEGIN;
 INSERT INTO public.bina_heshsapakrashi(bina_id,data,synced_at) VALUES
@@ -23,6 +23,8 @@ FROM (VALUES
  (9,'9001','2025','990001','QA-LAM-M','QA למינציה מט',NULL,70,2,140)
 ) AS x(n,inv,yr,sup,code,name,unit,qty,price,amount);
 INSERT INTO public.supplier_roles(supplier_code,role,origin_region) VALUES (990003,'subcontractor','local'),(990001,'raw_material','local');
+-- Since 20261211120000 the RPCs read the persisted lines: refresh them after the fixture writes.
+SELECT public.refresh_procurement_invoice_lines();
 
 CREATE TEMP TABLE qa_p3 AS SELECT
  public.get_procurement_analysis('2026-01-01','2026-12-31','QA למינציה מט') AS matte,

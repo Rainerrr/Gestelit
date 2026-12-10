@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { useRouter } from "next/navigation";
@@ -34,6 +35,11 @@ import {
   type SessionRecoveryInfo,
 } from "@/components/dialogs/session-recovery-dialog";
 import { filterHebrew } from "@/lib/search/hebrew";
+import {
+  WORKER_STATION_PATH,
+  readStationParam,
+  resolveStationDeepLink,
+} from "@/lib/worker/station-param";
 
 /**
  * Group stations by station_type for department display.
@@ -331,6 +337,38 @@ export default function StationPage() {
     [isRecoveryBlocking, worker, stations, setStation, setPendingStation, router, t]
   );
 
+  // ===== Station QR deep link (B8) =====
+  // A station poster opens /login?station=CODE; login forwards the code here.
+  // Once the worker's stations are loaded and no recovery dialog is open, jump
+  // straight to that station when it is theirs, free and has work. Codes that
+  // are not in the worker's list are ignored and the normal list is shown.
+  const deepLinkHandled = useRef(false);
+  const [deepLinkNotice, setDeepLinkNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (deepLinkHandled.current) return;
+    if (!worker || isLoading || loadError || isRecoveryBlocking) return;
+    deepLinkHandled.current = true;
+
+    const code = readStationParam(window.location.search);
+    if (!code) return;
+    // Drop the code from the URL so going back from the checklist does not jump again.
+    window.history.replaceState(null, "", WORKER_STATION_PATH);
+
+    const decision = resolveStationDeepLink(code, stations, jobItemCounts);
+    if (decision.kind === "jump") {
+      handleStationSelect(decision.station.id);
+      return;
+    }
+    if (decision.kind === "occupied") {
+      setDeepLinkNotice(t("station.deepLink.occupied", { name: decision.station.name }));
+      return;
+    }
+    if (decision.kind === "no_jobs") {
+      setDeepLinkNotice(t("station.deepLink.noJobs", { name: decision.station.name }));
+    }
+  }, [worker, isLoading, loadError, isRecoveryBlocking, stations, jobItemCounts, handleStationSelect, t]);
+
   const handleResumeSession = useCallback(() => {
     // For back-navigation, just go back to /work - context already has session data
     if (isBackNavigationRecovery && sessionId) {
@@ -417,6 +455,17 @@ export default function StationPage() {
           <AlertTitle className="text-primary">{t("station.resume.bannerTitle")}</AlertTitle>
           <AlertDescription className="text-primary/80">
             {t("station.resume.bannerSubtitle")}
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
+      {deepLinkNotice ? (
+        <Alert
+          variant="default"
+          className="max-w-4xl border border-amber-500/30 bg-amber-500/10 text-right"
+        >
+          <AlertDescription className="text-amber-700 dark:text-amber-300">
+            {deepLinkNotice}
           </AlertDescription>
         </Alert>
       ) : null}

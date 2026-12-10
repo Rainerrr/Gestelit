@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
@@ -10,6 +10,7 @@ import {
   IdCard,
   LogIn,
   MonitorCheck,
+  QrCode,
 } from "lucide-react";
 import { GestelitLogo } from "@/components/brand/gestelit-logo";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -24,6 +25,13 @@ import {
   getPersistedSessionState,
   clearPersistedSessionState,
 } from "@/lib/utils/session-storage";
+import { readStationParam, stationPagePath } from "@/lib/worker/station-param";
+
+const subscribeToNothing = () => () => {};
+// `?station=<code>` from a station QR poster. Read on the client only so the
+// server render (no query string) and hydration agree.
+const getStationParamSnapshot = () => readStationParam(window.location.search);
+const getStationParamServerSnapshot = () => null;
 
 export default function LoginPage() {
   const router = useRouter();
@@ -39,6 +47,11 @@ export default function LoginPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isAutoLogging, setIsAutoLogging] = useState(false);
   const autoLoginAttempted = useRef(false);
+  const stationCode = useSyncExternalStore(
+    subscribeToNothing,
+    getStationParamSnapshot,
+    getStationParamServerSnapshot,
+  );
 
   // Auto-login on refresh: check sessionStorage for persisted session state
   // and automatically trigger login flow to show recovery dialog
@@ -85,11 +98,11 @@ export default function LoginPage() {
       if (activeSession) {
         // Session recovery still goes to station page where the recovery dialog is shown
         setPendingRecovery(activeSession);
-        router.push("/station");
+        router.push(stationPagePath(stationCode));
         return;
       }
       // New flow: station selection first, job selection deferred to production entry
-      router.push("/station");
+      router.push(stationPagePath(stationCode));
     } catch {
       setError(t("login.error.notFound"));
       // Clear persisted state if auto-login fails (worker code no longer valid)
@@ -205,6 +218,15 @@ export default function LoginPage() {
                   />
                 </div>
               </div>
+
+              {stationCode ? (
+                <div className="flex items-center gap-2 rounded-xl border border-primary/25 bg-primary/10 px-4 py-3 text-sm text-foreground">
+                  <QrCode className="h-4 w-4 shrink-0 text-primary" />
+                  <span>
+                    {t("login.stationHint", { code: stationCode })}
+                  </span>
+                </div>
+              ) : null}
 
               {error ? (
                 <Alert variant="destructive" className="rounded-xl border-rose-600/30 bg-rose-50 text-right dark:border-rose-500/30 dark:bg-rose-500/10">

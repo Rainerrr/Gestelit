@@ -60,13 +60,15 @@ describe("procurement AI tools", () => {
 });
 
 describe("procurement access", () => {
-  it("lets purchasing use the data check tool and screen, not supplier-role edits", () => {
+  it("lets purchasing use the data check tool and screen, and edit supplier roles without deleting them", () => {
     expect(PURCHASING_AI_TOOLS.has("get_procurement_data_check")).toBe(true);
     expect(canUseAiTool("purchasing", "get_procurement_data_check")).toBe(true);
     expect(canUseAiTool("sales", "get_procurement_data_check")).toBe(false);
     expect(canUseAdminApi("purchasing", new Request("https://x.test/api/admin/operations?view=procurement-check"))).toBe(true);
-    expect(canUseAdminApi("purchasing", new Request("https://x.test/api/admin/supplier-roles"))).toBe(false);
-    expect(canUseAdminApi("purchasing", new Request("https://x.test/api/admin/supplier-roles", { method: "POST" }))).toBe(false);
+    // Admin UX spec §5.15 / F0: Hila can classify suppliers (GET + POST), archive-first so never DELETE.
+    expect(canUseAdminApi("purchasing", new Request("https://x.test/api/admin/supplier-roles"))).toBe(true);
+    expect(canUseAdminApi("purchasing", new Request("https://x.test/api/admin/supplier-roles", { method: "POST" }))).toBe(true);
+    expect(canUseAdminApi("purchasing", new Request("https://x.test/api/admin/supplier-roles", { method: "DELETE" }))).toBe(false);
     expect(canUseAdminApi("sales", new Request("https://x.test/api/admin/operations?view=procurement-check"))).toBe(false);
   });
 });

@@ -5,25 +5,31 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@/lib/utils"
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 touch-manipulation select-none active:scale-[0.98] active:transition-transform",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 touch-manipulation select-none",
   {
     variants: {
       variant: {
+        /** The one filled button per screen (spec R2). */
         default:
-          "bg-primary text-primary-foreground shadow can-hover:hover:bg-primary/90",
+          "bg-primary-fill text-primary-fill-foreground can-hover:hover:bg-primary-fill/90",
+        /** Red text, no fill (spec §1.6). Destructive actions live in ⋯ menus and confirm dialogs. */
         destructive:
-          "bg-destructive text-destructive-foreground shadow-sm can-hover:hover:bg-destructive/90",
+          "text-late can-hover:hover:bg-late-tint",
+        "quiet-danger":
+          "text-late can-hover:hover:bg-late-tint",
+        /** The secondary button: rule border, ink text. */
         outline:
-          "border border-input bg-background shadow-sm can-hover:hover:bg-accent can-hover:hover:text-accent-foreground",
+          "border border-input bg-card text-foreground can-hover:hover:bg-sunken",
+        /** Alias of outline (no grey pills). */
         secondary:
-          "bg-secondary text-secondary-foreground shadow-sm can-hover:hover:bg-secondary/80",
-        ghost: "can-hover:hover:bg-accent can-hover:hover:text-accent-foreground",
+          "border border-input bg-card text-foreground can-hover:hover:bg-sunken",
+        ghost: "can-hover:hover:bg-sunken can-hover:hover:text-foreground",
         link: "text-primary underline-offset-4 can-hover:hover:underline",
       },
       size: {
         default: "h-9 px-4 py-2",
-        sm: "h-8 rounded-md px-3 text-xs",
-        lg: "h-10 rounded-md px-8",
+        sm: "h-8 rounded-md px-3 text-[13px]",
+        lg: "h-11 rounded-md px-6 text-[15px]",
         icon: "h-9 w-9",
       },
     },

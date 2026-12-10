@@ -34,10 +34,12 @@ const DialogContent = React.forwardRef<
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
     /** Hide the close button (X) when true */
     hideCloseButton?: boolean;
+    /** Screen-reader name of the X button (the UI is Hebrew-first). */
+    closeLabel?: string;
     /** Keep the mobile bottom-sheet layout active through tablet widths. */
     desktopBreakpoint?: "sm" | "lg";
   }
->(({ className, children, hideCloseButton, desktopBreakpoint = "sm", ...props }, ref) => {
+>(({ className, children, hideCloseButton, closeLabel = "סגירה", desktopBreakpoint = "sm", ...props }, ref) => {
   const contentChildren = React.Children.toArray(children);
   const useWideMobileLayout = desktopBreakpoint === "lg";
   const headerChild = contentChildren.find(
@@ -65,13 +67,13 @@ const DialogContent = React.forwardRef<
         ref={ref}
         className={cn(
           // Base positioning and sizing - mobile first
-          "fixed z-50 flex flex-col gap-4 border bg-background shadow-lg duration-200 overscroll-contain",
+          "fixed z-50 flex flex-col gap-4 border bg-card shadow-float duration-200 overscroll-contain",
           // Mobile: full-screen drawer from bottom with safe area
-          "inset-x-0 bottom-0 top-auto max-h-[85dvh] w-full rounded-t-xl p-4 pb-[max(env(safe-area-inset-bottom,0px),1rem)]",
+          "inset-x-0 bottom-0 top-auto max-h-[85dvh] w-full rounded-t-[10px] p-4 pb-[max(env(safe-area-inset-bottom,0px),1rem)]",
           // Desktop: centered modal with max widths
           useWideMobileLayout
-            ? "lg:inset-auto lg:left-[50%] lg:top-[50%] lg:max-h-[85vh] lg:w-[calc(100vw-2rem)] lg:max-w-lg lg:translate-x-[-50%] lg:translate-y-[-50%] lg:rounded-xl lg:p-6 lg:pb-6"
-            : "sm:inset-auto sm:left-[50%] sm:top-[50%] sm:max-h-[85vh] sm:w-[calc(100vw-2rem)] sm:max-w-lg sm:translate-x-[-50%] sm:translate-y-[-50%] sm:rounded-xl sm:p-6 sm:pb-6",
+            ? "lg:inset-auto lg:left-[50%] lg:top-[50%] lg:max-h-[85vh] lg:w-[calc(100vw-2rem)] lg:max-w-lg lg:translate-x-[-50%] lg:translate-y-[-50%] lg:rounded-[10px] lg:p-6 lg:pb-6"
+            : "sm:inset-auto sm:left-[50%] sm:top-[50%] sm:max-h-[85vh] sm:w-[calc(100vw-2rem)] sm:max-w-lg sm:translate-x-[-50%] sm:translate-y-[-50%] sm:rounded-[10px] sm:p-6 sm:pb-6",
           // Animations
           "data-[state=open]:animate-in data-[state=closed]:animate-out",
           "data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
@@ -103,7 +105,7 @@ const DialogContent = React.forwardRef<
             )}
           >
             <X className="h-4 w-4" />
-            <span className="sr-only">Close</span>
+            <span className="sr-only">{closeLabel}</span>
           </DialogPrimitive.Close>
         )}
       </DialogPrimitive.Content>

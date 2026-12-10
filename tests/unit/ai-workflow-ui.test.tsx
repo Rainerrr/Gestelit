@@ -40,10 +40,20 @@ function Editor({ locked = false }: { locked?: boolean }) {
   );
 }
 describe("workflow editor", () => {
+  it("removes a station only through ⋯ and a confirm", () => {
+    render(<Editor />);
+    expect(screen.queryByRole("button", { name: /^הסרת/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "פעולות לתחנה דפוס" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "הסרה מהמסלול…" }));
+    fireEvent.click(screen.getByRole("button", { name: "הסרה" }));
+    expect(screen.queryAllByRole("button", { name: /בחירת תחנה/ })).toHaveLength(0);
+  });
   it("adds a station, reorders it, and restores the previous route", () => {
     render(<Editor />);
     fireEvent.click(screen.getByRole("button", { name: "הוספת תחנה אריזה" }));
-    fireEvent.click(screen.getByRole("button", { name: "הקדמת אריזה" }));
+    // Move lives in the chip's ⋯ (spec §5.8: no arrows or trash on the chip surface).
+    fireEvent.click(screen.getByRole("button", { name: "פעולות לתחנה אריזה" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "הקדמה" }));
     expect(
       screen.getAllByRole("button", { name: /בחירת תחנה/ })[0].textContent,
     ).toContain("אריזה");
@@ -82,7 +92,7 @@ describe("workflow editor", () => {
     render(<Editor />);
     fireEvent.click(screen.getByRole("button", { name: "בחירת תחנה דפוס" }));
     fireEvent.click(screen.getByRole("button", { name: "הוספת סוכן AI" }));
-    fireEvent.click(screen.getByRole("button", { name: /עוזר מסלול תחנות/ }));
+    fireEvent.click(screen.getByRole("button", { name: /הצעת מסלול/ }));
     fireEvent.change(
       screen.getByRole("textbox", { name: "מה מייצרים ואילו דרישות יש?" }),
       { target: { value: "דפוס" } },
@@ -101,13 +111,8 @@ describe("workflow editor", () => {
     expect(
       screen.queryByRole("button", { name: "הוספת תחנה אריזה" }),
     ).toBeNull();
-    expect(
-      (
-        screen.getByRole("button", {
-          name: "אישור מוצר ראשון בתחנה דפוס",
-        }) as HTMLButtonElement
-      ).disabled,
-    ).toBe(true);
+    // Locked: no ⋯ on the chip, so approval, move and removal cannot change.
+    expect(screen.queryByRole("button", { name: "פעולות לתחנה דפוס" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "בחירת תחנה דפוס" }));
     expect(
       (
@@ -137,7 +142,7 @@ describe("workflow editor", () => {
         onApply={apply}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: /עוזר מסלול תחנות/ }));
+    fireEvent.click(screen.getByRole("button", { name: /הצעת מסלול/ }));
     fireEvent.click(screen.getByRole("button", { name: "הצע תהליך" }));
     fireEvent.click(screen.getByRole("button", { name: /^ביטול$/ }));
     await act(async () =>
@@ -180,7 +185,7 @@ describe("workflow editor", () => {
         onApply={apply}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: /עוזר מסלול תחנות/ }));
+    fireEvent.click(screen.getByRole("button", { name: /הצעת מסלול/ }));
     fireEvent.click(screen.getByRole("button", { name: "הצע תהליך" }));
     await waitFor(() => expect(screen.getByText("המלצה")).toBeTruthy());
     expect(apply).not.toHaveBeenCalled();

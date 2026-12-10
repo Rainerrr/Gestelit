@@ -4,6 +4,8 @@ const mocks = vi.hoisted(() => ({
   scope: vi.fn(),
   calls: [] as unknown[][],
   rows: [] as Record<string, unknown>[],
+  /** Per-query rows, consumed in order by each from(); falls back to `rows` when empty. */
+  queue: [] as Record<string, unknown>[][],
   rpc: vi.fn(),
   business: vi.fn(),
 }));
@@ -14,10 +16,11 @@ vi.mock("@/lib/supabase/client", () => ({
     rpc: mocks.rpc,
     from: (table: string) => {
       mocks.calls.push(["from", table]);
+      const data = mocks.queue.length ? mocks.queue.shift() : mocks.rows;
       const query: Record<string, unknown> = {
-        then: (resolve: (value: unknown) => unknown) => Promise.resolve(resolve({ data: mocks.rows, error: null })),
+        then: (resolve: (value: unknown) => unknown) => Promise.resolve(resolve({ data, error: null })),
       };
-      for (const method of ["select", "eq", "or", "order", "limit", "range"])
+      for (const method of ["select", "eq", "neq", "or", "order", "limit", "range"])
         query[method] = (...args: unknown[]) => { mocks.calls.push([method, ...args]); return query; };
       return query;
     },
@@ -38,6 +41,7 @@ describe("GET /api/sales/jobs (S1/N2 scope)", () => {
     vi.resetAllMocks();
     mocks.calls = [];
     mocks.rows = [];
+    mocks.queue = [];
   });
 
   it("limits a rep to own customers even when team is requested", async () => {
@@ -60,8 +64,47 @@ describe("GET /api/sales/jobs (S1/N2 scope)", () => {
     mocks.rows = [{ bina_id: "T-1", work_order_id: 91001, is_open: true, is_late: true, is_due_today: false, due_at: null, received_at: null }];
     const body = await (await jobsRoute(new Request("http://x/api/sales/jobs?q=91001"))).json();
     expect(body.rows).toHaveLength(1);
-    expect(eqCalls()).toContainEqual(["eq", "work_order_id", 91001]);
+    expect(mocks.calls.find((call) => call[0] === "or")?.[1]).toBe(
+      "work_order_id.eq.91001,and(work_order_id.gte.910010,work_order_id.lte.910019),"
+      + "and(work_order_id.gte.9100100,work_order_id.lte.9100199),and(work_order_id.gte.91001000,work_order_id.lte.91001999),"
+      + "and(work_order_id.gte.910010000,work_order_id.lte.910019999)",
+    );
     expect(eqCalls()).toContainEqual(["eq", "account_manager_sales_user_id", "rep-a"]);
+  });
+
+  it("matches a partly typed pk\"a number by prefix, still within the rep's customers", async () => {
+    mocks.scope.mockResolvedValue(REP);
+    await jobsRoute(new Request("http://x/api/sales/jobs?q=911"));
+    const or = String(mocks.calls.find((call) => call[0] === "or")?.[1]);
+    expect(or.startsWith("work_order_id.eq.911,and(work_order_id.gte.9110,work_order_id.lte.9119),and(work_order_id.gte.91100,work_order_id.lte.91199),")).toBe(true);
+    expect(or).toContain("and(work_order_id.gte.911000000,work_order_id.lte.911999999)");
+    expect(or).not.toContain("1000000000");
+    expect(eqCalls()).toContainEqual(["eq", "account_manager_sales_user_id", "rep-a"]);
+    expect(eqCalls()).toContainEqual(["eq", "is_open", true]);
+  });
+
+  it("flags (without row data) a rep's exact pk\"a search that matches only another rep's customer", async () => {
+    mocks.scope.mockResolvedValue(REP);
+    mocks.queue = [[], [{ work_order_id: 91015 }]];
+    const body = await (await jobsRoute(new Request("http://x/api/sales/jobs?q=91015&open=0"))).json();
+    expect(body).toMatchObject({ rows: [], otherOwner: true });
+    expect(JSON.stringify(body)).not.toContain("work_order_id");
+    expect(mocks.calls).toContainEqual(["eq", "work_order_id", 91015]);
+    expect(mocks.calls).toContainEqual(["neq", "account_manager_sales_user_id", "rep-a"]);
+  });
+
+  it("does not flag when the rep's own search found the job, for names, or for managers", async () => {
+    mocks.scope.mockResolvedValue(REP);
+    mocks.queue = [[{ bina_id: "T-1", work_order_id: 91001, is_open: true }]];
+    expect((await (await jobsRoute(new Request("http://x/api/sales/jobs?q=91001"))).json()).otherOwner).toBe(false);
+    expect(mocks.calls.some((call) => call[0] === "neq")).toBe(false);
+    mocks.calls = [];
+    expect((await (await jobsRoute(new Request("http://x/api/sales/jobs?q=הנמל"))).json()).otherOwner).toBe(false);
+    expect(mocks.calls.some((call) => call[0] === "neq")).toBe(false);
+    mocks.scope.mockResolvedValue(MANAGER);
+    mocks.calls = [];
+    expect((await (await jobsRoute(new Request("http://x/api/sales/jobs?q=91015"))).json()).otherOwner).toBe(false);
+    expect(mocks.calls.some((call) => call[0] === "neq")).toBe(false);
   });
 
   it("a foreign customer's job is not returned (scope filter is server-side)", async () => {

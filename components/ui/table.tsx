@@ -22,7 +22,7 @@ const TableHeader = React.forwardRef<
   HTMLTableSectionElement,
   React.HTMLAttributes<HTMLTableSectionElement>
 >(({ className, ...props }, ref) => (
-  <thead ref={ref} className={cn("[&_tr]:border-b", className)} {...props} />
+  <thead ref={ref} className={cn("bg-sunken [&_tr]:border-b [&_tr]:border-rule-strong [&_tr:hover]:bg-sunken", className)} {...props} />
 ));
 TableHeader.displayName = "TableHeader";
 
@@ -44,7 +44,7 @@ const TableFooter = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <tfoot
     ref={ref}
-    className={cn("bg-muted/50 font-medium [&>tr]:last:border-b-0", className)}
+    className={cn("rule-double bg-sunken font-semibold num [&>tr]:last:border-b-0 [&_tr:hover]:bg-sunken", className)}
     {...props}
   />
 ));
@@ -57,7 +57,7 @@ const TableRow = React.forwardRef<
   <tr
     ref={ref}
     className={cn(
-      "border-b transition-colors hover:bg-muted/50 data-[state=selected]:bg-muted",
+      "border-b transition-colors hover:bg-sunken data-[state=selected]:bg-primary-tint",
       className,
     )}
     {...props}
@@ -72,7 +72,7 @@ const TableHead = React.forwardRef<
   <th
     ref={ref}
     className={cn(
-      "h-12 px-4 text-right align-middle text-xs font-medium text-muted-foreground",
+      "h-9 px-3 text-right align-middle text-[12px] font-semibold text-muted-foreground [&[data-num]]:text-left",
       className,
     )}
     {...props}
@@ -86,7 +86,7 @@ const TableCell = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <td
     ref={ref}
-    className={cn("p-4 align-middle text-sm text-foreground", className)}
+    className={cn("h-9 px-3 py-1.5 align-middle text-[13px] text-foreground [&[data-num]]:text-left [&[data-num]]:num", className)}
     {...props}
   />
 ));

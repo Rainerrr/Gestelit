@@ -1,56 +1,34 @@
 "use client";
 
 import { useState } from "react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { EmptyLine } from "@/components/kit/data/states";
 
-type DepartmentManagerProps = {
-  departments: string[];
-  onClear: (department: string) => Promise<void>;
-};
-
-export const DepartmentManager = ({
-  departments,
-  onClear,
-}: DepartmentManagerProps) => {
+/** "מחלקות" (inside the עובדים ⋯ sheet): one row per department in use; clearing one leaves its workers without one. */
+export const DepartmentManager = ({ departments, onClear }: { departments: string[]; onClear: (department: string) => Promise<void> }) => {
   const [loadingKey, setLoadingKey] = useState<string | null>(null);
 
   const handleClear = async (department: string) => {
     setLoadingKey(department);
-    await onClear(department);
-    setLoadingKey(null);
+    try {
+      await onClear(department);
+    } finally {
+      setLoadingKey(null);
+    }
   };
 
-  if (departments.length === 0) {
-    return null;
-  }
+  if (!departments.length) return <EmptyLine text="עדיין לא הוגדרו מחלקות. מחלקה נקבעת בעריכת עובד." />;
 
   return (
-    <div className="rounded-xl border border-border bg-card/50 backdrop-blur-sm overflow-hidden">
-      <div className="px-5 py-4 border-b border-border">
-        <h3 className="text-base font-semibold text-foreground">ניהול מחלקות</h3>
-      </div>
-      <div className="p-4 flex flex-wrap gap-2">
-        {departments.map((dept) => (
-          <div
-            key={dept}
-            className="flex items-center gap-2 rounded-full border border-input bg-secondary/50 px-3 py-1"
-          >
-            <Badge variant="secondary" className="bg-muted text-foreground/80 border-input">{dept}</Badge>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => void handleClear(dept)}
-              disabled={loadingKey === dept}
-              className="text-muted-foreground hover:text-red-400 hover:bg-transparent"
-            >
-              {loadingKey === dept ? "מנקה..." : "הסר"}
-            </Button>
-          </div>
-        ))}
-      </div>
-    </div>
+    <ul className="divide-y rounded-lg border">
+      {departments.map((department) => (
+        <li key={department} className="flex min-h-11 items-center justify-between gap-3 px-3 text-[13px]">
+          <span>{department}</span>
+          <Button type="button" size="sm" variant="ghost" disabled={loadingKey === department} onClick={() => void handleClear(department)}>
+            {loadingKey === department ? "מסיר…" : "הסרת המחלקה"}
+          </Button>
+        </li>
+      ))}
+    </ul>
   );
 };
-
-

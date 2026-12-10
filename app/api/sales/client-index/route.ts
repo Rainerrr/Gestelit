@@ -1,6 +1,13 @@
 import { NextResponse } from "next/server";
 import { requireSalesScope } from "@/lib/auth/sales-session";
-import { fetchBinaClientIndex } from "@/lib/data/sales-log";
+import {
+  fetchSalesClientIndexCounts,
+  fetchSalesClientIndexList,
+  isSalesClientIndexBucket,
+  isSalesClientIndexView,
+  SALES_CLIENT_INDEX_SORTS,
+  type SalesClientIndexSort,
+} from "@/lib/data/sales-client-index";
 import {
   BinaClientValidationError,
   createPendingBinaClient,
@@ -9,18 +16,43 @@ import {
 
 export const dynamic = "force-dynamic";
 
+/**
+ * Customer list (spec §4.6). ?view=mine|dormant|all &bucket=attention|dormant|unknown|month &owner=<uuid> (managers)
+ * &search &sort=name|last_contact|invoiced &limit (30, max 200) &offset &counts=0
+ * Without `view`, the legacy `mine` flag decides (reps are always "mine"; mine=false lets a manager list everyone).
+ * Reps may list every customer; rows they do not own come back "limited" (no contact details, jobs or money).
+ */
 export async function GET(request: Request) {
   try {
     const user = await requireSalesScope("sales_personal_view");
     const url = new URL(request.url);
+    const params = url.searchParams;
     const canViewTeam = user.scopes.includes("sales_team_view");
-    const onlyMine = !canViewTeam || url.searchParams.get("mine") !== "false";
-    return NextResponse.json(await fetchBinaClientIndex({
-      search: url.searchParams.get("search"),
-      salesUserId: onlyMine ? user.id : undefined,
-      limit: Number(url.searchParams.get("limit") ?? 30),
-      offset: Number(url.searchParams.get("offset") ?? 0),
-    }));
+    const viewParam = params.get("view");
+    const bucketParam = params.get("bucket");
+    const sortParam = params.get("sort");
+    if ((viewParam && !isSalesClientIndexView(viewParam)) || (bucketParam && !isSalesClientIndexBucket(bucketParam))
+      || (sortParam && !(SALES_CLIENT_INDEX_SORTS as readonly string[]).includes(sortParam))) {
+      return NextResponse.json({ error: "SALES_CLIENT_INDEX_FILTER_INVALID" }, { status: 400 });
+    }
+    const view = viewParam && isSalesClientIndexView(viewParam)
+      ? viewParam
+      : canViewTeam && params.get("mine") === "false" ? "all" : "mine";
+    const viewer = { id: user.id, canViewTeam };
+    const ownerId = params.get("owner") || params.get("ownerId");
+    const [list, counts] = await Promise.all([
+      fetchSalesClientIndexList(viewer, {
+        view,
+        bucket: bucketParam && isSalesClientIndexBucket(bucketParam) ? bucketParam : null,
+        ownerId,
+        search: params.get("search"),
+        sort: sortParam as SalesClientIndexSort | null,
+        limit: Number(params.get("limit") ?? 30),
+        offset: Number(params.get("offset") ?? 0),
+      }),
+      params.get("counts") === "0" ? Promise.resolve(null) : fetchSalesClientIndexCounts(viewer, canViewTeam ? ownerId : null),
+    ]);
+    return NextResponse.json({ ...list, counts }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     if (error instanceof Error && error.message === "SALES_UNAUTHORIZED") {
       return NextResponse.json({ error: "SALES_UNAUTHORIZED" }, { status: 401 });
@@ -28,6 +60,10 @@ export async function GET(request: Request) {
     if (error instanceof Error && error.message === "SALES_FORBIDDEN") {
       return NextResponse.json({ error: "SALES_FORBIDDEN" }, { status: 403 });
     }
+    if (error instanceof Error && error.message === "SALES_CLIENT_INDEX_FILTER_INVALID") {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
+    console.error("CLIENT_INDEX_FAILED", error);
     return NextResponse.json({ error: "CLIENT_INDEX_FAILED" }, { status: 500 });
   }
 }
@@ -49,11 +85,13 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "SALES_FORBIDDEN" }, { status: 403 });
     }
     if (error instanceof BinaClientValidationError) {
-      const existingClient = "existingClient" in error
-        ? (error as BinaClientValidationError & { existingClient?: unknown }).existingClient
-        : undefined;
+      // CLIENT_ALREADY_EXISTS (409) and CLIENT_SIMILAR_EXISTS (400) name the existing customer and its owner.
       return NextResponse.json(
-        { error: error.code, existingClient },
+        {
+          error: error.code,
+          ...(error.existingClient ? { existingClient: error.existingClient } : {}),
+          ...(error.similarClients ? { similarClients: error.similarClients } : {}),
+        },
         { status: error.code === "CLIENT_ALREADY_EXISTS" ? 409 : 400 },
       );
     }

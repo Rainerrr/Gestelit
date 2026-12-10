@@ -1,22 +1,12 @@
-import { PortalGate } from "@/contexts/PortalContext";
 import type { Metadata } from "next";
-import { AdminProviders } from "./_components/admin-providers";
+import { AppShell } from "@/components/kit/shell/app-shell";
 
 export const metadata: Metadata = {
-  title: "ניהול | Gestelit Work Monitor",
-  description: "לוח בקרה לניהול רצפת הייצור",
+  title: "Gestelit",
+  description: "ניהול העסק: ייצור, מכירות, רכש ואנשים",
 };
 
-export default function AdminLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="fixed inset-0 overflow-auto bg-background overscroll-contain [-webkit-overflow-scrolling:touch] pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)]">
-      <PortalGate>
-        <AdminProviders>{children}</AdminProviders>
-      </PortalGate>
-    </div>
-  );
+/** Every /admin page renders inside the one portal shell (admin spec §5.1). */
+export default function AdminLayout({ children }: { children: React.ReactNode }) {
+  return <AppShell>{children}</AppShell>;
 }

@@ -31,7 +31,8 @@ type WorkerFormDialogProps = {
   worker?: Worker | null;
   departments: string[];
   onSubmit: (payload: Partial<Worker>) => Promise<void>;
-  trigger: ReactNode;
+  /** Optional: omit when the dialog is opened from a ⋯ menu or a URL param (controlled `open`). */
+  trigger?: ReactNode;
   loading?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -125,7 +126,7 @@ export const WorkerFormDialog = ({
 
   return (
     <Dialog open={controlledOpen} onOpenChange={handleDialogOpenChange}>
-      <DialogTrigger asChild>{trigger}</DialogTrigger>
+      {trigger ? <DialogTrigger asChild>{trigger}</DialogTrigger> : null}
       <DialogContent className="text-right border-border bg-card">
         <DialogHeader>
           <DialogTitle className="text-foreground">{dialogTitle}</DialogTitle>
@@ -135,7 +136,7 @@ export const WorkerFormDialog = ({
           {error && (
             <Alert
               variant="destructive"
-              className="border-red-500/30 bg-red-500/10 text-right text-sm text-red-400"
+              className="border-late/30 bg-late-tint text-right text-sm text-late"
             >
               <AlertDescription>{error}</AlertDescription>
             </Alert>
@@ -208,7 +209,7 @@ export const WorkerFormDialog = ({
                 onClick={() => setIsActive(true)}
                 className={`flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-md text-sm font-medium transition-all ${
                   isActive
-                    ? "bg-emerald-500 text-white shadow-sm"
+                    ? "bg-primary-tint text-primary ring-1 ring-inset ring-primary/50"
                     : "text-muted-foreground hover:text-foreground/80 hover:bg-muted"
                 }`}
               >
@@ -220,7 +221,7 @@ export const WorkerFormDialog = ({
                 onClick={() => setIsActive(false)}
                 className={`flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-md text-sm font-medium transition-all ${
                   !isActive
-                    ? "bg-muted text-white shadow-sm"
+                    ? "bg-primary-tint text-primary ring-1 ring-inset ring-primary/50"
                     : "text-muted-foreground hover:text-foreground/80 hover:bg-muted"
                 }`}
               >

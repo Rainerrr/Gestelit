@@ -95,6 +95,21 @@ export async function runSalesFollowUpReminders(input: { today?: string; salesUs
   const drafts = buildFollowUpNotifications((data ?? []) as FollowUpReminderSource[], today);
   const created = await insertSalesNotifications(drafts);
 
+  // A follow-up that is open again with the same date (undo of "טופל", or a resolving report undone) keeps its
+  // dedupe key, so the insert above skips it: reopen that reminder, or the bell's "באיחור" count falls behind the
+  // Today queue (both count open follow-ups dated before today).
+  const keys = drafts.map((draft) => draft.dedupe_key);
+  for (let start = 0; start < keys.length; start += 100) {
+    let reopen = supabase
+      .from("sales_notifications")
+      .update({ resolved_at: null })
+      .in("dedupe_key", keys.slice(start, start + 100))
+      .not("resolved_at", "is", null);
+    if (input.salesUserId) reopen = reopen.eq("sales_user_id", input.salesUserId);
+    const { error: reopenError } = await reopen;
+    if (reopenError) throw new Error("SALES_FOLLOW_UP_REMINDERS_FAILED");
+  }
+
   // Yesterday's "today" reminders are superseded by the overdue ones.
   let stale = supabase
     .from("sales_notifications")

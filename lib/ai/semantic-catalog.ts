@@ -70,7 +70,7 @@ export const AI_METRICS: AiMetricDefinition[] = [
     id: "sales_status",
     domain: "sales",
     labelHe: "מכירות וחשבוניות לקוח",
-    definitionHe: "חשבוניות לקוח, סכומים, לקוחות, אנשי מכירות ותאריכי פירעון.",
+    definitionHe: "חשבוניות לקוח, סכומים, לקוחות, אנשי מכירות ותאריכי פירעון. מצב תשלום וחוב פתוח הם הערכה לפי סימון 'שולם' בבינה; קבלות נרשמות בחשבשבת ואינן מסונכרנות.",
     sourceViews: ["mart_bina_sales_status"],
     grain: "customer_invoice",
     aliasesHe: ["מכירות", "חשבוניות לקוח", "לקוח", "סוכן"],

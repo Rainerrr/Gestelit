@@ -1,3 +1,5 @@
+import { NO_OWNER_LABEL } from "@/lib/sales/labels";
+
 /**
  * Where a customer's account manager comes from, for the "מנהל לקוח" line on the profile.
  * bina_master = the BINA client index; manual = assigned by hand (or by reconciliation);
@@ -32,5 +34,5 @@ export const CLIENT_OWNERSHIP_LABELS: Record<ClientOwnershipSource, string> = {
   bina_master: "מאינדקס הלקוחות",
   manual: "שיוך ידני",
   approved_local: "לקוח מקומי, משויך ליוצר",
-  missing: "לא משויך",
+  missing: NO_OWNER_LABEL,
 };
