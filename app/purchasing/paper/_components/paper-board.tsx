@@ -20,9 +20,9 @@ import { useUrlFilters } from "@/lib/sales/url-state";
 import { usePortal } from "@/contexts/PortalContext";
 import { date, int, money, qty, time, unitPrice } from "@/lib/format/display";
 import { xlsxFilename } from "@/lib/export/xlsx-filename";
-import { defaultPaperRange, type PaperAnalysis } from "@/lib/paper/summary";
+import { defaultPaperRange, paperNoTonsLines, type PaperAnalysis } from "@/lib/paper/summary";
 import { PAPER_ORIGIN_LABELS, originResolver, paperBoard, paperYearFigures, yearsBetween, type BoardRow, type PaperOrigin } from "@/lib/paper/board";
-import { paperWorkbookSpec } from "@/lib/paper/export";
+import { ASSUMED_CURRENCY_NOTE, SHEETS_TONS_NOTE, paperWorkbookSpec } from "@/lib/paper/export";
 import { isLaminationFamily, laminationBoard, laminationFamilies, laminationLines, laminationSupplierRows, laminationUnit, perUnitLabel, type LaminationRow } from "@/lib/paper/lamination";
 import type { ProcurementReport } from "@/lib/procurement/ledger";
 import type { SupplierRoleRow } from "@/lib/procurement/supplier-roles";
@@ -119,6 +119,10 @@ export function PaperBoard() {
   const before = thisYear !== undefined ? paperYearFigures(board, thisYear - 1) : null;
   const priceDelta = now?.pricePerTon != null && before?.pricePerTon ? ((now.pricePerTon - before.pricePerTon) / before.pricePerTon) * 100 : null;
   const missingUnit = paper.data?.coverage.missingUnitLines ?? 0;
+  // BINA keeps no unit on paper lines, so most tons come from sheets × size × grammage; only these have none.
+  const noTons = paperNoTonsLines(paper.data?.coverage);
+  const sheetTonsLines = paper.data?.coverage.tonsFromSheetsLines ?? 0;
+  const assumedCurrencyLines = paper.data?.coverage.currencyAssumedLines ?? 0;
   const noUnitHref = `/purchasing?${new URLSearchParams({ flag: "nounit", period: "custom", from: range.from, to: range.to })}`;
   const familyNoUnitHref = (name: string) => `/purchasing?${new URLSearchParams({ flag: "nounit", q: name, in: "item", period: "custom", from: range.from, to: range.to })}`;
 
@@ -135,7 +139,7 @@ export function PaperBoard() {
       ),
     },
     { key: "import", label: "יבוא מהטונאז׳", value: now?.importShare == null ? "—" : `${Math.round(now.importShare)}%`, href: filters.hrefFor({ origin: origin === "import" ? null : "import" }), active: origin === "import" },
-    { key: "nounit", label: "שורות ללא יחידה", value: int(missingUnit), tone: missingUnit > 0 ? "due" : "neutral", href: noUnitHref, title: "פתיחת השורות ברכש" },
+    { key: "nounit", label: "שורות בלי טון", value: int(noTons), tone: noTons > 0 ? "due" : "neutral", href: noUnitHref, title: "פתיחת השורות ללא יחידה ברכש (חלקן קיבלו טון מגודל הגיליון)" },
   ] : [];
 
   /* ---------- Pivot columns ---------- */
@@ -167,7 +171,7 @@ export function PaperBoard() {
     },
     {
       key: `p:${year}`, header: <span className="whitespace-nowrap">₪ לטון</span>, width: W.price, numeric: true,
-      cell: (row: BoardRow) => <Money value={row.cells[year]?.pricePerTon ?? null} reason="אין שורות בש״ח ביחידת טון או ק״ג" />,
+      cell: (row: BoardRow) => <Money value={row.cells[year]?.pricePerTon ?? null} reason="אין שורות בש״ח עם טון" />,
       value: (row: BoardRow) => row.cells[year]?.pricePerTon ?? null, sum: true, formatTotal: () => { const price = priceTotal(year); return price == null ? "—" : <Money value={price} />; },
     },
   ]);
@@ -175,8 +179,8 @@ export function PaperBoard() {
     {
       key: "family", header: "משפחה", width: W.family, truncate: false,
       cell: (row) => {
-        // §5.13: a family with lines but no ton unit says so on its own row, with the way to fix it.
-        const missing = years.reduce((sum, year) => sum + (row.cells[year]?.missingUnitLines ?? 0), 0);
+        // §5.13: a family with lines that have no tons says so on its own row, with the way to fix it.
+        const missing = years.reduce((sum, year) => sum + (row.cells[year]?.noTonsLines ?? 0), 0);
         return (
           <span className="block min-w-0 leading-tight">
             <span className="block max-w-[128px] truncate font-medium" title={row.family}>{row.family}</span>
@@ -266,9 +270,11 @@ export function PaperBoard() {
   // One footnote line; the rest sits behind its ⓘ and in the Excel "פרטים" sheet.
   const footnoteInfo = (
     <ul className="list-disc space-y-1 ps-4">
-      <li>טונות רק משורות ביחידת טון או ק״ג; ₪ לטון רק משורות בש״ח. * = טונות חלקיים (חלק מהשורות ללא יחידת טון).</li>
+      <li>{SHEETS_TONS_NOTE}: BINA לא שומר יחידה בשורות נייר, והכמות היא מספר הגיליונות; גודל ומשקל מקוד הפריט, אחרת משם הפריט.{sheetTonsLines ? <> (<bdi className="num">{int(sheetTonsLines)}</bdi> שורות)</> : null} שורה ביחידת טון או ק״ג נספרת לפי היחידה.</li>
+      <li>{ASSUMED_CURRENCY_NOTE}: כשאין מטבע בשורה ובכותרת החשבונית, השורה נספרת בש״ח (ברירת המחדל המקומית).{assumedCurrencyLines ? <> (<bdi className="num">{int(assumedCurrencyLines)}</bdi> שורות)</> : null} ₪ לטון רק משורות בש״ח. * = טונות חלקיים (בחלק מהשורות אין טון).</li>
       <li>למינציה: משפחה וגימור נגזרו משם הפריט (לא משם הספק), רק שורות בש״ח, כמות ומחיר ביחידה שבחשבונית ולא בטון. לא נכללת בסה״כ הטונות.{laminationTruncated ? " נטענו 2,000 השורות האחרונות בלבד." : ""}</li>
-      {missingUnit ? <li><Link className="text-primary hover:underline" href={noUnitHref}>{int(missingUnit)} שורות נייר ללא יחידה ›</Link></li> : null}
+      {noTons ? <li><bdi className="num">{int(noTons)}</bdi> שורות נייר בלי טון: אין יחידה, וגם לא גודל גיליון ומשקל בקוד או בשם הפריט.</li> : null}
+      {missingUnit ? <li><Link className="text-primary hover:underline" href={noUnitHref}>{int(missingUnit)} שורות נייר ללא יחידה ברכש ›</Link></li> : null}
       <li>זמן אספקה וצריכה: {NOT_SYNCED_R2}.</li>
     </ul>
   );
@@ -281,7 +287,7 @@ export function PaperBoard() {
         tabs={tabs}
         actions={[<AskChip key="ask" label="מחיר לטון: יבוא מול מקומי" prompt={`השוואת מחיר לטון נייר: יבוא מול מקומי, לפי משפחה ושנה, ${rangeText}.`} requires="get_paper_analysis" />]}
         exportSlot={exportSpec ? <ExportButton filename={xlsxFilename("נייר", { search: family || null, from: range.from, to: range.to })} sheets={exportSpec.sheets} details={{ ...exportSpec.details, title: exportSpec.details?.title ?? "נייר", generatedBy: user?.full_name || user?.email || null, freshness: paper.data?.latestSync ? `${date(paper.data.latestSync)} ${time(paper.data.latestSync)}` : exportSpec.details?.freshness ?? null }} /> : <ExportButton filename="נייר" sheets={[]} disabled />}
-        screen={{ screen: "paper", filters: { ...hebrewFilters, "טווח": rangeText }, counts: { rows: board.length + laminationRows.length, missingUnit, unconfirmed }, freshness: paper.data?.latestSync ?? undefined }}
+        screen={{ screen: "paper", filters: { ...hebrewFilters, "טווח": rangeText }, counts: { rows: board.length + laminationRows.length, missingUnit, noTons, unconfirmed }, freshness: paper.data?.latestSync ?? undefined }}
       />
       <FigureStrip items={figures} loading={paper.loading} ariaLabel="סיכום נייר" note={roles.error ? "מקור הספקים לא נטען" : undefined} />
       <Toolbar>
@@ -320,12 +326,12 @@ export function PaperBoard() {
         empty={<EmptyLine text={family ? `לא נרשמו רכישות "${family}" ב-${rangeText}.` : `לא נרשמו רכישות נייר ב-${rangeText}.`} action={period !== "5y" ? <Link className="text-primary hover:underline" href={filters.hrefFor({ period: "5y", from: null, to: null })}>5 שנים</Link> : undefined} />}
         mobileRow={(row) => {
           const cell = thisYear !== undefined ? row.cells[thisYear] : undefined;
-          const missing = years.reduce((sum, year) => sum + (row.cells[year]?.missingUnitLines ?? 0), 0);
+          const missing = years.reduce((sum, year) => sum + (row.cells[year]?.noTonsLines ?? 0), 0);
           return (
             <div className="min-w-0">
               <div className="flex items-baseline justify-between gap-3 text-[15px]"><span className="truncate">{row.family} · <span className="text-muted-foreground">{PAPER_ORIGIN_LABELS[row.origin]}</span></span><span className="num shrink-0">{cell?.tons != null ? `${qty(Math.round(cell.tons * 10) / 10)} טון` : "—"}</span></div>
               <div className="mt-0.5 truncate text-[13px] text-muted-foreground">{cell?.pricePerTon != null ? <><Money value={cell.pricePerTon} /> לטון</> : "—"}{row.suppliers[0] ? ` · ${row.suppliers[0].name}` : ""}</div>
-              {/* The same way to fix a family without a ton unit as the desktop cell (§5.13). */}
+              {/* The same way to fix a family without tons as the desktop cell (§5.13). */}
               {missing ? <Link href={familyNoUnitHref(row.family)} className="mt-0.5 block text-[13px] text-primary" onClick={(event) => event.stopPropagation()}>{noUnitText(missing)}</Link> : null}
             </div>
           );
@@ -363,9 +369,8 @@ export function PaperBoard() {
         </Section>
       ) : null}
       <Footnote info={footnoteInfo}>
-        {unconfirmed
-          ? <>הסיווג למשפחות לפי שם הפריט ממתין לאישור רכש (<bdi className="num">{int(unconfirmed)}</bdi> שורות).</>
-          : "טונות רק משורות ביחידת טון או ק״ג; ₪ לטון רק משורות בש״ח."}
+        {SHEETS_TONS_NOTE}. {ASSUMED_CURRENCY_NOTE}.
+        {unconfirmed ? <> הסיווג למשפחות ממתין לאישור רכש (<bdi className="num">{int(unconfirmed)}</bdi> שורות).</> : null}
       </Footnote>
       <Section title="פריטים שסווגו כנייר" count={paper.data?.items.length ?? null} collapsible>
         <DataTable
@@ -376,6 +381,7 @@ export function PaperBoard() {
             { key: "name", header: "פריט", cell: (item: PaperAnalysis["items"][number]) => <span className="block truncate">{item.item_name}</span> },
             { key: "type", header: "משפחה", width: 140, cell: (item: PaperAnalysis["items"][number]) => item.paper_type },
             { key: "gsm", header: "גרם", width: 64, numeric: true, cell: (item: PaperAnalysis["items"][number]) => <Num value={item.gsm} /> },
+            { key: "sheet", header: "גיליון (ס״מ)", width: 96, numeric: true, cell: (item: PaperAnalysis["items"][number]) => <SheetSizeCell item={item} /> },
             { key: "state", header: "סיווג", width: 112, cell: (item: PaperAnalysis["items"][number]) => <StatusMark text="ממתין לאישור" tone="due" normal={!item.needs_confirmation} /> },
           ]}
           rows={paper.data?.items ?? []}
@@ -390,18 +396,28 @@ export function PaperBoard() {
 function TonsCell({ row, year }: { row: BoardRow; year: number }) {
   const cell = row.cells[year];
   if (!cell) return <Dash reason="אין רכישות בשנה הזו" />;
-  if (cell.tons == null) return <Dash reason={cell.missingUnitLines ? `אין שורות ביחידת טון (${cell.missingUnitLines} ללא יחידה)` : "אין שורות ביחידת טון או ק״ג"} />;
+  if (cell.tons == null) return <Dash reason={`אין טון: אין יחידה, וגם לא גודל גיליון ומשקל (${int(cell.noTonsLines)} שורות)`} />;
+  const title = [
+    cell.sheetTonsLines ? `${SHEETS_TONS_NOTE} (${int(cell.sheetTonsLines)} שורות)` : null,
+    cell.partial ? `חלקי: ${int(cell.noTonsLines)} שורות בלי טון` : null,
+  ].filter(Boolean).join(" · ");
   return (
-    <span className="num" title={cell.partial ? "חלקי: חלק מהשורות ללא יחידת טון או ק״ג" : undefined}>
+    <span className="num" title={title || undefined}>
       {qty(Math.round(cell.tons * 10) / 10)}
       {cell.partial ? <span className="text-ink-3">*</span> : null}
     </span>
   );
 }
 
-/** "שורה אחת ללא יחידה ›" / "4 שורות ללא יחידה ›" (never "1 שורות"). */
+/** "שורה אחת בלי טון ›" / "4 שורות בלי טון ›" (never "1 שורות"). */
 function noUnitText(count: number) {
-  return count === 1 ? "שורה אחת ללא יחידה ›" : <><bdi className="num">{int(count)}</bdi> שורות ללא יחידה ›</>;
+  return count === 1 ? "שורה אחת בלי טון ›" : <><bdi className="num">{int(count)}</bdi> שורות בלי טון ›</>;
+}
+
+/** "64×90" (width × height in cm) when the size is known, else a dash with the reason. */
+function SheetSizeCell({ item }: { item: PaperAnalysis["items"][number] }) {
+  if (item.sheet_w_cm == null || item.sheet_h_cm == null) return <Dash reason="אין גודל גיליון בקוד או בשם הפריט" />;
+  return <bdi dir="ltr" className="num whitespace-nowrap">{Number(item.sheet_w_cm)}×{Number(item.sheet_h_cm)}</bdi>;
 }
 
 function OriginCell({ origin }: { origin: PaperOrigin }) {

@@ -45,6 +45,8 @@ const PROCUREMENT_LINE_TABLES = new Set<string>(["HeshSapakRashi", "HeshSapakNig
 async function refreshProcurementLines(supabase: ReturnType<typeof createServiceSupabase>) {
   const { data, error } = await supabase.rpc("refresh_procurement_invoice_lines");
   clearMemoryCache("bina:procurement");
+  // The refresh also adds new items to the paper catalog (tons from sheets), so the paper answers change too.
+  clearMemoryCache("bina:paper");
   if (error) {
     console.error("[bina-sync] refresh_procurement_invoice_lines failed", error.message);
     return { ok: false as const, error: error.message };

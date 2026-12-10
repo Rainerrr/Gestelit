@@ -1,7 +1,8 @@
 /**
  * נייר (admin spec §5.13, §6.4, R6): the family × origin × year pivot. Pure and client-safe.
- * Tons only from lines in tons or kg (the RPC converts); ₪ per ton only from ILS lines that have tons. A cell where
- * some lines could not be converted is marked partial. Currencies are never added together.
+ * Tons from lines in tons or kg, or from sheets × sheet size × grammage (the RPC converts and says which);
+ * ₪ per ton only from ILS lines that have tons (an empty BINA currency arrives as ILS). A cell where some lines
+ * have no tons is marked partial. Currencies are never added together.
  */
 import type { PaperRow } from "@/lib/paper/summary";
 import type { SupplierRoleRow } from "@/lib/procurement/supplier-roles";
@@ -24,13 +25,16 @@ export function originResolver(roles: Pick<SupplierRoleRow, "supplier_code" | "r
 export type BoardCell = {
   tons: number | null;
   pricePerTon: number | null;
-  /** Some lines in the cell had no ton/kg unit, so the tons are a lower bound. */
+  /** Some lines in the cell have no tons, so the tons are a lower bound. */
   partial: boolean;
   ilsAmount: number;
   /** Tons behind pricePerTon (ILS lines with tons). */
   pricedTons: number;
   lines: number;
-  missingUnitLines: number;
+  /** Lines without tons: no ton/kg unit and no sheet size or grammage. */
+  noTonsLines: number;
+  /** Lines whose tons were computed from sheets × sheet size × grammage. */
+  sheetTonsLines: number;
 };
 
 export type BoardRow = {
@@ -44,7 +48,7 @@ export type BoardRow = {
   ilsAmount: number;
 };
 
-const emptyCell = (): BoardCell => ({ tons: null, pricePerTon: null, partial: false, ilsAmount: 0, pricedTons: 0, lines: 0, missingUnitLines: 0 });
+const emptyCell = (): BoardCell => ({ tons: null, pricePerTon: null, partial: false, ilsAmount: 0, pricedTons: 0, lines: 0, noTonsLines: 0, sheetTonsLines: 0 });
 
 export function yearsBetween(from: string, to: string): number[] {
   const first = Number(from.slice(0, 4));
@@ -65,9 +69,12 @@ export function paperBoard(rows: PaperRow[], originOf: (code: number | null) => 
     };
     const cell = acc.row.cells[source.year] ?? emptyCell();
     cell.lines += source.line_count;
-    if (source.unit_missing) cell.missingUnitLines += source.line_count;
     if (source.tons != null) cell.tons = (cell.tons ?? 0) + source.tons;
-    else cell.partial = true;
+    else {
+      cell.partial = true;
+      cell.noTonsLines += source.line_count;
+    }
+    if (source.tons != null && source.tons_source === "sheets") cell.sheetTonsLines += source.line_count;
     if (source.currency === "ILS" && source.amount != null) {
       cell.ilsAmount += source.amount;
       acc.row.ilsAmount += source.amount;

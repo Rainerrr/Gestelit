@@ -1,0 +1,22 @@
+[
+  { "note": "Hadera invoice line: code wins", "code": "500.080.090.064", "name": "נע 64*90 80 קצר\r\n ", "gsm": 80, "w": 90, "h": 64, "source": "code" },
+  { "note": "same item on the goods receipt, no code", "code": "", "name": "נייר נ\"ע 64*90 משקל 80 כיוון קצר", "gsm": 80, "w": 64, "h": 90, "source": "name" },
+  { "note": "invoice name alone: gsm right after the size", "code": "", "name": "נע 64*90 80 קצר", "gsm": 80, "w": 64, "h": 90, "source": "name" },
+  { "note": "carton box: 3-D size is not a sheet", "code": "K.BSP33*22*31", "name": "קופסא קרטון מידות מספר 2 33*22*31", "gsm": null, "w": null, "h": null, "source": null },
+  { "note": "X separator and גר", "code": "P-1", "name": "כרומו מט 70X100 115 גר", "gsm": 115, "w": 70, "h": 100, "source": "name" },
+  { "note": "× separator and משקל", "code": "", "name": "כרומו מבריק 100×70 משקל 130", "gsm": 130, "w": 100, "h": 70, "source": "name" },
+  { "note": "spaced * and trailing gsm", "code": "", "name": "מונקן 64 * 90 115", "gsm": 115, "w": 64, "h": 90, "source": "name" },
+  { "note": "lower-case x, decimal comma, gsm suffix", "code": "", "name": "נייר 31,5x44,5 90gsm", "gsm": 90, "w": 31.5, "h": 44.5, "source": "name" },
+  { "note": "גרם before the size", "code": "", "name": "אופסט 90 גרם 70x100", "gsm": 90, "w": 70, "h": 100, "source": "name" },
+  { "note": "glued גר", "code": "", "name": "בריסטול 64X90 250גר", "gsm": 250, "w": 64, "h": 90, "source": "name" },
+  { "note": "reel: no sheet size", "code": "", "name": "נייר גליל אופסט 80 גר רוחב 70", "gsm": 80, "w": null, "h": null, "source": "name" },
+  { "note": "slash is not a size separator", "code": "", "name": "כרומו משי 70/100 115 גר", "gsm": 115, "w": null, "h": null, "source": "name" },
+  { "note": "package weight in kg is not grammage", "code": "", "name": "נייר צילום משקל 25 ק\"ג", "gsm": null, "w": null, "h": null, "source": null },
+  { "note": "out-of-bounds grammage and size", "code": "", "name": "קרטון 1000 גר 300*400", "gsm": null, "w": null, "h": null, "source": null },
+  { "note": "code with an out-of-bounds gsm falls back to the name", "code": "500.000.090.064", "name": "נע 64*90 80 קצר", "gsm": 80, "w": 90, "h": 64, "source": "code+name" },
+  { "note": "code size out of bounds, name size used", "code": "500.080.000.000", "name": "נע 70X100 80", "gsm": 80, "w": 70, "h": 100, "source": "code+name" },
+  { "note": "size followed by mm is not gsm", "code": "", "name": "פלטות CTP 74X105 03 מ\"מ", "gsm": null, "w": 74, "h": 105, "source": "name" },
+  { "note": "4-digit numbers are not sizes", "code": "", "name": "כרומו 1064*900", "gsm": null, "w": null, "h": null, "source": null },
+  { "note": "nothing to parse", "code": "", "name": "נייר דבק חום", "gsm": null, "w": null, "h": null, "source": null },
+  { "note": "null inputs", "code": null, "name": null, "gsm": null, "w": null, "h": null, "source": null }
+]

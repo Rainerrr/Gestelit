@@ -62,6 +62,8 @@ INSERT INTO public.bina_heshsapaknigrar (bina_id, data) VALUES
  ('qa-paper-l3', '{"KodSug":"990001","ShnatAvoda":"2025","KodSapak":"990001","KodParit":"QA-T1","TeorParit":"נייר דבק חום","Yehida":"יח","Kamut":"4","Mhir":"5","Sahacol":"20"}'),
  ('qa-paper-l4', '{"KodSug":"990001","ShnatAvoda":"2025","KodSapak":"990001","KodParit":"QA-S1","TeorParit":"ברגים","Yehida":"יח","Kamut":"4","Mhir":"5","Sahacol":"20"}'),
  ('qa-paper-l5', '{"KodSug":"990002","ShnatAvoda":"2026","KodSapak":"990002","KodParit":"QA-P1","TeorParit":"כרומו מט 115 גר 70/100","Yehida":"ק\"ג","Kamut":"1500","Mhir":"3.2","Sahacol":"4800"}');
+-- The paper analysis reads the stored lines (refreshed after each BINA sync, which also refreshes the paper catalog).
+SELECT public.refresh_procurement_invoice_lines();
 
 DO $test$ DECLARE r jsonb; added integer; BEGIN
   r := public.get_paper_analysis_v1('2025-01-01', '2026-12-31', 'כרומו מט');
@@ -74,7 +76,7 @@ DO $test$ DECLARE r jsonb; added integer; BEGIN
   r := public.get_paper_analysis_v1('2025-01-01', '2026-12-31', '');
   IF EXISTS (SELECT 1 FROM jsonb_array_elements(r->'rows') x WHERE x->>'paper_type' = 'לא נייר הדפסה') OR (r#>>'{coverage,paperLines}')::int <> 3 THEN RAISE EXCEPTION 'exclusion or non-paper leaked: %', r; END IF;
   added := public.refresh_paper_item_catalog();
-  IF added < 1 OR NOT (SELECT needs_confirmation AND gsm = 115 AND paper_type = 'כרומו מט' FROM public.paper_item_catalog WHERE item_code = 'QA-P1') THEN RAISE EXCEPTION 'catalog seed wrong'; END IF;
+  IF added <> 0 OR NOT (SELECT needs_confirmation AND gsm = 115 AND paper_type = 'כרומו מט' FROM public.paper_item_catalog WHERE item_code = 'QA-P1') THEN RAISE EXCEPTION 'catalog seed wrong'; END IF;
   UPDATE public.paper_item_catalog SET paper_type = 'כרומו מט מאושר', needs_confirmation = false, source = 'manual' WHERE item_code = 'QA-P1';
   PERFORM public.refresh_paper_item_catalog();
   IF (SELECT paper_type FROM public.paper_item_catalog WHERE item_code = 'QA-P1') <> 'כרומו מט מאושר' THEN RAISE EXCEPTION 'refresh overwrote a confirmed row'; END IF;
