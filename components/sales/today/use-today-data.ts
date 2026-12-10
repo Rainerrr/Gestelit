@@ -124,21 +124,48 @@ export function getMonthInvoiced(signal?: AbortSignal): Promise<MonthInvoiced> {
   return salesFetch<MonthInvoiced>(withQuery("/api/sales/kpi", { scope: "personal" }), { signal });
 }
 
+/* ---------- Resources (one key + loader each; shared by the hooks and the nav prefetch) ---------- */
+
+type Resource<T> = readonly [key: string, loader: (signal: AbortSignal) => Promise<T>];
+const resource = <T,>(key: string, loader: (signal: AbortSignal) => Promise<T>): Resource<T> => [key, loader] as const;
+
+export const TODAY = {
+  followUpsMine: resource("today:followups:mine", (signal) => listDueFollowUps({ signal })),
+  quotesMine: resource("today:quotes:mine", (signal) => listQuotes({}, signal)),
+  jobs: (scope: "mine" | "all") => resource(`today:jobs:${scope}`, (signal) => listJobs({ open: true, scope, limit: 200 }, signal)),
+  recentMine: resource("today:activity:mine:recent", (signal) => listActivities({ scope: "mine", pageSize: 5, summary: false }, signal)),
+  weekMine: resource("today:activity:mine:week", (signal) => listActivities({ scope: "mine", period: "week", pageSize: 1, summary: false }, signal)),
+  kpiPersonal: resource("today:kpi:personal", (signal) => getMonthInvoiced(signal)),
+  dormantAttention: resource("today:dormant:attention", (signal) => listDormant({ bucket: "attention", limit: 1 }, signal)),
+  // pageSize 200: if an older server answers without a summary, the counts come from today's rows.
+  teamToday: resource("today:activity:team:today", (signal) => listActivities({ scope: "team", period: "today", pageSize: 200 }, signal)),
+  teamRecent: resource("today:activity:team:recent", (signal) => listActivities({ scope: "team", pageSize: 5, summary: false }, signal)),
+  teamOverdue: resource("today:activity:team:overdue", (signal) => listActivities({ scope: "team", status: "follow_up", due: "late", pageSize: 1 }, signal)),
+  teamQuotes: resource("today:quotes:team", (signal) => listTeamQuotes(signal)),
+};
+
+/** What היום loads on open, per view (manager-today.tsx / rep-today.tsx), for the nav prefetch. */
+export function todayResources(isManager: boolean): Array<Resource<unknown>> {
+  return isManager
+    ? [TODAY.teamToday, TODAY.recentMine, TODAY.followUpsMine, TODAY.quotesMine, TODAY.teamQuotes, TODAY.teamOverdue, TODAY.jobs("all"), TODAY.teamRecent]
+    : [TODAY.followUpsMine, TODAY.quotesMine, TODAY.jobs("mine"), TODAY.recentMine, TODAY.weekMine, TODAY.kpiPersonal];
+}
+
 /* ---------- Hooks ---------- */
 
 /** The viewer's own overdue + due-today follow-ups. */
 export function useMyFollowUps() {
-  return useSalesResource("today:followups:mine", (signal) => listDueFollowUps({ signal }));
+  return useSalesResource(...TODAY.followUpsMine);
 }
 
 /** The viewer's own quotes (a manager without clientRef also gets only their own, contract §6). */
 export function useMyQuotes() {
-  return useSalesResource("today:quotes:mine", (signal) => listQuotes({}, signal));
+  return useSalesResource(...TODAY.quotesMine);
 }
 
 /** Open jobs, late or due today. Reps: own customers; managers: all customers. Newest 200 received (server order). */
 export function useLateJobs(scope: "mine" | "all") {
-  const resource = useSalesResource(`today:jobs:${scope}`, (signal) => listJobs({ open: true, scope, limit: 200 }, signal));
+  const resource = useSalesResource(...TODAY.jobs(scope));
   const rows = resource.data ? lateOrTodayJobs(resource.data.rows) : [];
   const lateCount = rows.filter((job) => job.due === "late").length;
   return { ...resource, rows, lateCount, truncated: resource.data?.truncated ?? false };
@@ -146,41 +173,40 @@ export function useLateJobs(scope: "mine" | "all") {
 
 /** My last 5 activities (also tells whether a manager logged anything recently). */
 export function useMyRecentActivity() {
-  return useSalesResource("today:activity:mine:recent", (signal) => listActivities({ scope: "mine", pageSize: 5, summary: false }, signal));
+  return useSalesResource(...TODAY.recentMine);
 }
 
 /** How many reports I logged in the last 7 days. */
 export function useMyWeekCount() {
-  return useSalesResource("today:activity:mine:week", (signal) => listActivities({ scope: "mine", period: "week", pageSize: 1, summary: false }, signal));
+  return useSalesResource(...TODAY.weekMine);
 }
 
 /** "חשבוניות החודש (הלקוחות שלך)". */
 export function useMonthInvoiced(enabled = true) {
-  return useSalesResource(enabled ? "today:kpi:personal" : null, (signal) => getMonthInvoiced(signal));
+  return useSalesResource(enabled ? TODAY.kpiPersonal[0] : null, TODAY.kpiPersonal[1]);
 }
 
 /** Count for the empty-queue link "{n} לקוחות בלי קשר מעל 3 חודשים". Loaded only when the queue is empty. */
 export function useAttentionCount(enabled: boolean) {
-  return useSalesResource(enabled ? "today:dormant:attention" : null, (signal) => listDormant({ bucket: "attention", limit: 1 }, signal));
+  return useSalesResource(enabled ? TODAY.dormantAttention[0] : null, TODAY.dormantAttention[1]);
 }
 
 /** Team today: server summary (byOutcome, byLogger) for "הצוות היום" and the per-rep one-liner. */
 export function useTeamToday() {
-  // pageSize 200: if an older server answers without a summary, the counts come from today's rows.
-  return useSalesResource("today:activity:team:today", (signal) => listActivities({ scope: "team", period: "today", pageSize: 200 }, signal));
+  return useSalesResource(...TODAY.teamToday);
 }
 
 /** "הפעילות האחרונה בצוות": the team's newest 5 activities. */
 export function useTeamRecentActivity() {
-  return useSalesResource("today:activity:team:recent", (signal) => listActivities({ scope: "team", pageSize: 5, summary: false }, signal));
+  return useSalesResource(...TODAY.teamRecent);
 }
 
 /** Overdue follow-ups per rep, counted with exactly the filter the "הצג" link opens (status=follow_up&due=overdue). */
 export function useTeamOverdue() {
-  return useSalesResource("today:activity:team:overdue", (signal) => listActivities({ scope: "team", status: "follow_up", due: "late", pageSize: 1 }, signal));
+  return useSalesResource(...TODAY.teamOverdue);
 }
 
 /** Every rep's stale quotes (managers). */
 export function useTeamQuotes() {
-  return useSalesResource("today:quotes:team", (signal) => listTeamQuotes(signal));
+  return useSalesResource(...TODAY.teamQuotes);
 }

@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef } from "react";
+import { useCached } from "@/lib/client-cache/use-cached";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 /**
@@ -21,39 +22,43 @@ export type JsonState<T> = {
 const errorText = (status: number) =>
   status === 403 ? "אין לך הרשאה לנתונים האלה." : status === 400 ? "הטווח שנבחר לא תקין." : "לא הצלחנו לטעון.";
 
-/** Fetch JSON with abort; keeps the last data while a new URL loads (refetch keeps old rows). */
+class HrLoadError extends Error {}
+
+async function loadHrJson<T>(url: string, signal: AbortSignal): Promise<T> {
+  const response = await fetch(url, { credentials: "include", cache: "no-store", signal });
+  if (response.status === 401) {
+    window.location.assign(`/sign-in?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+    throw new HrLoadError("לא הצלחנו לטעון.");
+  }
+  if (!response.ok) throw new HrLoadError(errorText(response.status));
+  return (await response.json()) as T;
+}
+
+/**
+ * Fetch JSON; keeps the last data while a new URL loads (refetch keeps old rows). A new `revision` (after a save)
+ * loads again. Cached (lib/client-cache): reopening a screen shows its last data at once and revalidates it.
+ */
 export function useJson<T>(url: string | null, revision = 0): JsonState<T> {
-  const [retryCount, setRetryCount] = useState(0);
-  const key = url ? `${url}#${revision}#${retryCount}` : null;
-  const [state, setState] = useState<{ key: string | null; data: T | null; error: string | null }>({ key: null, data: null, error: null });
-
+  const state = useCached<T>(url ? `hr:${url}` : null, (signal) => loadHrJson<T>(url!, signal));
+  const { revalidate } = state;
+  // A save bumps `revision`. The save itself already marked the shown data stale (lib/client-cache), which reloads
+  // it; this only covers a caller that bumps `revision` without writing.
+  const pendingRef = useRef(state.pending);
   useEffect(() => {
-    if (!url || !key) return;
-    const controller = new AbortController();
-    fetch(url, { credentials: "include", cache: "no-store", signal: controller.signal })
-      .then(async (response) => {
-        if (response.status === 401) {
-          window.location.assign(`/sign-in?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
-          return;
-        }
-        if (!response.ok) throw new Error(errorText(response.status));
-        const data = (await response.json()) as T;
-        setState({ key, data, error: null });
-      })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) return;
-        setState((prev) => ({ key, data: prev.data, error: error instanceof Error && error.message ? error.message : "לא הצלחנו לטעון." }));
-      });
-    return () => controller.abort();
-  }, [url, key]);
+    pendingRef.current = state.pending;
+  });
+  useEffect(() => {
+    if (revision === 0 || pendingRef.current) return;
+    void revalidate();
+  }, [revision, revalidate]);
 
-  const retry = useCallback(() => setRetryCount((n) => n + 1), []);
-  const pending = key !== null && state.key !== key;
+  const retry = useCallback(() => void revalidate(), [revalidate]);
+  const error = state.error !== undefined && !state.pending ? (state.error instanceof Error && state.error.message ? state.error.message : "לא הצלחנו לטעון.") : null;
   return {
-    data: state.data,
-    loading: pending && state.data === null,
-    refreshing: pending && state.data !== null,
-    error: state.key === key ? state.error : null,
+    data: state.data ?? null,
+    loading: state.loading,
+    refreshing: state.refreshing,
+    error,
     retry,
   };
 }

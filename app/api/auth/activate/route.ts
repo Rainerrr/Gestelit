@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
+import { invalidateAuthCache } from "@/lib/auth/auth-cache";
 import { assertSameOrigin } from "@/lib/auth/portal-session";
 import { hashSalesPassword } from "@/lib/auth/session-token";
 import { createServiceSupabase } from "@/lib/supabase/client";
@@ -36,6 +37,7 @@ export async function POST(request: Request) {
         new_password_hash: hashSalesPassword(body.password),
       },
     );
+    invalidateAuthCache();
     if (error)
       return NextResponse.json(
         { error: "INVITATION_INVALID" },

@@ -807,6 +807,35 @@ export const subscribeToActiveSessions = (
   };
 };
 
+/**
+ * The newest status event's note per session, in batches: one request per 150 sessions (PostgREST embeds the
+ * session's events newest first, limit 1) instead of one request per session (perf, Dec 2026: 2,000 sessions were
+ * 2,000 parallel HTTPS calls). A batch that fails falls back to the per-session read, so the notes never go missing.
+ */
+const LAST_NOTE_BATCH = 150;
+const fetchLastEventNotes = async (sessionIds: string[]): Promise<Map<string, string | null>> => {
+  const notes = new Map<string, string | null>();
+  const supabase = createServiceSupabase();
+  const batches: string[][] = [];
+  for (let index = 0; index < sessionIds.length; index += LAST_NOTE_BATCH) batches.push(sessionIds.slice(index, index + LAST_NOTE_BATCH));
+  await Promise.all(batches.map(async (batch) => {
+    const { data, error } = await supabase
+      .from("sessions")
+      .select("id, status_events(note, started_at)")
+      .in("id", batch)
+      .order("started_at", { referencedTable: "status_events", ascending: false })
+      .limit(1, { referencedTable: "status_events" });
+    if (error || !data) {
+      const fallback = await Promise.all(batch.map((id) => fetchLastEventNote(id)));
+      batch.forEach((id, index) => notes.set(id, fallback[index]));
+      return;
+    }
+    for (const row of data as Array<{ id: string; status_events: Array<{ note: string | null }> | null }>)
+      notes.set(row.id, row.status_events?.[0]?.note ?? null);
+  }));
+  return notes;
+};
+
 const fetchLastEventNote = async (sessionId: string): Promise<string | null> => {
   const supabase = createServiceSupabase();
   const { data, error } = await supabase
@@ -1119,7 +1148,8 @@ export const fetchRecentSessions = async (
   const windows = new Map<string, SessionWindow>(
     rows.map((row) => [row.id, { startTs: new Date(row.started_at).getTime(), endTs: new Date(row.ended_at ?? row.started_at).getTime() }]),
   );
-  const [stoppageMap, setupMap, productionMap, malfunctionCountMap, allDerivedTotals, jobItemCounts, jobItemNames] = await Promise.all([
+  // The last-event notes need only the ids too: they run in the same wave, batched (perf: one round trip less).
+  const [stoppageMap, setupMap, productionMap, malfunctionCountMap, allDerivedTotals, jobItemCounts, jobItemNames, notes] = await Promise.all([
     fetchStoppageTimeBySessionIds(sessionIds, windows),
     fetchSetupTimeBySessionIds(sessionIds, windows),
     fetchProductionTimeBySessionIds(sessionIds, windows),
@@ -1127,11 +1157,12 @@ export const fetchRecentSessions = async (
     fetchAllDerivedTotalsBySessionIds(sessionIds),
     fetchJobItemCountBySessionIds(sessionIds),
     fetchJobItemNamesBySessionIds(sessionIds),
+    fetchLastEventNotes(sessionIds),
   ]);
 
   const sessionsWithNotes = await Promise.all(
     rows.map(async (row) => {
-      const lastEventNote = await fetchLastEventNote(row.id);
+      const lastEventNote = notes.get(row.id) ?? null;
       const malfunctionCount = malfunctionCountMap.get(row.id) ?? 0;
       const totals = allDerivedTotals.get(row.id);
       const base = mapActiveSession(row, lastEventNote, malfunctionCount, 0, 0, totals);
@@ -1345,6 +1376,15 @@ type JobItemRow = {
 export async function fetchActiveJobsWithProgress(options: { includeWaiting?: boolean } = {}): Promise<LiveJobProgress[]> {
   const supabase = createServiceSupabase();
 
+  // The waiting jobs do not depend on the sessions: both reads start together (perf: one round trip less).
+  const waiting = options.includeWaiting
+    ? Promise.all([
+        fetchAllJobsWithStats(),
+        supabase.from("jobs").select("id,is_test").eq("is_test", true),
+      ])
+    : null;
+  waiting?.catch(() => undefined);
+
   // Step 1: Get all active sessions grouped by job_id
   const { data: activeSessions, error: sessionsError } = await supabase
     .from("sessions")
@@ -1392,11 +1432,8 @@ export async function fetchActiveJobsWithProgress(options: { includeWaiting?: bo
     }
   });
 
-  if (options.includeWaiting) {
-    const [allJobs, classifications] = await Promise.all([
-      fetchAllJobsWithStats(),
-      supabase.from("jobs").select("id,is_test").eq("is_test", true),
-    ]);
+  if (waiting) {
+    const [allJobs, classifications] = await waiting;
     if (classifications.error) throw new Error("OVERVIEW_CLASSIFICATION_FAILED");
     const testIds = new Set((classifications.data ?? []).map((row) => row.id));
     for (const entry of allJobs) entry.job.is_test = testIds.has(entry.job.id);
@@ -1411,6 +1448,16 @@ export async function fetchActiveJobsWithProgress(options: { includeWaiting?: bo
 
   // Step 3: For each job, fetch the first active job item with details
   const jobIds = Array.from(jobSessionMap.keys());
+
+  // Completed totals (terminal station only) are read beside the items, filtered by the same jobs through the
+  // job_items FK, instead of after them (perf: one round trip less). Same rows: active items of these jobs.
+  // (A query builder runs only when awaited: `.then` starts it now.)
+  const progressQuery = supabase
+    .from("job_item_progress")
+    .select("job_item_id, completed_good, completed_scrap, job_items!inner(job_id, is_active)")
+    .in("job_items.job_id", jobIds)
+    .eq("job_items.is_active", true)
+    .then((result) => result);
 
   // Post Phase 5: station_id, production_line_id, kind columns removed from job_items
   const { data: jobItemsData, error: itemsError } = await supabase
@@ -1439,10 +1486,7 @@ export async function fetchActiveJobsWithProgress(options: { includeWaiting?: bo
   const completedTotalsMap = new Map<string, { good: number; scrap: number }>();
 
   if (jobItemIds.length > 0) {
-    const { data: progressData, error: progressError } = await supabase
-      .from("job_item_progress")
-      .select("job_item_id, completed_good, completed_scrap")
-      .in("job_item_id", jobItemIds);
+    const { data: progressData, error: progressError } = await progressQuery;
 
     if (progressError) {
       console.error("[admin-dashboard] Failed to fetch job item progress", progressError);

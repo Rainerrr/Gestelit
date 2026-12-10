@@ -3,6 +3,8 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { salesFetch, SalesApiError } from "@/lib/sales/fetcher";
 import { ROLE_LINES } from "@/lib/sales/labels";
+import { noteSalesManager } from "@/lib/nav/prefetch-routes";
+import { onClientCacheClear } from "@/lib/client-cache/store";
 
 /** Shape of GET /api/sales/auth/session (contract §2). */
 export type SalesSessionUser = {
@@ -58,7 +60,10 @@ function load(force = false) {
   if (inFlight || (loaded && !force)) return;
   if (force) emit({ ...snapshot, loading: true });
   inFlight = salesFetch<{ user: SalesSessionUser }>("/api/sales/auth/session")
-    .then((data) => emit({ user: data.user, loading: false, error: null }))
+    .then((data) => {
+      emit({ user: data.user, loading: false, error: null });
+      noteSalesManager(Boolean(data.user?.scopes?.includes("sales_team_view")));
+    })
     .catch((error: unknown) => emit({
       user: snapshot.user,
       loading: false,
@@ -69,6 +74,18 @@ function load(force = false) {
       inFlight = null;
     });
 }
+
+// Sign-out or another user in this tab (lib/client-cache): forget the sales user too.
+onClientCacheClear(() => {
+  loaded = false;
+  inFlight = null;
+  emit({ user: null, loading: true, error: null });
+  // Screens still mounted ask again, now for the new user.
+  if (listeners.size) load();
+});
+
+/** Start the sales session request early (a /sales page opening, before the portal session check returns). */
+export const preloadSalesSession = () => load();
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener);

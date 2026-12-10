@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import type { BadgeSource } from "@/lib/nav/app-nav";
+import { getJsonShared } from "@/lib/client-cache/fetch-json";
+import { onClientCacheClear } from "@/lib/client-cache/store";
 import type { PortalRole } from "@/lib/auth/portal-policy";
 import { complaintCategoryLabels, isComplaintCategory } from "@/lib/complaints/rules";
 import { decorate, type AttendanceRow } from "@/app/admin/hr/attendance/_components/attendance-model";
@@ -29,11 +31,11 @@ export function registerNavBadgeSource(source: BadgeSource, loader: Loader) {
   listeners.forEach((listener) => listener());
 }
 
+// Shared GETs (lib/client-cache): the page asking for the same URL (reports, sync status, attendance, complaints)
+// makes one request with the badges; an answer up to 30 s old is reused when the shell remounts between areas.
 const getJson = async <T,>(url: string, signal: AbortSignal): Promise<T | null> => {
   try {
-    const response = await fetch(url, { credentials: "include", signal, cache: "no-store" });
-    if (!response.ok) return null;
-    return (await response.json()) as T;
+    return await getJsonShared<T>(url, { signal, maxAgeMs: 30_000 });
   } catch {
     return null;
   }
@@ -176,8 +178,16 @@ const POLL_MS = 60_000;
  * `sources` = the badge sources of the nav items this role sees. A registered source outside it is never loaded,
  * so a role never fetches an endpoint it may not read (e.g. purchasing and the sales unassigned-clients count).
  */
+/** The last badges per role (module scope): the shell remounts between /admin and /purchasing; numbers stay up. */
+const lastBadges = new Map<string, NavBadges>();
+onClientCacheClear(() => {
+  lastBadges.clear();
+  computedAlerts = null;
+});
+
 export function useNavBadges(role: PortalRole | null | undefined, options: { hr?: boolean; enabled?: boolean; sources?: readonly BadgeSource[] } = {}): NavBadges {
-  const [badges, setBadges] = useState<NavBadges>({});
+  const memoryKey = `${role ?? ""}|${options.hr ? 1 : 0}|${options.sources ? [...options.sources].sort().join(",") : ""}`;
+  const [badges, setBadges] = useState<NavBadges>(() => lastBadges.get(memoryKey) ?? {});
   const [version, setVersion] = useState(0);
   const enabled = options.enabled !== false && Boolean(role) && role !== "sales";
   const hr = Boolean(options.hr);
@@ -210,6 +220,7 @@ export function useNavBadges(role: PortalRole | null | undefined, options: { hr?
       if (signal.aborted) return;
       const next: NavBadges = { ...base };
       for (const [source, value] of extras) if (typeof value === "number") next[source] = value;
+      lastBadges.set(memoryKey, next);
       setBadges(next);
     };
     void run();
@@ -218,7 +229,7 @@ export function useNavBadges(role: PortalRole | null | undefined, options: { hr?
       clearInterval(timer);
       controller.abort();
     };
-  }, [enabled, role, hr, version, sourcesKey]);
+  }, [enabled, role, hr, version, sourcesKey, memoryKey]);
 
   return badges;
 }

@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import ExcelJS from "exceljs";
 import { requireSalesScope } from "@/lib/auth/sales-session";
 import { fetchTeamQuotes } from "@/lib/data/sales-quotes";
 import { salesErrorResponse } from "@/lib/sales/route-error";
@@ -16,6 +15,8 @@ export async function GET(request: Request) {
     if (new URL(request.url).searchParams.get("export") !== "xlsx")
       return NextResponse.json(data, { headers: { "Cache-Control": "no-store" } });
     if (!user.scopes.includes("sales_export")) return NextResponse.json({ error: "SALES_FORBIDDEN" }, { status: 403 });
+    // exceljs only for the export (not on every JSON read of this route).
+    const { default: ExcelJS } = await import("exceljs");
     const book = new ExcelJS.Workbook();
     const sheet = book.addWorksheet("הצעות ללא תגובה", { views: [{ rightToLeft: true }] });
     sheet.addRow(["נציג", "לקוח", "מספר הצעה", "תאריך שליחה", "ימים ללא תגובה", "סכום", "מטבע", "תיאור", "מצב"]);

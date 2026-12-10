@@ -1,4 +1,5 @@
 import { cachedFor } from "@/lib/server/memory-cache";
+import { BINA_CACHE_TTL_MS } from "@/lib/server/bina-cache";
 import {describeRowTimestamps} from "@/lib/ai/query/row-timestamps";
 import { createServiceSupabase } from "@/lib/supabase/client";
 import { compactDate } from "@/lib/calendar";
@@ -19,7 +20,7 @@ export async function fetchProcurementAnalysis(
   const supplierRole = parseSupplierRoleFilter(input.supplierRole);
   const search = (input.search ?? "").trim().slice(0, 150);
   // Shared by the admin screen and AI; no user-scoped sales data is cached here.
-  return cachedFor(`bina:procurement:${JSON.stringify([from, to, search, supplierCode ?? null, supplierRole ?? null])}`, 60_000, async () => {
+  return cachedFor(`bina:procurement:${JSON.stringify([from, to, search, supplierCode ?? null, supplierRole ?? null])}`, BINA_CACHE_TTL_MS, async () => {
     const run = async (searchText: string) => {
       const { data, error } = await createServiceSupabase().rpc("get_procurement_analysis", {
         date_from: from, date_to: to, search_text: searchText,
@@ -77,7 +78,7 @@ export async function fetchProcurementInvoiceLines(
   if (supplierCode !== undefined && (!Number.isInteger(supplierCode) || supplierCode <= 0)) throw Error("INVALID_SUPPLIER_CODE");
   const terms = [...new Set((input.searchTerms ?? []).map((term) => term.trim().slice(0, 150)).filter(Boolean))].slice(0, 20);
   const rowLimit = Math.min(Math.max(Math.trunc(input.rowLimit ?? PROCUREMENT_LINES_SCREEN_LIMIT), 1), PROCUREMENT_LINES_EXPORT_LIMIT);
-  return cachedFor(`bina:procurement-lines:${JSON.stringify([from, to, terms, supplierCode ?? null, rowLimit])}`, 60_000, async () => {
+  return cachedFor(`bina:procurement-lines:${JSON.stringify([from, to, terms, supplierCode ?? null, rowLimit])}`, BINA_CACHE_TTL_MS, async () => {
     const { data, error } = await createServiceSupabase().rpc("get_procurement_invoice_lines", {
       date_from: from, date_to: to, search_terms: terms.length ? terms : null,
       supplier_code: supplierCode === undefined ? null : String(supplierCode), row_limit: rowLimit,
@@ -137,7 +138,7 @@ export async function fetchProcurementDataCheck(input: { from?: string; to?: str
   const { from, to } = range;
   if (!validProcurementRange(from, to)) throw Error("INVALID_DATE_RANGE");
   const search = (input.search ?? "").trim().slice(0, 150);
-  return cachedFor(`bina:procurement-check:${JSON.stringify([from, to, search])}`, 60_000, async () => {
+  return cachedFor(`bina:procurement-check:${JSON.stringify([from, to, search])}`, BINA_CACHE_TTL_MS, async () => {
     const { data, error } = await createServiceSupabase().rpc("get_procurement_data_check", {
       date_from: from, date_to: to, search_text: search,
     }).abortSignal(AbortSignal.timeout(20000));

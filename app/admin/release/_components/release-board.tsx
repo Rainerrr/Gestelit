@@ -55,18 +55,32 @@ import { ReleaseSheet } from "./release-sheet";
 const PAGE = 200;
 const CAP = 1000;
 
+/** Page 1 gives the count; the other pages (up to CAP) are read in parallel, not one after another (perf). */
 async function fetchAllWorkOrders(params: { incoming?: boolean }, signal: { cancelled: boolean }) {
-  const rows: WorkOrderRow[] = [];
-  let total = Number.POSITIVE_INFINITY;
-  while (rows.length < Math.min(total, CAP)) {
-    const data = await fetchBinaWorkOrdersApi({ ...params, limit: PAGE, offset: rows.length }) as { rows?: WorkOrderRow[]; count?: number | null };
-    if (signal.cancelled) return null;
-    const page = data.rows ?? [];
-    rows.push(...page);
-    total = typeof data.count === "number" ? data.count : rows.length;
-    if (page.length < PAGE) break;
+  type Page = { rows?: WorkOrderRow[]; count?: number | null };
+  const page = (offset: number) => fetchBinaWorkOrdersApi({ ...params, limit: PAGE, offset }) as Promise<Page>;
+  const first = await page(0);
+  if (signal.cancelled) return null;
+  const rows: WorkOrderRow[] = [...(first.rows ?? [])];
+  let total = typeof first.count === "number" ? first.count : rows.length;
+  if (rows.length >= PAGE) {
+    if (typeof first.count === "number") {
+      const offsets: number[] = [];
+      for (let offset = PAGE; offset < Math.min(total, CAP); offset += PAGE) offsets.push(offset);
+      for (const next of await Promise.all(offsets.map(page))) rows.push(...(next.rows ?? []));
+      if (signal.cancelled) return null;
+    } else {
+      // No count: page on until a short page, as before.
+      while (rows.length < CAP) {
+        const next = (await page(rows.length)).rows ?? [];
+        if (signal.cancelled) return null;
+        rows.push(...next);
+        total = rows.length;
+        if (next.length < PAGE) break;
+      }
+    }
   }
-  return { rows, total: Number.isFinite(total) ? total : rows.length };
+  return { rows, total };
 }
 
 type ListState = { rows: ReleaseRow[] | null; total: number; error: string | null; loading: boolean };
@@ -133,21 +147,20 @@ export function ReleaseBoard() {
     const signal = { cancelled: false };
     setWaiting((current) => ({ ...current, loading: true, error: null }));
     setAll((current) => ({ ...current, loading: true, error: null }));
+    // Both lists load together (the full list used to wait for the waiting one).
     fetchAllWorkOrders({ incoming: true }, signal)
       .then((result) => {
         if (result) setWaiting({ rows: result.rows.map((row) => toReleaseRow(row, now)), total: result.total, error: null, loading: false });
       })
       .catch(() => {
         if (!signal.cancelled) setWaiting((current) => ({ ...current, error: "לא הצלחנו לטעון את הפק״עות מ-BINA.", loading: false }));
+      });
+    fetchAllWorkOrders({}, signal)
+      .then((result) => {
+        if (result) setAll({ rows: result.rows.map((row) => toReleaseRow(row, now)), total: result.total, error: null, loading: false });
       })
-      .finally(() => {
-        fetchAllWorkOrders({}, signal)
-          .then((result) => {
-            if (result) setAll({ rows: result.rows.map((row) => toReleaseRow(row, now)), total: result.total, error: null, loading: false });
-          })
-          .catch(() => {
-            if (!signal.cancelled) setAll((current) => ({ ...current, error: "לא הצלחנו לטעון את רשימת הפק״עות.", loading: false }));
-          });
+      .catch(() => {
+        if (!signal.cancelled) setAll((current) => ({ ...current, error: "לא הצלחנו לטעון את רשימת הפק״עות.", loading: false }));
       });
     return () => { signal.cancelled = true; };
   }, [hasAccess, reloadKey, now]);

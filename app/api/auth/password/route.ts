@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { invalidateAuthCache } from "@/lib/auth/auth-cache";
 import {
   getPortalSessionUser,
   assertSameOrigin,
@@ -49,6 +50,7 @@ export async function POST(request: Request) {
       .eq("session_version", user.session_version)
       .select("id")
       .single();
+    invalidateAuthCache(user.id);
     if (changed.error) throw changed.error;
     await checkSalesLoginRateLimit(request, user.email, "success");
     const response = NextResponse.json({ success: true });

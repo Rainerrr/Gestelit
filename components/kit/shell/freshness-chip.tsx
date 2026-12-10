@@ -5,6 +5,8 @@ import Link from "next/link";
 import { cn } from "@/lib/utils";
 import { freshness, time } from "@/lib/format/display";
 import { tokens } from "@/components/kit/tokens";
+import { getJsonShared } from "@/lib/client-cache/fetch-json";
+import { onClientCacheClear } from "@/lib/client-cache/store";
 
 /**
  * FreshnessChip (admin spec §1.7 / §5.1): "BINA · 20:52". Amber "BINA לפני 3 שע׳" after 2h, red after 6h,
@@ -13,17 +15,23 @@ import { tokens } from "@/components/kit/tokens";
 
 type SyncPayload = { summary?: { latest?: string | null } };
 
+/** Last answer (module scope): every chip, board and bell shows it at once; one shared GET refreshes it. */
+let lastLatest: string | null | undefined = undefined;
+onClientCacheClear(() => {
+  lastLatest = undefined;
+});
+
 export function useBinaFreshness(enabled = true) {
-  const [latest, setLatest] = useState<string | null | undefined>(undefined);
+  const [latest, setLatest] = useState<string | null | undefined>(() => (enabled ? lastLatest : undefined));
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
     const load = async () => {
       try {
-        const response = await fetch("/api/admin/bina/sync-status", { credentials: "include", cache: "no-store" });
-        if (!response.ok) return;
-        const data = (await response.json()) as SyncPayload;
-        if (!cancelled) setLatest(data.summary?.latest ?? null);
+        // Shared (lib/client-cache): the top bar, the page and the bell asking together make one request.
+        const data = await getJsonShared<SyncPayload>("/api/admin/bina/sync-status", { maxAgeMs: 60_000 });
+        lastLatest = data.summary?.latest ?? null;
+        if (!cancelled) setLatest(lastLatest);
       } catch {
         // The chip just stays hidden.
       }

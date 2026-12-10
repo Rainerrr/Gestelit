@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { requireSalesScope } from "@/lib/auth/sales-session";
 import { isTableExportId } from "@/lib/ai/tables/store";
 import { buildTableDownload } from "@/lib/ai/tables/download";
-import { xlsxResponse } from "@/lib/export/xlsx";
+import { xlsxResponse } from "@/lib/export/xlsx-response";
 
 export const dynamic = "force-dynamic";
 
