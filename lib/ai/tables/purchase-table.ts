@@ -518,6 +518,14 @@ const FOLLOWUPS: Record<PurchaseTablePreset, string[]> = {
 };
 
 /** The chat artifact: preview of the grouped table when grouped, otherwise of the lines. Totals over ALL lines. */
+/** Every row behind the artifact (not only its 50-row preview), for a chart drawn from this table (render_chart). */
+export function purchaseTableChartRows(result: PurchaseTableResult): { columns: AiTableColumn[]; rows: Array<Record<string, AiTableCell>> } {
+  const groupBy = result.spec.group_by;
+  const columns = result.annual ? ANNUAL_COLUMNS : result.grouped && groupBy && groupBy !== "family_year" ? groupColumns(GROUP_KEYS[groupBy]) : purchaseLineColumns(result.spec);
+  const rows = result.annual ? result.annual.map(annualRowValues) : result.grouped ?? lineRows(result);
+  return { columns, rows: rows as Array<Record<string, AiTableCell>> };
+}
+
 export function purchaseTableArtifact(result: PurchaseTableResult, saved: { id: string }, downloadBase = "/api/admin/ai/tables"): AiTableArtifact {
   const currency = currencyOf(result);
   const unit = unitOf(result);

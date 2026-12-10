@@ -23,6 +23,13 @@ export function ExcelMark({ className }: { className?: string }) {
   );
 }
 
+/** "שיחות לפי נציג 4–10.12.2026.xlsx": the dates and ".xlsx" in one LTR isolate, so they never split or flip. */
+function FileName({ name }: { name: string }) {
+  const match = /^(.*?)\s*([\d.–-]+(?:\s*[\d.–-]+)*\.xlsx)$/.exec(name);
+  if (!match) return <bdi>{name}</bdi>;
+  return <>{match[1]} <bdi dir="ltr" className="whitespace-nowrap">{match[2]}</bdi></>;
+}
+
 type State = { status: "idle" | "downloading" | "done" | "error"; progress: number | null; savedAs?: string };
 
 /** The server's file name from Content-Disposition (filename* first: it carries the Hebrew). */
@@ -118,8 +125,8 @@ export function ExportCard({ href, filename, rows, columns, note, className, com
     <div className={cn("relative flex items-center gap-3 overflow-hidden rounded-md border bg-sunken/60 px-3 py-2", className)} data-export-card>
       <ExcelMark />
       <div className="min-w-0 flex-1">
-        <p className="truncate text-[13px] font-medium" title={shownName}><bdi>{shownName}</bdi></p>
-        <p className="num truncate text-[12px] text-muted-foreground">
+        <p className="line-clamp-2 break-words text-[13px] font-medium leading-5" title={shownName}><FileName name={shownName} /></p>
+        <p className="num text-[12px] leading-4 text-muted-foreground">
           {size}
           {note ? <> · {note}</> : null}
         </p>

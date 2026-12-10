@@ -72,7 +72,7 @@ export function ChartArtifactView({ chart, table, question, className }: { chart
 /** While a chart or table is being built: the card's shape, quietly shimmering (no layout jump when it lands). */
 export function ArtifactSkeleton({ kind }: { kind: "chart" | "table" }) {
   return (
-    <div aria-hidden className="overflow-hidden rounded-lg border bg-card p-3 animate-in fade-in-0 duration-200 motion-reduce:animate-none">
+    <div aria-hidden data-artifact-skeleton={kind} className="overflow-hidden rounded-lg border bg-card p-3 animate-in fade-in-0 duration-200 motion-reduce:animate-none">
       <div className="mb-3 h-3 w-2/5 rounded bg-sunken" />
       {kind === "chart" ? (
         <div className="flex h-28 items-end gap-2" dir="ltr">

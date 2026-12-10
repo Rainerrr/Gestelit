@@ -33,6 +33,7 @@ export const renderChartInput = z.object({
   time_bucket: z.enum(BUCKETS).nullish(),
   top: z.number().int().min(1).max(30).nullish(),
   x_label: z.string().trim().max(L.labelChars).nullish(),
+  y_label: z.string().trim().max(L.labelChars).nullish(),
   categories: z.array(z.string().trim().max(L.labelChars)).max(L.points).nullish(),
   series: z.array(z.object({ label: z.string().trim().min(1).max(L.labelChars), values: z.array(z.number().finite().nullable()).max(L.points) })).max(L.series).nullish(),
   kpis: z.array(z.object({
@@ -75,6 +76,7 @@ export const renderChartToolDefinition = {
       time_bucket: { type: ["string", "null"], enum: [...BUCKETS, null] },
       top: { type: ["integer", "null"], description: "bar_list / donut: keep the N largest, the rest become אחר" },
       x_label: { type: ["string", "null"] },
+      y_label: { type: ["string", "null"], description: "What the measure is, in Hebrew (שיחות, סכום, עבודות), when the column name is generic" },
       categories: { type: ["array", "null"], items: { type: "string" } },
       series: { type: ["array", "null"], items: { type: "object", properties: { label: { type: "string" }, values: { type: "array", items: { type: ["number", "null"] } } }, required: ["label", "values"] } },
       kpis: {
@@ -190,12 +192,31 @@ const toNumber = (value: AiTableCell): number | null => {
   return Number.isFinite(n) ? n : null;
 };
 
+/** Columns of raw query rows (no table of their own): numbers, dates, currency codes, the rest text. */
+export function inferChartColumns(rows: Array<Record<string, AiTableCell>>): AiTableColumn[] {
+  const keys = Array.from(new Set(rows.slice(0, 50).flatMap((row) => Object.keys(row)))).slice(0, 12);
+  return keys.map((key) => {
+    const values = rows.map((row) => row[key]).filter((value) => value !== null && value !== undefined && value !== "");
+    const numeric = values.length > 0 && values.every((value) => typeof value === "number");
+    const measure = /^m\d$/.test(key);
+    const label = measure ? "ספירה" : key === "currency" ? "מטבע" : key;
+    if (numeric) return { key, label, type: values.every((value) => Number.isInteger(value)) ? "integer" : "decimal", sum: true };
+    if (values.length && values.every((value) => typeof value === "string" && ISO_DAY.test(value))) return { key, label, type: "date" };
+    return { key, label, type: "text" };
+  });
+}
+
 /* ---------- Time buckets ---------- */
 
 const HE_MONTHS = ["ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי", "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר"];
 
 /** A sortable key and the Hebrew label of a date's bucket. */
-export function bucketOf(iso: string, bucket: (typeof BUCKETS)[number]): { key: string; label: string } | null {
+const jerusalemDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jerusalem", year: "numeric", month: "2-digit", day: "2-digit" });
+
+export function bucketOf(raw: string, bucket: (typeof BUCKETS)[number]): { key: string; label: string } | null {
+  // A timestamp counts on its Israeli calendar day (23:30 UTC on the 9th is the 10th in Jerusalem).
+  const timed = /T\d{2}:\d{2}/.test(raw) && Number.isFinite(Date.parse(raw));
+  const iso = timed ? jerusalemDay.format(new Date(raw)) : raw;
   const match = ISO_DAY.exec(iso);
   if (!match) return null;
   const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
@@ -393,7 +414,7 @@ function fromTable(input: RenderChartInput, source: ChartSource): ChartResult {
     };
     return {
       ok: true,
-      chart: { type: "pivot", title: input.title, xLabel, xType: dated ? "time" : "category", unit, ...(chartCurrency ? { currency: chartCurrency } : {}), series: [], points: [], pivot, sourceTableId: source.id, sourceTitle: source.title, note: [...notes, source.partial ? "מבוסס על השורות שנקראו לטבלה." : null].filter(Boolean).join(" ") || null, rows: pivot.rows.length, columns: pivot.cols.length + 1, summable: additive },
+      chart: { type: "pivot", title: input.title, xLabel, xType: dated ? "time" : "category", unit, ...(chartCurrency ? { currency: chartCurrency } : {}), series: [], points: [], pivot, sourceTableId: source.id, sourceTitle: source.title, note: [...notes, source.partial ? "הטבלה שממנה נבנה הגרף מוגבלת במספר שורות." : null].filter(Boolean).join(" ") || null, rows: pivot.rows.length, columns: pivot.cols.length + 1, summable: additive },
     };
   }
 
@@ -418,7 +439,7 @@ function fromTable(input: RenderChartInput, source: ChartSource): ChartResult {
     valueOf = (row) => (ys[0] ? toNumber(row[ys[0].key]) : null);
     if (ranked.length > keep.length) notes.push(`${keep.length} הסדרות הגדולות; השאר ב"אחר".`);
   } else {
-    series = (ys.length ? ys : [null]).map((column, index) => ({ key: `s${index}`, label: column ? column.label : "מספר שורות", ...(column?.currency ? { currency: column.currency } : {}) }));
+    series = (ys.length ? ys : [null]).map((column, index) => ({ key: `s${index}`, label: (ys.length <= 1 && input.y_label) || (column ? column.label : "מספר שורות"), ...(column?.currency ? { currency: column.currency } : {}) }));
     seriesOf = () => "s0";
     valueOf = (row) => (ys[0] ? toNumber(row[ys[0].key]) : null);
   }
@@ -456,7 +477,7 @@ function fromTable(input: RenderChartInput, source: ChartSource): ChartResult {
     notes.push(`${L.points} התקופות האחרונות מתוך ${points.length}.`);
     points = points.slice(-L.points);
   }
-  if (source.partial) notes.push("מבוסס על השורות שנקראו לטבלה.");
+  if (source.partial) notes.push("הטבלה שממנה נבנה הגרף מוגבלת במספר שורות; ייתכן שחסרות תקופות.");
 
   return {
     ok: true,

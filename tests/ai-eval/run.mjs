@@ -61,6 +61,9 @@ const casesFile = arg("--cases");
 const outDir = arg("--out");
 const concurrency = Math.max(1, Number(arg("--concurrency", "6")) || 6);
 const keepMemory = argv.includes("--keep-memory");
+// --dev-stack: a worktree's own dev server (http://127.0.0.1:31xx) and its local DB (LOCALSTACK_DB=gestelit_*), for
+// running a few cases against work in progress. Still local-only, still the Claude bridge, no paid API.
+const devStack = argv.includes("--dev-stack");
 const BASE = (arg("--base", "http://127.0.0.1:3100") || "").replace(/\/+$/, "");
 const envFile = path.resolve(arg("--env", path.join(REPO, ".env.test")));
 const bridgeLog = path.resolve(arg("--bridge-log", BRIDGE_LOG_DEFAULT));
@@ -111,7 +114,7 @@ function parseEnv(file) {
   return env;
 }
 function assertLocal() {
-  if (BASE !== "http://127.0.0.1:3100") die(`refusing: base URL must be http://127.0.0.1:3100 (got ${BASE})`);
+  if (devStack ? !/^http:\/\/127\.0\.0\.1:31\d\d$/.test(BASE) : BASE !== "http://127.0.0.1:3100") die(`refusing: base URL must be http://127.0.0.1:3100${devStack ? " or 127.0.0.1:31xx" : ""} (got ${BASE})`);
   const env = parseEnv(envFile);
   const raw = fs.readFileSync(envFile, "utf8");
   for (const marker of PROD_MARKERS) if (marker.test(raw)) die(`refusing: ${envFile} mentions a production/remote host (${marker})`);
@@ -125,8 +128,8 @@ function assertLocal() {
   if (!["127.0.0.1", "localhost"].includes(host(env.NEXT_PUBLIC_SUPABASE_URL))) die("refusing: NEXT_PUBLIC_SUPABASE_URL in .env.test is not the local stack");
   if (env.SUPABASE_URL && !["127.0.0.1", "localhost"].includes(host(env.SUPABASE_URL))) die("refusing: SUPABASE_URL in .env.test is not local");
   if (!/^http:\/\/127\.0\.0\.1:8798\/v1\/?$/.test(env.OPENAI_BASE_URL ?? "")) die("refusing: OPENAI_BASE_URL must be the local Claude bridge http://127.0.0.1:8798/v1 (no paid API)");
-  if (env.LOCALSTACK_DB !== "gestelit_eval") die("refusing: LOCALSTACK_DB must be gestelit_eval");
-  if ((env.VISUAL_BASE_URL ?? BASE) !== BASE) die("refusing: VISUAL_BASE_URL in .env.test is not http://127.0.0.1:3100");
+  if (devStack ? !/^gestelit_[a-z0-9_]+$/.test(env.LOCALSTACK_DB ?? "") : env.LOCALSTACK_DB !== "gestelit_eval") die("refusing: LOCALSTACK_DB must be gestelit_eval (or a local gestelit_* DB with --dev-stack)");
+  if (!devStack && (env.VISUAL_BASE_URL ?? BASE) !== BASE) die("refusing: VISUAL_BASE_URL in .env.test is not http://127.0.0.1:3100");
   if (/^(1|true)$/i.test(env.WHATSAPP_ENABLED ?? "")) die("refusing: WHATSAPP_ENABLED is on in .env.test (outbound sends possible)");
   return env;
 }
@@ -134,7 +137,7 @@ const ENV = assertLocal();
 
 // ------------------------------------------------------------------ local DB (docker psql)
 const PSQL = ["--context", "colima", "exec", "-i", "-e", "PGPASSWORD=postgres"];
-const PSQL_TAIL = ["gestelit-migcheck-db", "psql", "-U", "supabase_admin", "-h", "localhost", "-d", "gestelit_eval", "-X", "-q", "-At", "-v", "ON_ERROR_STOP=1", "-f", "-"];
+const PSQL_TAIL = ["gestelit-migcheck-db", "psql", "-U", "supabase_admin", "-h", "localhost", "-d", devStack ? ENV.LOCALSTACK_DB : "gestelit_eval", "-X", "-q", "-At", "-v", "ON_ERROR_STOP=1", "-f", "-"];
 function psql(sql, { readOnly = true } = {}) {
   const extra = readOnly ? ["-e", "PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=15000"] : ["-e", "PGOPTIONS=-c statement_timeout=15000"];
   return execFileSync("docker", [...PSQL, ...extra, ...PSQL_TAIL], { input: sql, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeout: 60000 });
@@ -334,6 +337,33 @@ function hygiene(answer, opts) {
   if (!skip.has("hebrew")) results.push({ check: "hygiene:hebrew", pass: /[֐-׿]{3,}/.test(answer) });
   return results;
 }
+/** Words of prose the user reads: headline + notes (admin), else the answer text (sales). */
+const proseWords = (json, answer) => {
+  const text = json?.headline ? [json.headline, ...(json.notes ?? [])].join(" ") : answer;
+  return text.split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).length;
+};
+/** Visual and brevity checks (owner feedback 10 Dec 2026): charts drawn, artifacts attached, prose kept short. */
+function visualChecks(checks = {}, json) {
+  const results = [];
+  const charts = Array.isArray(json?.charts) ? json.charts : [];
+  const tables = Array.isArray(json?.tables) ? json.tables : [];
+  if (typeof checks.charts_min === "number") results.push({ check: `charts_min ${checks.charts_min}`, pass: charts.length >= checks.charts_min, detail: charts.map((c) => c.type).join(",") });
+  if (checks.chart_types_any?.length) results.push({ check: `chart_types_any ${checks.chart_types_any.join("|")}`, pass: charts.some((c) => checks.chart_types_any.includes(c.type)), detail: charts.map((c) => c.type).join(",") });
+  if (typeof checks.artifacts_min === "number") results.push({ check: `artifacts_min ${checks.artifacts_min}`, pass: charts.length + tables.length >= checks.artifacts_min, detail: `${charts.length} charts, ${tables.length} tables` });
+  if (checks.artifacts_downloadable) {
+    const bad = [...charts, ...tables].filter((a) => typeof a.downloadUrl !== "string" || !/\/ai\/tables\/[0-9a-f-]{36}\?format=xlsx$/.test(a.downloadUrl));
+    results.push({ check: "artifacts_downloadable", pass: bad.length === 0 && charts.length + tables.length > 0, detail: bad.map((a) => a.title).join(",") || undefined });
+  }
+  if (typeof checks.prose_words_max === "number") {
+    const words = proseWords(json, typeof json?.answer === "string" ? json.answer : "");
+    results.push({ check: `prose_words_max ${checks.prose_words_max}`, pass: words <= checks.prose_words_max, detail: words });
+  }
+  if (checks.chart_points_numeric) {
+    const bad = charts.filter((c) => !(c.points ?? []).every((p) => p.values.every((v) => v === null || Number.isFinite(v))));
+    results.push({ check: "chart_points_numeric", pass: bad.length === 0, detail: bad.map((c) => c.title).join(",") || undefined });
+  }
+  return results;
+}
 function turnChecks(checks = {}, answer, status, toolCalls) {
   const results = [];
   const expectStatus = checks.status ?? 200;
@@ -430,7 +460,7 @@ async function runCase(c) {
       if (api === "sales" && answer) conv.history.push({ role: "user", content: turn.text }, { role: "assistant", content: answer });
       const bridge = attribute(turn.text, api, t0, t1);
       const toolCalls = bridge.matched ? bridge.toolCalls : (response.json?.toolCalls ?? []).map((t) => ({ name: t.name, args: null, fromResponse: true }));
-      const checks = [...turnChecks(turn.checks, answer, response.status, toolCalls), ...(response.status === 200 ? hygiene(answer, turn.hygiene) : [])];
+      const checks = [...turnChecks(turn.checks, answer, response.status, toolCalls), ...visualChecks(turn.checks, response.json), ...(response.status === 200 ? hygiene(answer, turn.hygiene) : [])];
       result.turns.push({
         index,
         role,

@@ -32,7 +32,7 @@ import {
 } from "@/lib/data/bina";
 import { fetchAvailableMetrics } from "@/lib/ai/semantic-catalog";
 import { aiToolExtensions, findAiToolExtension, type AiToolContext } from "@/lib/ai/tools/registry";
-import type { AiTableArtifact } from "@/lib/ai/tables/types";
+import type { AiTableArtifact, AiTableCell, AiTableColumn } from "@/lib/ai/tables/types";
 import { PROCUREMENT_GRAIN_LABELS } from "@/lib/ai/tools/procurement-tools";
 import type { SupplierRole } from "@/lib/procurement/supplier-roles";
 import { sanitizeToolText } from "@/lib/ai/safety";
@@ -52,6 +52,8 @@ export type AiToolResult = {
   table?: AiTableArtifact;
   /** The built rows behind `table`, kept server-side so the orchestrator can merge two calls into one table. */
   attached?: AttachedTable;
+  /** Every row behind `table` when the tool builds its own (purchase tables): a chart reads these, never the model. */
+  chartRows?: { columns: AiTableColumn[]; rows: Array<Record<string, AiTableCell>> };
 };
 
 export type AiToolCitation = {

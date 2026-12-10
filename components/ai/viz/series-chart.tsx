@@ -36,6 +36,10 @@ export function niceTicks(min: number, max: number, integers: boolean): number[]
 
 type Row = { x: string } & Record<string, number | string | null>;
 
+const CURRENCY_CAPTIONS: Record<string, string> = { ILS: "₪ (שקלים)", USD: "$ (דולרים)", EUR: "€ (אירו)", GBP: "£" };
+/** null = several currencies (each series names its own). */
+const currencyCaption = (currency: string | null | undefined) => (currency === null ? "לפי מטבע" : CURRENCY_CAPTIONS[(currency ?? "ILS").toUpperCase()] ?? currency);
+
 export function SeriesChart({ chart, height = 180 }: { chart: AiChartArtifact; height?: number }) {
   const reduced = useReducedMotion();
   const time = chart.xType === "time";
@@ -46,9 +50,17 @@ export function SeriesChart({ chart, height = 180 }: { chart: AiChartArtifact; h
   const values = chart.points.flatMap((point) => (stacked ? [point.values.reduce<number>((sum, value) => sum + (value ?? 0), 0)] : point.values)).filter((value): value is number => typeof value === "number");
   const ticks = niceTicks(Math.min(0, ...values), Math.max(0, ...values), chart.unit === "count" && values.every(Number.isInteger));
   const currencyOf = (key: string) => chart.series.find((series) => series.key === key)?.currency ?? chart.currency ?? "ILS";
-  const tick = (value: number) => formatChartValue(value, chart.unit, chart.series[0]?.currency ?? chart.currency, { compact: true });
+  // Ticks carry no currency sign (it is in the caption above the plot), so "80 אלף" never wraps on a narrow panel.
+  const tick = (value: number) => formatChartValue(value, chart.unit === "money" ? "number" : chart.unit, undefined, { compact: true });
+  const unitCaption = chart.unit === "money" ? currencyCaption(chart.series.length > 1 && chart.series.some((series) => series.currency) ? null : chart.series[0]?.currency ?? chart.currency) : chart.unit === "percent" ? "%" : chart.unit === "hours" ? "שעות" : null;
   const animation = { isAnimationActive: !reduced, animationDuration: 250, animationEasing: "ease-out" as const };
-  const yAxis = <YAxis ticks={ticks} domain={[ticks[0], ticks[ticks.length - 1]]} tickFormatter={tick} tickLine={false} axisLine={false} tick={AXIS} width={64} orientation={time ? "left" : "right"} />;
+  // A custom tick: one line, never wrapped by the axis width.
+  const yTick = (props: { x?: number | string; y?: number | string; payload?: { value?: number } }) => (
+    <text x={Number(props.x)} y={Number(props.y)} dy={4} textAnchor={time ? "end" : "start"} fontSize={11} fill="hsl(var(--muted-foreground))" style={{ fontVariantNumeric: "tabular-nums" }}>
+      {tick(Number(props.payload?.value ?? 0))}
+    </text>
+  );
+  const yAxis = <YAxis ticks={ticks} domain={[ticks[0], ticks[ticks.length - 1]]} tickLine={false} axisLine={false} tick={yTick} width={64} orientation={time ? "left" : "right"} />;
   const xAxis = (
     <XAxis
       dataKey="x"
@@ -88,7 +100,8 @@ export function SeriesChart({ chart, height = 180 }: { chart: AiChartArtifact; h
   const margin = { top: 8, right: 4, bottom: 0, left: 4 };
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-1.5">
+      {unitCaption ? <p className="text-[11px] text-muted-foreground">{unitCaption}</p> : null}
       {chart.series.length > 1 ? (
         <ul className="flex flex-wrap gap-x-3 gap-y-1 text-[12px] text-muted-foreground" aria-label="סדרות">
           {chart.series.map((series, index) => (

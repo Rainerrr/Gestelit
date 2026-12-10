@@ -790,7 +790,8 @@ export function AssistantDock({ variant }: { variant: "docked" | "sheet" }) {
   // Three page-aware questions: the page's live chips first (never the one already shown as the suggestion), then
   // questions that work for the role anywhere.
   const pageExamples: Array<WelcomeExample & { digest?: string }> = chips
-    .filter((chip) => chip.kind !== "export" && chip.label !== suggestion?.nudge.label)
+    // The suggestion is already first: drop the chip that asks the same thing in other words.
+    .filter((chip) => chip.kind !== "export" && !(suggestion && (chip.prompt === suggestion.nudge.prompt || chip.label.startsWith(suggestion.nudge.label) || suggestion.nudge.label.startsWith(chip.label))))
     .map((chip) => ({ label: chip.label, prompt: chip.prompt, kind: chip.kind, digest: chip.digest }));
   const fallback = screenKey === "complaints" ? [] : (ROLE_EXAMPLES[role] ?? []).filter((text) => !pageExamples.some((example) => example.label === text)).map((text) => ({ label: text, prompt: text }));
   const examples = [...pageExamples, ...fallback].slice(0, 3);

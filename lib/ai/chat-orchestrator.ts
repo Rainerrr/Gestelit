@@ -398,7 +398,7 @@ function answerShapeRules(role: PortalRole): string[] {
  */
 export const VISUAL_RULES = [
   "BREVITY (hard cap): headline + notes together at most 60 words, unless the user asked for detail (פירוט, הסבר, בהרחבה). One headline sentence with the key figure, then at most 3 short notes (≤15 words each). No greetings, no restating the question, no summary of what the table or chart shows. Show, don't tell: when there are more than 3 figures, put them in a table or chart instead of prose.",
-  "CHART OR TABLE: after the data tool, call render_chart when a picture answers faster: a trend over time → line (bar for few periods); comparing categories or a top N → bar_list (ranked) or bar; parts of one whole with ≤6 parts → donut; 1–4 headline figures with a comparison (this month vs last) → kpi; two dimensions (supplier × quarter) → pivot. Keep a table (no chart) for lists people act on row by row (open invoices to collect, late jobs). When the user says גרף / תרשים / chart, always draw one. Prefer table_id with column names from the tool result (the server reads all rows); never type chart numbers yourself unless copied exactly from a tool result. The chart and its data download to Excel; never mention the button.",
+  "CHART OR TABLE: after the data tool, call render_chart when a picture answers faster: a trend over time → line (bar for few periods); comparing categories or a top N → bar_list (ranked) or bar; parts of one whole with ≤6 parts → donut; 1–4 headline figures with a comparison (this month vs last) → kpi; two dimensions (supplier × quarter) → pivot. Keep a table (no chart) for lists people act on row by row (open invoices to collect, late jobs). When the user says גרף / תרשים / chart, always draw one. Prefer table_id with column names from the tool result (the server reads all rows) and y_label naming the measure in Hebrew; never type chart numbers yourself unless copied exactly from a tool result. The chart and its data download to Excel; never mention the button.",
   "EXCEL OFFER: when the answer has figures but no table (e.g. one total, a short comparison), set followup to exactly רוצה את זה באקסל? so the user can get the rows in one tap.",
 ];
 
@@ -628,14 +628,16 @@ export async function runBinaAiChat(
   // Charts (render_chart): the tables above are their sources; `evidence` = every number a tool returned this turn.
   const turnCharts: AiChartArtifact[] = [];
   const chartEvidence: number[] = [];
+  /** All rows of tables a tool built itself (purchase tables); a chart of them reads every row, not the preview. */
+  const fullRows = new Map<string, { columns: ChartSource["columns"]; rows: ChartSource["rows"] }>();
   let chartAttempts = 0;
   const chartSources = (): ChartSource[] => turnTables.map(({ artifact, attached }) => ({
     id: artifact.id,
     title: artifact.title,
-    columns: attached?.built.columns ?? artifact.columns,
-    rows: attached?.built.rows ?? artifact.previewRows,
+    columns: attached?.built.columns ?? fullRows.get(artifact.id)?.columns ?? artifact.columns,
+    rows: attached?.built.rows ?? fullRows.get(artifact.id)?.rows ?? artifact.previewRows,
     currency: artifact.currency ?? (attached?.built.currency && attached.built.currency !== "mixed" ? attached.built.currency : null),
-    partial: !attached && artifact.totalRows > artifact.previewRows.length,
+    partial: Boolean(artifact.truncated) || (!attached && !fullRows.has(artifact.id) && artifact.totalRows > artifact.previewRows.length),
   }));
   const drawChart = async (raw: unknown): Promise<Record<string, unknown>> => {
     const built = buildChart(raw, { tables: chartSources(), evidence: chartEvidence });
@@ -711,12 +713,14 @@ export async function runBinaAiChat(
           request.signal!,
         );
         // The table artifact goes to the browser only; the model sees the tool's summary.
-        const { table, attached, ...modelResult } = result;
+        const { table, attached, chartRows, ...modelResult } = result;
+        if (table && chartRows) fullRows.set(table.id, chartRows);
         emit(request, { type: "stage_done", tool: call.name, rows: Number.isFinite(result.rowCount) ? result.rowCount : null });
         if (table) await addTable(table, attached);
         // Numbers a chart may quote inline: what the model saw, plus every row behind a table.
         collectNumbers(modelResult.data, chartEvidence);
         if (attached) collectNumbers(attached.built.rows, chartEvidence);
+        if (chartRows) collectNumbers(chartRows.rows, chartEvidence);
         if (
           call.name === "query_analytics" &&
           result.data &&

@@ -20,8 +20,22 @@ export function tableFilename(title: string, range: string | null, now?: Date) {
   return `${safeName(`${area} ${period || day(now)}`)}.xlsx`;
 }
 
+const HE_MONTHS = ["ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי", "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר"];
+const HE_DAY = new RegExp(`(\\d{1,2})\\s+ב?(${HE_MONTHS.join("|")})\\s+(\\d{4})`, "g");
+
+/** "10 בדצמבר 2025 עד 10 בדצמבר 2026" → "10.12.2025–10.12.2026" (the contract's file-name dates). */
+export function numericDates(text: string) {
+  const months = HE_MONTHS.join("|");
+  return text
+    // "1 בינואר עד 10 בדצמבר 2026": the first date borrows the year of the second.
+    .replace(new RegExp(`(\\d{1,2})\\s+ב?(${months})\\s+עד\\s+(\\d{1,2})\\s+ב?(${months})\\s+(\\d{4})`, "g"), (_, d1: string, m1: string, d2: string, m2: string, year: string) => `${d1} ב${m1} ${year} עד ${d2} ב${m2} ${year}`)
+    .replace(HE_DAY, (_, day: string, month: string, year: string) => `${Number(day)}.${HE_MONTHS.indexOf(month) + 1}.${year}`)
+    .replace(/(\d{1,2}\.\d{1,2}\.\d{4})\s*(?:עד|-|–)\s*(\d{1,2}\.\d{1,2}\.\d{4})/g, "$1–$2");
+}
+
 /** A title that carries its own period ("… · 1.1.2026–10.12.2026") keeps it in the name; otherwise today. */
-export function titleFilename(title: string, now?: Date) {
+export function titleFilename(rawTitle: string, now?: Date) {
+  const title = numericDates(rawTitle);
   const range = title.split(" · ").find((part) => DATE_PART.test(part)) ?? null;
   return tableFilename(title, range?.trim() ?? null, now);
 }

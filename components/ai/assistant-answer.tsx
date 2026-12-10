@@ -81,7 +81,7 @@ const normalize = (text: string) => text.replace(/[\s.,:;!?"'״׳·›✦()-]+/g
  * Notes that only restate what is on screen ("הטבלה וכפתור האקסל מוצגים למעלה", "הטבלה למעלה"), repeat the table
  * footer, or state the data date the sources line already carries ("הנתונים עודכנו לאחרונה ב-9 בדצמבר").
  */
-const FILLER_NOTE = /(הטבלה|הקובץ|כפתור|האקסל).{0,40}(למעלה|מוצג|מצורף|זמין)|ניתן להוריד|אפשר להוריד|הטבלה למעלה|(הנתונים|המידע)\s+(עודכנו|עודכן|מעודכנים|מעודכן)|עודכנו לאחרונה/;
+const FILLER_NOTE = /(?:ה)?(?:גרף|תרשים)\s+(?:מציג|מוצג|מראה|למעלה|מתאר)|(הטבלה|הקובץ|כפתור|האקסל).{0,40}(למעלה|מוצג|מצורף|זמין)|ניתן להוריד|אפשר להוריד|הטבלה למעלה|(הנתונים|המידע)\s+(עודכנו|עודכן|מעודכנים|מעודכן)|עודכנו לאחרונה/;
 
 /**
  * Money in model prose reads like the tables (display.ts): "n ₪" (never "n ש״ח" / "שקלים"), "n $" (never "n דולר"),
@@ -208,7 +208,18 @@ export function AssistantAnswerView({ answer, stages, question, onAsk, disabled,
           {charts.map((chart) => <ChartArtifactView key={chart.id} chart={chart} question={question} table={answer.tables?.find((table) => table.id === chart.sourceTableId) ?? null} />)}
         </div>
       ) : null}
-      {tables.length ? <div className={appear} style={later(160)}><AiTableArtifacts tables={tables} question={question} /></div> : null}
+      {tables.length && !charts.length ? <div className={appear} style={later(160)}><AiTableArtifacts tables={tables} question={question} /></div> : null}
+      {/* With a chart on screen, another table of the turn folds into one line (less density); it opens in place. */}
+      {tables.length && charts.length ? tables.map((table) => (
+        <details key={table.id} className="group rounded-lg border bg-card">
+          <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-[13px] hover:bg-sunken">
+            <span className="min-w-0 flex-1 truncate font-medium"><BidiText text={table.title} /></span>
+            <span className="num text-[12px] text-muted-foreground">{table.totalRows === 1 ? "שורה אחת" : `${table.totalRows.toLocaleString("he-IL")} שורות`}</span>
+            <span aria-hidden className="text-muted-foreground transition-transform duration-150 group-open:-rotate-90">‹</span>
+          </summary>
+          <div className="border-t p-2"><AiTableArtifacts tables={[table]} question={question} /></div>
+        </details>
+      )) : null}
       {shownText ? (
         <div>
           <AnswerText text={shownText} />
