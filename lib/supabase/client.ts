@@ -37,7 +37,11 @@ export function createServiceSupabase(): SupabaseClient {
     supabaseServiceKey,
     "SUPABASE_SERVICE_ROLE_KEY",
   );
+  // Opt-in dev instrumentation (instrumentation.ts → lib/perf/server-trace.ts): counts round trips and can add a fake
+  // Frankfurt→Mumbai delay. Absent unless PERF_TRACE / SUPABASE_FAKE_RTT_MS is set.
+  const perfFetch = (globalThis as { __gestelitSupabaseFetch?: typeof fetch }).__gestelitSupabaseFetch;
   return createClient(url, serviceKey, {
+    ...(perfFetch ? { global: { fetch: perfFetch } } : {}),
     auth: {
       persistSession: false,
       // Each request creates a client. A service key has no user session to
