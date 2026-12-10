@@ -9,12 +9,15 @@ import { aiSourceLabel } from "@/lib/ai/source-labels";
 import { hebrewTimestamp } from "@/lib/format/hebrew";
 import { AnswerText, BidiText } from "@/components/ai/answer-text";
 import { AiTableArtifacts } from "@/components/ai/table-artifact";
-import { StagesSummary } from "@/components/ai/ask-progress";
+import { ChartArtifactView } from "@/components/ai/viz/chart-artifact";
+import { RevealText } from "@/components/ai/assistant-states";
+import { ExcelMark } from "@/components/ai/export-card";
 import type { AnswerAction, AssistantAnswer, AskInput, StageLine } from "@/components/ai/assistant-types";
 
 /**
- * One answer, in a fixed order (admin spec §4.5, A3): headline → table(s) → notes (≤3) → one caveat line →
- * follow-up chips (≤3, dashed) → actions (outline) → sources (one collapsed line).
+ * One answer, answer-first (owner feedback 10 Dec 2026, admin spec §4.5, A3): a one-line headline → the artifact
+ * (chart, else table; a chart drawn from a table switches to it in place) → ≤3 short notes → one caveat line →
+ * quick replies (≤3, incl. "רוצה את זה באקסל?") → actions → sources and steps (one collapsed line).
  * Falls back to today's fields until P7: no `headline` → the markdown `answer` (folded after ~8 lines under
  * "עוד ›" when there is no table); no `followups` → `suggestedQuestions`. "הצעד הבא", "גבולות המידע",
  * "מסקנה מהנתונים" boxes and the footer disclaimer are gone (A8).
@@ -35,7 +38,12 @@ const filterHref = (action: Extract<AnswerAction, { kind: "filter_page" }>) => {
   return `${navHref(item)}${query ? `?${query}` : ""}`;
 };
 
-const FOLD_LINES = 8;
+/** A text answer without a table folds after this many lines (less density). */
+const FOLD_LINES = 5;
+/** The model's (or the app's) Excel offer: a quick reply that asks for the rows as a table. */
+export const EXCEL_OFFER = "רוצה את זה באקסל?";
+const isExcelOffer = (text: string) => /באקסל\??$|לאקסל\??$/.test(text.trim()) && text.trim().length <= 30;
+const EXCEL_PROMPT = "כן, תן לי את זה כטבלה לאקסל";
 
 /**
  * "נשמר בזיכרון: "…" · ביטול" (§4.5): the undo restores the memory page as it was before this answer (or deletes the
@@ -73,7 +81,7 @@ const normalize = (text: string) => text.replace(/[\s.,:;!?"'״׳·›✦()-]+/g
  * Notes that only restate what is on screen ("הטבלה וכפתור האקסל מוצגים למעלה", "הטבלה למעלה"), repeat the table
  * footer, or state the data date the sources line already carries ("הנתונים עודכנו לאחרונה ב-9 בדצמבר").
  */
-const FILLER_NOTE = /(הטבלה|הקובץ|כפתור|האקסל).{0,40}(למעלה|מוצג|מצורף|זמין)|ניתן להוריד|אפשר להוריד|הטבלה למעלה|(הנתונים|המידע)\s+(עודכנו|עודכן|מעודכנים|מעודכן)|עודכנו לאחרונה/;
+const FILLER_NOTE = /(?:ה)?(?:גרף|תרשים)\s+(?:מציג|מוצג|מראה|למעלה|מתאר)|(הטבלה|הקובץ|כפתור|האקסל).{0,40}(למעלה|מוצג|מצורף|זמין)|ניתן להוריד|אפשר להוריד|הטבלה למעלה|(הנתונים|המידע)\s+(עודכנו|עודכן|מעודכנים|מעודכן)|עודכנו לאחרונה/;
 
 /**
  * Money in model prose reads like the tables (display.ts): "n ₪" (never "n ש״ח" / "שקלים"), "n $" (never "n דולר"),
@@ -129,7 +137,7 @@ export function tidyAnswer(answer: AssistantAnswer, question?: string) {
   return { caveat, notes, followups };
 }
 
-export function AssistantAnswerView({ answer, stages, question, onAsk, disabled, onSaveReport, className }: {
+export function AssistantAnswerView({ answer, stages, question, onAsk, disabled, onSaveReport, animate = false, className }: {
   answer: AssistantAnswer;
   stages?: StageLine[];
   /** The question this answers (its label): follow-ups that re-ask it are dropped. */
@@ -138,6 +146,8 @@ export function AssistantAnswerView({ answer, stages, question, onAsk, disabled,
   disabled?: boolean;
   /** Saves the table as a report; resolves true when saved. */
   onSaveReport?: (tableId: string) => Promise<boolean> | void;
+  /** A live answer: the headline and notes fade in word by word ("streaming"). History renders at once. */
+  animate?: boolean;
   className?: string;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -149,11 +159,21 @@ export function AssistantAnswerView({ answer, stages, question, onAsk, disabled,
     const result = await onSaveReport(tableId);
     setSaveState((prev) => ({ ...prev, [tableId]: result === false ? "failed" : "saved" }));
   };
+  const charts = (answer.charts ?? []).slice(0, 2);
+  // A chart drawn from a table of this answer carries that table ("גרף · טבלה"): one artifact, not two.
+  const chartTables = new Set(charts.map((chart) => chart.sourceTableId).filter(Boolean));
+  const tables = (answer.tables ?? []).filter((table) => !chartTables.has(table.id));
   const hasTable = Boolean(answer.tables?.length);
-  const { caveat, notes, followups } = tidyAnswer(answer, question);
+  const hasArtifact = hasTable || charts.length > 0;
+  const { caveat, notes, followups: rawFollowups } = tidyAnswer(answer, question);
+  // The Excel offer: kept from the model only when there is no table yet; offered by the app when a figure answer
+  // has none (one tap → the rows as a table with its Excel card).
+  const followups = rawFollowups.filter((followup) => !isExcelOffer(followup) || !hasTable);
+  const offerExcel = !hasTable && !followups.some(isExcelOffer) && Boolean(answer.headline && /\d/.test(answer.headline)) && answer.confidence !== "missing_data" && !answer.actions?.some((action) => action.kind === "memory_undo");
+  const quickReplies = [...followups, ...(offerExcel ? [EXCEL_OFFER] : [])].slice(0, 3);
   const legacyText = answer.headline ? null : answer.answer;
   const lines = legacyText ? legacyText.split("\n").filter((line) => line.trim()).length : 0;
-  const fold = Boolean(legacyText && !hasTable && lines > FOLD_LINES && !expanded);
+  const fold = Boolean(legacyText && !hasArtifact && lines > FOLD_LINES && !expanded);
   const shownText = fold && legacyText ? legacyText.split("\n").filter((line) => line.trim()).slice(0, FOLD_LINES).join("\n") : legacyText;
   // The collapsed line names data sources ("BINA · חשבוניות פתוחות"), never the rows' own names (customer names
   // are evidence labels): an evidence item counts by its source; one without a source stays in the expanded list.
@@ -166,33 +186,74 @@ export function AssistantAnswerView({ answer, stages, question, onAsk, disabled,
   // The undo sits on the line that says what was saved: the headline, else the note.
   const undoInHeadline = Boolean(memoryUndo && answer.headline?.startsWith("נשמר בזיכרון"));
   const undoNote = memoryUndo && !undoInHeadline ? notes.findIndex((note) => note.startsWith("נשמר בזיכרון")) : -1;
+  const steps = (stages ?? []).filter((stage) => stage.done && !stage.failed && stage.tool !== "render_chart");
+  const failedSteps = (stages ?? []).filter((stage) => stage.failed);
+  const later = (ms: number) => (animate ? { animationDelay: `${ms}ms` } : undefined);
+  const appear = animate ? "animate-in fade-in-0 slide-in-from-bottom-1 fill-mode-both duration-300 motion-reduce:animate-none" : "";
 
   return (
-    <div className={cn("min-w-0 space-y-3", className)}>
-      <StagesSummary stages={stages} />
-      {answer.headline ? <p className="text-[15px] font-semibold leading-6 num"><BidiText text={shekelSign(answer.headline)} />{undoInHeadline && memoryUndo ? <MemoryUndo action={memoryUndo} /> : null}</p> : null}
-      {/* Rows first: the table renders before any prose (A3). */}
-      <AiTableArtifacts tables={answer.tables} question={question} />
+    <div className={cn("min-w-0 space-y-3.5", className)}>
+      {answer.headline ? (
+        <p className="text-[15px] font-semibold leading-6 num">
+          {animate ? <RevealText text={shekelSign(answer.headline)} /> : <BidiText text={shekelSign(answer.headline)} />}
+          {undoInHeadline && memoryUndo ? <MemoryUndo action={memoryUndo} /> : null}
+        </p>
+      ) : null}
+      {failedSteps.length ? (
+        <p className="text-[12px] text-late">✕ לא הצלחתי לקרוא {failedSteps.map((stage) => stage.label.replace(/^קורא\s+/, "")).join(", ")}. שאר התשובה מבוססת על מה שכן נקרא.</p>
+      ) : null}
+      {/* The artifact before any prose (A3): charts first, then tables not shown inside a chart. */}
+      {charts.length ? (
+        <div className={cn("space-y-3", appear)} style={later(120)}>
+          {charts.map((chart) => <ChartArtifactView key={chart.id} chart={chart} question={question} table={answer.tables?.find((table) => table.id === chart.sourceTableId) ?? null} />)}
+        </div>
+      ) : null}
+      {tables.length && !charts.length ? <div className={appear} style={later(160)}><AiTableArtifacts tables={tables} question={question} /></div> : null}
+      {/* With a chart on screen, another table of the turn folds into one line (less density); it opens in place. */}
+      {tables.length && charts.length ? tables.map((table) => (
+        <details key={table.id} className="group rounded-lg border bg-card">
+          <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-[13px] hover:bg-sunken">
+            <span className="min-w-0 flex-1 truncate font-medium"><BidiText text={table.title} /></span>
+            <span className="num text-[12px] text-muted-foreground">{table.totalRows === 1 ? "שורה אחת" : `${table.totalRows.toLocaleString("he-IL")} שורות`}</span>
+            <span aria-hidden className="text-muted-foreground transition-transform duration-150 group-open:-rotate-90">‹</span>
+          </summary>
+          <div className="border-t p-2"><AiTableArtifacts tables={[table]} question={question} /></div>
+        </details>
+      )) : null}
       {shownText ? (
         <div>
           <AnswerText text={shownText} />
-          {fold ? <button type="button" onClick={() => setExpanded(true)} className="mt-1 text-[13px] text-primary hover:underline">עוד ›</button> : null}
+          {fold ? <button type="button" onClick={() => setExpanded(true)} className="mt-1 text-[13px] font-medium text-primary hover:underline">הצג עוד</button> : null}
         </div>
       ) : null}
       {notes.length ? (
-        <ul className="list-disc space-y-1 ps-5 text-[13px] leading-5 marker:text-ink-3">
-          {notes.map((note, index) => <li key={index}><BidiText text={note} />{index === undoNote && memoryUndo ? <MemoryUndo action={memoryUndo} /> : null}</li>)}
+        <ul className={cn("space-y-1.5 text-[13px] leading-5", appear)} style={later(220)}>
+          {notes.map((note, index) => (
+            <li key={index} className="flex gap-2">
+              <span aria-hidden className="mt-2 h-1 w-1 shrink-0 rounded-full bg-ink-3" />
+              <span className="min-w-0"><BidiText text={note} />{index === undoNote && memoryUndo ? <MemoryUndo action={memoryUndo} /> : null}</span>
+            </li>
+          ))}
         </ul>
       ) : null}
       {caveat ? <p className="text-[12px] text-muted-foreground"><BidiText text={caveat} /></p> : null}
-      {followups.length && onAsk ? (
-        <div className="flex flex-wrap gap-2">
-          {followups.map((question) => (
-            <button key={question} type="button" disabled={disabled} onClick={() => onAsk({ prompt: question, label: question })} className={cn(kit.askChip, "h-auto min-h-8 max-w-full whitespace-normal py-1 text-start", tokens.focusRing, "disabled:opacity-50")}>
-              <span aria-hidden className="text-primary">✦</span>
-              <span>{question}</span>
-            </button>
-          ))}
+      {quickReplies.length && onAsk ? (
+        <div className={cn("flex flex-wrap gap-2", appear)} style={later(280)}>
+          {quickReplies.map((reply) => {
+            const excel = isExcelOffer(reply);
+            return (
+              <button
+                key={reply}
+                type="button"
+                disabled={disabled}
+                onClick={() => onAsk(excel ? { prompt: `${EXCEL_PROMPT}${question ? `: ${question}` : ""}`, label: reply } : { prompt: reply, label: reply })}
+                className={cn(kit.askChip, "h-auto min-h-8 max-w-full whitespace-normal py-1 text-start transition-colors duration-150", excel && "border-solid border-[#107C41]/40 hover:bg-[#107C41]/10 dark:border-[#2F9E62]/50", tokens.focusRing, "disabled:opacity-50")}
+              >
+                {excel ? <ExcelMark className="h-4 w-4" /> : <span aria-hidden className="text-primary">✦</span>}
+                <span>{reply}</span>
+              </button>
+            );
+          })}
         </div>
       ) : null}
       {answer.actions?.some((action) => action.kind !== "memory_undo") ? (
@@ -223,12 +284,15 @@ export function AssistantAnswerView({ answer, stages, question, onAsk, disabled,
           })}
         </div>
       ) : null}
-      {sources.length || freshness ? (
+      {sources.length || freshness || steps.length ? (
         <details className="text-[12px] text-ink-3">
-          <summary className="cursor-pointer list-none">
+          <summary className="cursor-pointer list-none hover:text-muted-foreground">
             מקור: {sources.slice(0, 2).join(" · ") || "BINA"}{freshness ? <> · <BidiText text={`עודכן ${freshness}`} /></> : null} ›
           </summary>
           <ul className="mt-1 space-y-0.5">
+            {steps.map((stage, index) => (
+              <li key={`s${index}`}>✓ {stage.label}{typeof stage.rows === "number" && stage.rows > 0 ? <> · <span className="num">{stage.rows === 1 ? "שורה אחת" : `${stage.rows.toLocaleString("he-IL")} שורות`}</span></> : null}</li>
+            ))}
             {(answer.evidence ?? []).map((item, index) => (
               <li key={`e${index}`}>{item.label}{item.source ? <> · <span title={item.source}>{aiSourceLabel(item.source)}</span></> : null}{item.freshness ? <> · <BidiText text={hebrewTimestamp(item.freshness) ?? ""} /></> : null}</li>
             ))}

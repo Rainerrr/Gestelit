@@ -1,10 +1,9 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { useRouter } from "next/navigation";
 import { usePortal } from "@/contexts/PortalContext";
 import { useAssistantDock } from "@/components/ai/assistant-dock";
-import { useOverlay, askHref } from "@/lib/sales/overlay-links";
+import { useOverlay } from "@/lib/sales/overlay-links";
 import { NewClientSheet } from "@/components/sales/report/new-client-sheet";
 import { AskSheet } from "@/components/sales/ai/ask-sheet";
 import { QuickReportSheet } from "./quick-report-sheet";
@@ -12,7 +11,7 @@ import { useIsDesktop } from "./use-breakpoint";
 
 /**
  * Mounts the overlay the URL asks for (spec §2.2): ?report=1 → QuickReportSheet, ?newClient=1 → NewClientSheet,
- * ?ask=1 → AskSheet (desktop; on phone it routes to /sales/ai). Rendered by the shell inside <Suspense>.
+ * ?ask=1 → AskSheet (desktop: the side sheet; phone: a bottom sheet). Rendered by the shell inside <Suspense>.
  * On /sales/report the page renders the form itself, so the report overlay is not mounted there.
  *
  * Admin viewing /sales/* (A1/A2, §4.4): there is one assistant. Every sales ✦ entry (top bar, צוות, a customer
@@ -20,20 +19,17 @@ import { useIsDesktop } from "./use-breakpoint";
  * the history / saved / memory tabs and shows the salesTeam chips. The sales sheet stays for sales roles.
  */
 export function OverlayHost({ pathname }: { pathname: string }) {
-  const router = useRouter();
   const { current, close } = useOverlay();
   const isDesktop = useIsDesktop();
 
   const { user } = usePortal();
   const dock = useAssistantDock();
   const toDock = user?.portal_role === "admin";
-  const askOnPhone = current?.kind === "ask" && isDesktop === false && !toDock;
   const askQ = current?.kind === "ask" ? current.params.q : null;
   const askScope = current?.kind === "ask" ? current.params.scope : null;
   const askClient = current?.kind === "ask" ? current.params.client : null;
-  useEffect(() => {
-    if (askOnPhone) router.replace(askHref(askQ, pathname, { phone: true, scope: askScope, client: askClient }));
-  }, [askOnPhone, askQ, askScope, askClient, pathname, router]);
+  // On the phone ?ask=1 opens the bottom sheet too (the floating ✦ and every overlay link); /sales/ai stays for old
+  // links and the page itself.
 
   // Admin: hand ?ask=1 to the dock once, then drop the sales overlay params.
   const handedOff = useRef<string | null>(null);
@@ -68,7 +64,8 @@ export function OverlayHost({ pathname }: { pathname: string }) {
         onClose={close}
       />
       <AskSheet
-        open={current?.kind === "ask" && isDesktop === true && !toDock}
+        open={current?.kind === "ask" && isDesktop !== null && !toDock}
+        layout={isDesktop ? "side" : "bottom"}
         q={askQ}
         scope={askScope}
         client={askClient}

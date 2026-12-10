@@ -1,4 +1,5 @@
 import type { AiTableArtifact } from "@/lib/ai/tables/types";
+import type { AiChartArtifact } from "@/lib/ai/charts/types";
 import type { NavKey } from "@/lib/nav/app-nav";
 
 /**
@@ -41,6 +42,8 @@ export type AssistantAnswer = {
   couldNotVerify?: string[];
   /** Tables built from the database this turn, each with an Excel download. Rendered before the prose (A3). */
   tables?: AiTableArtifact[];
+  /** Charts drawn this turn (render_chart), each with an Excel download of its data. Rendered first. */
+  charts?: AiChartArtifact[];
 };
 
 export type StageLine = { tool: string; label: string; rows?: number | null; done?: boolean; failed?: boolean };
@@ -53,6 +56,8 @@ export type AssistantTurn = {
   label?: string;
   answer?: AssistantAnswer;
   stages?: StageLine[];
+  /** When a live answer arrived (ms): it fades in once. Absent for history. */
+  at?: number;
 };
 
 export type AssistantConversation = { id: string; label: string; sessionId?: string; screen?: string; messages: AssistantTurn[] };
@@ -66,5 +71,6 @@ export type AssistantStreamEvent =
   | { type: "stage_done"; tool: string; rows?: number | null }
   | { type: "stage_failed"; tool: string; label?: string }
   | { type: "table"; artifact: AiTableArtifact; tables?: AiTableArtifact[] }
+  | { type: "chart"; chart: AiChartArtifact; charts?: AiChartArtifact[] }
   | { type: "answer"; answer: AssistantAnswer }
   | { type: "error"; error: string };

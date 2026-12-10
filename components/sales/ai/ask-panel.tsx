@@ -6,11 +6,10 @@ import { usePathname } from "next/navigation";
 import { Mic, Send, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AssistantAnswerView } from "@/components/ai/assistant-answer";
-import { AskProgress } from "@/components/ai/ask-progress";
+import { ErrorCard, ThinkingIndicator, Welcome } from "@/components/ai/assistant-states";
 import type { AssistantAnswer } from "@/components/ai/assistant-types";
 import { ScopeSwitch } from "@/components/sales/ui/scope-switch";
-import { InlineError } from "@/components/sales/ui/states";
-import { kit, tokens } from "@/components/kit/tokens";
+import { tokens } from "@/components/kit/tokens";
 import { useIsDesktop } from "@/components/sales/ui/use-breakpoint";
 import { cn } from "@/lib/utils";
 import { useSalesResource } from "@/lib/sales/fetcher";
@@ -41,8 +40,14 @@ const SCOPE_OPTIONS: { value: AskScope; label: string }[] = [
 const FAILURE_TEXT = {
   blocked: "אפשר לשאול על נתונים; לדיווח לחצו ⊕.",
   rate: "יותר מדי בקשות. נסו שוב בעוד רגע.",
-  failed: "לא הצלחנו לענות כרגע.",
+  failed: "לא הצלחנו לענות כרגע. השאלה נשמרה כאן.",
 } as const;
+
+/** The sales chat streams no stages: the steps it always runs, named by elapsed time (honest, never a tool claim). */
+const SALES_PHASES: Array<[number, string]> = [[0, "קורא את נתוני המכירות"], [5, "מחפש את הפעילויות הרלוונטיות"], [12, "מחשב"], [20, "מנסח תשובה"]];
+
+/** An answer that arrived in the last few seconds fades in; reopening the sheet does not replay it. */
+const fresh = (at?: number) => Boolean(at && Date.now() - at < 6000);
 
 const inheritedScope = (value: string | null | undefined): AskScope =>
   value === "personal" || value === "mine" ? "personal" : "team";
@@ -69,20 +74,11 @@ export type AskPanelProps = {
   onQuestionConsumed?: () => void;
 };
 
-/** A ✦ suggestion: the dashed primary chip reserved for "tap to ask" (admin spec §1.5). */
-function Suggestion({ text, onPick, disabled }: { text: string; onPick: (text: string) => void; disabled?: boolean }) {
-  return (
-    <button
-      type="button"
-      disabled={disabled}
-      onClick={() => onPick(text)}
-      className={cn(kit.askChip, "h-auto min-h-11 w-full justify-start whitespace-normal py-2 text-start text-[15px] disabled:opacity-50 lg:min-h-9 lg:text-sm", tokens.focusRing)}
-    >
-      <span aria-hidden className="text-primary">✦</span>
-      <span>{text}</span>
-    </button>
-  );
-}
+const SALES_CAPABILITIES = [
+  "לענות על שאלות על הלקוחות, הפעילות וההצעות שלך, בקצרה",
+  "להציג גרף או טבלה, עם הורדה לאקסל",
+  "לזכור העדפות שלך",
+];
 
 /**
  * A sales answer with a table reads like the admin one (§4.5, A3): headline → table → ≤3 short notes. The sales chat
@@ -90,6 +86,7 @@ function Suggestion({ text, onPick, disabled }: { text: string; onPick: (text: s
  * list lines (typed rows) are dropped because the table has them. Without a table the text stays as it is.
  */
 export function salesAnswerShape(content: string, hasTable: boolean, serverHeadline?: string | null): Pick<AssistantAnswer, "headline" | "notes"> {
+  // hasTable: a table OR a chart carries the figures, so the prose shrinks to a headline and ≤3 notes.
   if (!hasTable && !serverHeadline) return {};
   const plain = content.replace(/\*\*|__/g, "").split("\n").map((line) => line.trim()).filter((line) => line && !/^(?:[-*•|]|\d+[.)]|#)/.test(line) && !/:$/.test(line));
   const sentences = plain.flatMap((line) => line.split(/(?<=[.!?])\s+(?=\S)/)).map((sentence) => sentence.trim()).filter(Boolean);
@@ -111,9 +108,10 @@ function restatesHeadline(sentence: string, headline: string) {
 /** The sales answer in the shared ✦ answer shape (§4.5); the legacy markdown is the body when there is no table. */
 const toAssistantAnswer = (turn: AskTurn): AssistantAnswer => ({
   answer: turn.content,
-  ...salesAnswerShape(turn.content, Boolean(turn.answer?.tables?.length), turn.answer?.headline),
+  ...salesAnswerShape(turn.content, Boolean(turn.answer?.tables?.length || turn.answer?.charts?.length), turn.answer?.headline),
   suggestedQuestions: turn.answer?.suggestedQuestions,
   tables: turn.answer?.tables,
+  charts: turn.answer?.charts,
   sessionId: turn.answer?.sessionId,
   confidence: turn.answer?.confidence,
 });
@@ -121,7 +119,7 @@ const toAssistantAnswer = (turn: AskTurn): AssistantAnswer => ({
 function AssistantTurn({ turn, onAsk, busy }: { turn: AskTurn; onAsk: (text: string) => void; busy: boolean }) {
   return (
     <div className="space-y-3">
-      <AssistantAnswerView answer={toAssistantAnswer(turn)} onAsk={(input) => onAsk(input.prompt)} disabled={busy} />
+      <AssistantAnswerView answer={toAssistantAnswer(turn)} question={turn.question} onAsk={(input) => onAsk(input.prompt)} disabled={busy} animate={fresh(turn.at)} />
       {turn.link ? (
         <Button asChild variant="outline" className="h-11 lg:h-9">
           <Link href={turn.link}>פתיחה בטבלה ←</Link>
@@ -184,6 +182,20 @@ export function AskPanel({ variant, q, scope, client, title, closeButton, onQues
   const customerName = client ? pageCustomer.data?.name ?? null : recent[0]?.name ?? null;
   const job = latestJob.data?.rows[0];
   const suggestions = askSuggestions({ isManager, scope: effectiveScope, customerName, jobNo: job?.work_order_id ?? null });
+  const firstName = session.user?.full_name?.split(/\s+/)[0] ?? "";
+  // "What I can do here" on the first open only (per user, this browser).
+  const [firstOpen, setFirstOpen] = useState(false);
+  useEffect(() => {
+    if (!userId) return;
+    try {
+      const key = `gestelit:ask:intro:${userId}`;
+      if (window.localStorage.getItem(key)) return;
+      window.localStorage.setItem(key, "1");
+    } catch {
+      return;
+    }
+    queueMicrotask(() => setFirstOpen(true));
+  }, [userId]);
 
   /* ---------- Composer ---------- */
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -226,12 +238,13 @@ export function AskPanel({ variant, q, scope, client, title, closeButton, onQues
     <div className="space-y-6">
       {contextName ? <p className="-mb-3 text-[13px] text-muted-foreground">על: <bdi>{contextName}</bdi></p> : null}
       {empty ? (
-        <div className="space-y-3">
-          <p className="text-[17px] font-semibold">מה תרצו לדעת?</p>
-          <div className="space-y-2">
-            {suggestions.map((text) => <Suggestion key={text} text={text} onPick={ask} disabled={session.loading} />)}
-          </div>
-        </div>
+        <Welcome
+          greeting={firstName ? `שלום ${firstName}, מה תרצו לדעת?` : "מה תרצו לדעת?"}
+          capabilities={firstOpen ? SALES_CAPABILITIES : null}
+          examples={suggestions.slice(0, 3).map((text) => ({ label: text, prompt: text }))}
+          onPick={(example) => ask(example.prompt ?? example.label)}
+          disabled={session.loading}
+        />
       ) : null}
 
       {state.turns.map((turn) => {
@@ -245,19 +258,19 @@ export function AskPanel({ variant, q, scope, client, title, closeButton, onQues
         // The user's own question sits on the right (start in RTL), as in the owner's other Hebrew chats.
         return (
           <div key={turn.id} className="space-y-1">
-            <article aria-label="שאלה" className="me-auto w-fit max-w-[88%] scroll-mt-20 rounded-lg bg-sunken px-3.5 py-2 text-[15px] lg:text-sm">
+            <article aria-label="שאלה" className="me-auto w-fit max-w-[88%] scroll-mt-20 rounded-2xl rounded-se-md bg-sunken px-3.5 py-2 text-[15px] animate-in fade-in-0 slide-in-from-bottom-1 duration-200 motion-reduce:animate-none lg:text-sm">
               <p className="whitespace-pre-wrap">{turn.content}</p>
             </article>
             {turn.failure === "blocked" ? (
               <p role="alert" className="py-1 text-[14px] text-muted-foreground">{FAILURE_TEXT.blocked}</p>
             ) : turn.failure ? (
-              <InlineError className="py-1" text={FAILURE_TEXT[turn.failure]} onRetry={() => void retryAskQuestion(turn.id, context)} />
+              <ErrorCard message={FAILURE_TEXT[turn.failure]} onRetry={busy ? undefined : () => void retryAskQuestion(turn.id, context)} />
             ) : null}
           </div>
         );
       })}
 
-      {busy && state.pendingAt ? <AskProgress startedAt={state.pendingAt} stages={[]} /> : null}
+      {busy && state.pendingAt ? <ThinkingIndicator startedAt={state.pendingAt} stages={[]} phases={SALES_PHASES} /> : null}
 
       <div ref={bottomRef} aria-hidden className="h-px scroll-mb-[calc(176px+env(safe-area-inset-bottom))] lg:scroll-mb-28" />
     </div>

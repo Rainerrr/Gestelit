@@ -1,4 +1,5 @@
 import type { AiTableArtifact } from "@/lib/ai/tables/types";
+import type { AiChartArtifact } from "@/lib/ai/charts/types";
 import { ASK_LIMIT_MS } from "@/components/ai/ask-progress";
 import { salesFetch, SalesApiError } from "@/lib/sales/fetcher";
 import type { AskScope } from "./ai-suggestions";
@@ -15,6 +16,8 @@ export type AskAnswer = {
   suggestedQuestions?: string[];
   couldNotVerify?: string[];
   tables?: AiTableArtifact[];
+  /** Charts the answer drew (render_chart), each with its Excel download. */
+  charts?: AiChartArtifact[];
   /** The server's own headline for a table answer (e.g. the inactive customers count), shown before the table. */
   headline?: string | null;
   scope?: AskScope;

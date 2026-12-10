@@ -45,6 +45,8 @@ export type AiTableArtifact = {
   followups?: string[];
   /** When the rows were read (ISO). */
   generatedAt?: string;
+  /** The Hebrew file name the download sends (§3.7), shown on the Excel card before the download. */
+  filename?: string;
 };
 
 export const AI_TABLE_PREVIEW_ROWS = 50;

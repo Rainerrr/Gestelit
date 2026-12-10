@@ -1389,6 +1389,133 @@
       "ground_truth_sql": {
         "stale": "select u.full_name, q.customer_name, q.quote_no, q.sent_on, q.amount, q.currency from sales_quotes_manual q join sales_users u on u.id = q.sales_user_id where q.status in ('sent','open','pending','waiting') and q.sent_on <= (now() at time zone 'Asia/Jerusalem')::date - 2 order by q.sent_on"
       }
+    },
+    {
+      "id": "dev-visual-chart-monthly-spend",
+      "category": "visuals",
+      "role": "admin",
+      "turns": [
+        {
+          "text": "הוצאות למינציה לפי חודש בשנה האחרונה, עם גרף",
+          "checks": {
+            "tools_any": [
+              "render_chart"
+            ],
+            "charts_min": 1,
+            "chart_types_any": [
+              "line",
+              "bar",
+              "area"
+            ],
+            "chart_points_numeric": true,
+            "artifacts_downloadable": true,
+            "prose_words_max": 60,
+            "must_not_match": [
+              "הגרף (מציג|מוצג|למעלה)",
+              "כפתור"
+            ]
+          },
+          "hygiene": {
+            "skip": [
+              "numeric_date"
+            ]
+          }
+        }
+      ],
+      "expectations": {
+        "must": [
+          "A time chart of lamination spend by month over the last 12 months, drawn from the purchase table rows (render_chart with table_id).",
+          "A one-sentence headline with the total; at most 2–3 short notes.",
+          "The chart's Excel download holds the monthly figures."
+        ],
+        "must_not": [
+          "Typed monthly figures in prose.",
+          "More than 60 words of prose."
+        ]
+      }
+    },
+    {
+      "id": "dev-visual-top-customers-excel",
+      "category": "visuals",
+      "role": "admin",
+      "turns": [
+        {
+          "text": "מי 10 הלקוחות הגדולים השנה? תן לי באקסל",
+          "checks": {
+            "artifacts_min": 1,
+            "artifacts_downloadable": true,
+            "prose_words_max": 60,
+            "must_not_match": [
+              "כפתור",
+              "ניתן להוריד"
+            ]
+          }
+        }
+      ],
+      "expectations": {
+        "must": [
+          "A table (or a ranked chart with its table) of the 10 largest customers this year with an Excel download.",
+          "The headline names the leader and the total."
+        ],
+        "must_not": [
+          "A typed list of the ten customers.",
+          "More than 60 words of prose."
+        ]
+      }
+    },
+    {
+      "id": "dev-visual-calls-per-rep-manager",
+      "category": "visuals",
+      "role": "sales_manager",
+      "turns": [
+        {
+          "scope": "team",
+          "text": "כמה שיחות עשה כל נציג השבוע? עם גרף",
+          "checks": {
+            "charts_min": 1,
+            "chart_types_any": [
+              "bar_list",
+              "bar"
+            ],
+            "chart_points_numeric": true,
+            "artifacts_downloadable": true,
+            "prose_words_max": 70
+          }
+        }
+      ],
+      "expectations": {
+        "must": [
+          "A ranked chart of calls per rep this week (bar_list), with its Excel download.",
+          "One sentence with the total and the leader."
+        ],
+        "must_not": [
+          "A typed list of every rep's count."
+        ]
+      }
+    },
+    {
+      "id": "dev-visual-brevity-sales-month",
+      "category": "visuals",
+      "role": "admin",
+      "turns": [
+        {
+          "text": "מכירות החודש מול חודש שעבר",
+          "checks": {
+            "tools_any": [
+              "get_sales_period_comparison"
+            ],
+            "prose_words_max": 60
+          }
+        }
+      ],
+      "expectations": {
+        "must": [
+          "A short answer: this month vs last month with the change, ideally as a KPI row (render_chart kpi) or a single headline."
+        ],
+        "must_not": [
+          "Paragraphs of commentary."
+        ]
+      }
     }
   ]
 }

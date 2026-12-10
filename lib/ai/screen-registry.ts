@@ -299,6 +299,7 @@ const STAGES: Record<string, string> = {
   get_recent_bina_changes: "קורא שינויים אחרונים מ-BINA",
   query_analytics: "קורא נתונים מ-BINA",
   draft_supplier_escalation_message: "מנסח טיוטה",
+  render_chart: "משרטט גרף",
   memory_read: "קורא מהזיכרון",
   memory_write: "שומר בזיכרון",
   memory_forget: "מוחק מהזיכרון",

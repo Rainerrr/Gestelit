@@ -40,6 +40,7 @@ async function readStream(response: Response, onEvent: (event: AssistantStreamEv
   let buffer = "";
   let final: AssistantAnswer | null = null;
   const tables: NonNullable<AssistantAnswer["tables"]> = [];
+  const charts: NonNullable<AssistantAnswer["charts"]> = [];
   const handle = (block: string) => {
     let type = "message";
     const data: string[] = [];
@@ -57,6 +58,7 @@ async function readStream(response: Response, onEvent: (event: AssistantStreamEv
     const kind = (payload.type as string | undefined) ?? type;
     const event = { ...payload, type: kind } as AssistantStreamEvent;
     if (event.type === "table") tables.push(event.artifact);
+    if (event.type === "chart") charts.push(event.chart);
     if (event.type === "answer") final = withEvidence((event.answer ?? payload) as LegacyResponse);
     if (event.type === "error") throw new Error(event.error || "REQUEST_FAILED");
     onEvent(event);
@@ -78,6 +80,7 @@ async function readStream(response: Response, onEvent: (event: AssistantStreamEv
   // Tables streamed before the answer stay when the final payload has no tables field (an older server). An empty
   // list is the server's decision (nothing found: no empty table frame, §4.8) and stands.
   if (answer.tables === undefined && tables.length) answer.tables = tables;
+  if (answer.charts === undefined && charts.length) answer.charts = charts;
   return answer;
 }
 

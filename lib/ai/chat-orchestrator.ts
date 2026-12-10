@@ -39,6 +39,10 @@ import { pickTables, sameQueryShape, type TurnTable } from "@/lib/ai/tables/sele
 import { bodyNotesWithTable, emptyResultFollowups, tidyHeadline, tidyNotes } from "@/lib/ai/answer-prose";
 import { AI_TABLE_MAX_ROWS } from "@/lib/ai/tables/types";
 import { navItemsForRole, type NavKey } from "@/lib/nav/app-nav";
+import { saveTableExport } from "@/lib/ai/tables/store";
+import { autoChartInput, buildChart, chartArtifact, chartExportSpec, collectNumbers, hasChartIntent, RENDER_CHART_TOOL, renderChartToolDefinition, type ChartSource } from "@/lib/ai/charts/build";
+import { AI_CHART_LIMITS, type AiChartArtifact } from "@/lib/ai/charts/types";
+import { capProse, wantsDetail } from "@/lib/ai/answer-prose";
 
 /** Streamed progress (admin spec §4.8, decision Q5): the SSE route forwards these as they happen. */
 export type AiChatEvent =
@@ -46,7 +50,9 @@ export type AiChatEvent =
   | { type: "stage_done"; tool: string; rows: number | null }
   | { type: "stage_failed"; tool: string; label: string }
   /** `tables` = the tables the answer shows so far (one per answer, §4.5): the dock replaces its live list with it. */
-  | { type: "table"; artifact: AiTableArtifact; tables?: AiTableArtifact[] };
+  | { type: "table"; artifact: AiTableArtifact; tables?: AiTableArtifact[] }
+  /** A chart drawn this turn (render_chart); `charts` = every chart of the answer so far. */
+  | { type: "chart"; chart: AiChartArtifact; charts: AiChartArtifact[] };
 
 export type AiChatRequest = {
   message: string;
@@ -98,6 +104,8 @@ export type AiChatResponse = {
   toolCalls: Array<{ name: string; rowCount: number; sources: string[] }>;
   /** Tables built this turn (B5): preview rows from the DB plus a download URL that re-runs the stored spec. */
   tables: AiTableArtifact[];
+  /** Charts drawn this turn (render_chart), each with an Excel download of its data. Rendered before the tables. */
+  charts: AiChartArtifact[];
 };
 
 function getOpenAiConfig() {
@@ -119,7 +127,9 @@ function openAiTools(role: PortalRole) {
         (role === "purchasing" && PURCHASING_AI_TOOLS.has(tool.name)),
     )
     .map((tool) => ({ ...tool, strict: false }) as OpenAI.Responses.Tool)
-    .concat(memoryToolsForChat() as OpenAI.Responses.Tool[]); // AI memory (p6): role-agnostic, scoped to the caller
+    .concat(memoryToolsForChat() as OpenAI.Responses.Tool[]) // AI memory (p6): role-agnostic, scoped to the caller
+    // Charts read only what this turn's own tools returned (lib/ai/charts/build.ts): no data access of their own.
+    .concat([{ ...renderChartToolDefinition, strict: false } as OpenAI.Responses.Tool]);
 }
 
 const AI_RESPONSE_FORMAT: OpenAI.Responses.ResponseTextConfig["format"] = {
@@ -210,7 +220,7 @@ function screenContextText(context?: Record<string, unknown>) {
   return JSON.stringify(sanitizeScreenContext(context)).slice(0, 4000);
 }
 
-type NormalizedAnswer = Omit<AiChatResponse, "sessionId" | "toolCalls" | "citations" | "tables" | "actions"> & { rawActions: unknown[] };
+type NormalizedAnswer = Omit<AiChatResponse, "sessionId" | "toolCalls" | "citations" | "tables" | "charts" | "actions"> & { rawActions: unknown[] };
 
 const clip = (value: unknown, max: number) => (typeof value === "string" ? value.replace(/\s+$/g, "").trim().slice(0, max) : "");
 
@@ -378,8 +388,19 @@ function answerShapeRules(role: PortalRole): string[] {
     "TABLE PREFERENCES: save them on the page עליי with memory_write (append one short line). Every table already has a totals row and a summary sheet: for those, the headline is only נשמר בזיכרון: <the note> (the app adds that tables already do it). For other table preferences (default columns, column order) add one note: הטבלה עדיין לא מחילה את זה אוטומטית. Never contradict yourself in one answer.",
     "ONE TABLE PER ANSWER: read the one tool whose rows answer the question (this week's incoming jobs → get_bina_weekly_snapshot incomingRows; customers without activity → build_sales_activity_table mode inactive_customers). Do not read a second list of the same things (all release candidates, readiness job by job) unless the user asks for it; the app shows one table.",
     "EMPTY RESULT: when nothing was found, the headline says what was searched and that nothing was found in that period (e.g. לא נמצאו שורות רכש של שמפניה ורודה מתחילת 2026), with no cause and no table follow-ups; the app offers הרחיבו לשנה.",
+    ...VISUAL_RULES,
   ];
 }
+
+/**
+ * Brevity and visuals (owner feedback 10 Dec 2026: "too dense"; "draw charts and BI elements, keep responses short").
+ * The server also caps the prose (capProse), so a long answer cannot reach the screen.
+ */
+export const VISUAL_RULES = [
+  "BREVITY (hard cap): headline + notes together at most 60 words, unless the user asked for detail (פירוט, הסבר, בהרחבה). One headline sentence with the key figure, then at most 3 short notes (≤15 words each). No greetings, no restating the question, no summary of what the table or chart shows. Show, don't tell: when there are more than 3 figures, put them in a table or chart instead of prose. Brevity never drops what a rule above requires: the period you used (in scope_label, and in the headline when the user named one), a required label (חשבונית ספק, הערכה) or a required caveat (pending classification, estimate) stays, in caveat or a short note. When the user asks which / who and no table is shown, name the items (each with its key figure) in the notes.",
+  "CHART OR TABLE: after the data tool, call render_chart when a picture answers faster: a trend over time → line (bar for few periods); comparing categories or a top N → bar_list (ranked) or bar; parts of one whole with ≤6 parts → donut; 1–4 headline figures with a comparison (this month vs last) → kpi; two dimensions (supplier × quarter) → pivot. Keep a table (no chart) for lists people act on row by row (open invoices to collect, late jobs). When the user says גרף / תרשים / chart, always draw one. Prefer table_id with column names from the tool result (the server reads all rows) and y_label naming the measure in Hebrew; never type chart numbers yourself unless copied exactly from a tool result. The chart and its data download to Excel; never mention the button.",
+  "EXCEL OFFER: when the answer has figures but no table (e.g. one total, a short comparison), set followup to exactly רוצה את זה באקסל? so the user can get the rows in one tap.",
+];
 
 /** Stage lines never break the run. */
 function emit(request: AiChatRequest, event: AiChatEvent) {
@@ -450,6 +471,7 @@ export async function runBinaAiChat(
       citations: [],
       toolCalls: [],
       tables: [],
+      charts: [],
     };
   }
 
@@ -603,6 +625,36 @@ export async function runBinaAiChat(
     turnTables.push({ artifact, attached, order: turnTables.length });
     emitTables(artifact);
   };
+  // Charts (render_chart): the tables above are their sources; `evidence` = every number a tool returned this turn.
+  const turnCharts: AiChartArtifact[] = [];
+  const chartEvidence: number[] = [];
+  /** All rows of tables a tool built itself (purchase tables); a chart of them reads every row, not the preview. */
+  const fullRows = new Map<string, { columns: ChartSource["columns"]; rows: ChartSource["rows"] }>();
+  let chartAttempts = 0;
+  const chartSources = (): ChartSource[] => turnTables.map(({ artifact, attached }) => ({
+    id: artifact.id,
+    title: artifact.title,
+    columns: attached?.built.columns ?? fullRows.get(artifact.id)?.columns ?? artifact.columns,
+    rows: attached?.built.rows ?? fullRows.get(artifact.id)?.rows ?? artifact.previewRows,
+    currency: artifact.currency ?? (attached?.built.currency && attached.built.currency !== "mixed" ? attached.built.currency : null),
+    partial: Boolean(artifact.truncated) || (!attached && !fullRows.has(artifact.id) && artifact.totalRows > artifact.previewRows.length),
+  }));
+  const drawChart = async (raw: unknown): Promise<Record<string, unknown>> => {
+    const built = buildChart(raw, { tables: chartSources(), evidence: chartEvidence });
+    if (!built.ok) return { error: built.error, hint: built.hint };
+    try {
+      const saved = await saveTableExport({ ownerUserId: request.identity, kind: "purchase_table", spec: chartExportSpec(built.chart) });
+      const chart = chartArtifact(built.chart, saved);
+      turnCharts.push(chart);
+      emit(request, { type: "chart", chart, charts: [...turnCharts] });
+      return {
+        chart: { id: chart.id, type: chart.type, title: chart.title, shownToUser: true, points: chart.points.length, series: chart.series.map((entry) => entry.label), note: chart.note ?? null },
+        instruction: "The user sees this chart with its Excel download. headline = the finding in one sentence; do not list the values or describe the chart.",
+      };
+    } catch {
+      return { error: "CHART_SAVE_FAILED", hint: "Use fewer points or series." };
+    }
+  };
   const sources = new Set<string>();
   const citations: AiToolCitation[] = [];
   const queryWarnings = new Set<string>();
@@ -621,6 +673,20 @@ export async function runBinaAiChat(
     for (const call of functionCalls) {
       const args = parseToolArgs(call.arguments);
       if (memory.handles(call.name)) { toolOutputs.push({ type: "function_call_output" as const, call_id: call.call_id, output: await memory.runJson(call.name, args) }); continue; } // AI memory (p6)
+      if (call.name === RENDER_CHART_TOOL) {
+        // Not a data read: it does not count against the tool limit, but has its own small cap.
+        chartAttempts += 1;
+        const output = turnCharts.length >= AI_CHART_LIMITS.perAnswer || chartAttempts > 4
+          ? { error: "CHART_LIMIT_REACHED", hint: "Answer now with the charts already shown." }
+          : await (async () => {
+            emit(request, { type: "stage", tool: call.name, label: stageLabel(call.name) });
+            const result = await drawChart(args);
+            emit(request, { type: "stage_done", tool: call.name, rows: null });
+            return result;
+          })();
+        toolOutputs.push({ type: "function_call_output" as const, call_id: call.call_id, output: JSON.stringify(output) });
+        continue;
+      }
       if (usedToolCalls >= maxToolCalls) {
         toolOutputs.push({
           type: "function_call_output" as const,
@@ -647,9 +713,14 @@ export async function runBinaAiChat(
           request.signal!,
         );
         // The table artifact goes to the browser only; the model sees the tool's summary.
-        const { table, attached, ...modelResult } = result;
+        const { table, attached, chartRows, ...modelResult } = result;
+        if (table && chartRows) fullRows.set(table.id, chartRows);
         emit(request, { type: "stage_done", tool: call.name, rows: Number.isFinite(result.rowCount) ? result.rowCount : null });
         if (table) await addTable(table, attached);
+        // Numbers a chart may quote inline: what the model saw, plus every row behind a table.
+        collectNumbers(modelResult.data, chartEvidence);
+        if (attached) collectNumbers(attached.built.rows, chartEvidence);
+        if (chartRows) collectNumbers(chartRows.rows, chartEvidence);
         if (
           call.name === "query_analytics" &&
           result.data &&
@@ -767,6 +838,12 @@ export async function runBinaAiChat(
   const memoryUsed = memory.used();
   if (memoryUsed) sources.add(MEMORY_SOURCE);
   const allTables = pickTables(turnTables, question).map((entry) => entry.artifact);
+  // The user asked for a chart (עם גרף) and the model drew none: the server draws the shown table's main measure.
+  if (!turnCharts.length && hasChartIntent(question) && allTables[0] && allTables[0].totalRows > 1) {
+    const source = chartSources().find((entry) => entry.id === allTables[0].id);
+    const input = source ? autoChartInput(source, question) : null;
+    if (input) await drawChart(input).catch(() => null);
+  }
   // §4.8 "No rows": an empty table is not shown (the headline says nothing was found); its templates go too.
   const tables = allTables.filter((table) => table.totalRows > 0);
   const emptyResult = !tables.length && toolCalls.length > 0 && !toolCalls.some((call) => call.rowCount > 0);
@@ -780,6 +857,15 @@ export async function runBinaAiChat(
     },
   );
   const { rawActions, ...normalized } = guarded;
+  // Brevity (≤60 words of headline + notes unless the user asked for detail): enforced, not only asked for.
+  if (normalized.headline) {
+    const capped = capProse({ headline: normalized.headline, notes: normalized.notes }, { detail: wantsDetail(question), visuals: tables.length + turnCharts.length });
+    if (capped.headline !== normalized.headline || capped.notes.length !== normalized.notes.length) {
+      normalized.headline = capped.headline;
+      normalized.notes = capped.notes;
+      normalized.answer = composeAnswerText({ headline: capped.headline, notes: capped.notes, caveat: normalized.caveat });
+    }
+  }
   normalized.couldNotVerify = [
     ...new Set([...normalized.couldNotVerify, ...queryWarnings]),
   ];
@@ -873,8 +959,9 @@ export async function runBinaAiChat(
       citations: citations.slice(0, 30),
       toolCalls,
       tables,
+      charts: turnCharts,
     },
-    ...(tables.length ? { sessionPatch: { has_table: true } } : {}),
+    ...(tables.length || turnCharts.length ? { sessionPatch: { has_table: true } } : {}),
   });
 
   return {
@@ -884,5 +971,6 @@ export async function runBinaAiChat(
     citations: citations.slice(0, 30),
     toolCalls,
     tables,
+    charts: turnCharts,
   };
 }

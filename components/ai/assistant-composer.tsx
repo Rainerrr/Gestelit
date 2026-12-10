@@ -18,7 +18,7 @@ const MIC_COPY = { idle: "🎙 הקליטו שאלה", recording: "מקשיב…
 
 export const AssistantComposer = forwardRef<ComposerHandle, {
   busy: boolean;
-  /** Kept for callers; the elapsed timer is shown once, by AskProgress. */
+  /** Kept for callers; the elapsed timer is shown once, by ThinkingIndicator. */
   startedAt: number | null;
   onSend: (text: string) => void;
   onStop: () => void;
@@ -108,6 +108,7 @@ export const AssistantComposer = forwardRef<ComposerHandle, {
             }
           }}
           aria-label="הודעה לעוזר"
+          data-autofocus
           placeholder="מה תרצו לדעת?"
           className="max-h-32 min-h-9 flex-1 resize-none bg-transparent px-1.5 py-1.5 text-[16px] leading-6 placeholder:text-muted-foreground focus:outline-none lg:text-[14px]"
         />

@@ -28,7 +28,7 @@ import { GlobalSearch } from "@/components/kit/shell/global-search";
 import { FreshnessChip, useBinaFreshness } from "@/components/kit/shell/freshness-chip";
 import { useNavBadges, type NavBadges } from "@/components/kit/shell/use-nav-badges";
 import { SalesChrome, SalesExtras } from "@/components/kit/shell/sales/sales-chrome";
-import { AssistantDock, AssistantDockProvider, useAssistantDock } from "@/components/ai/assistant-dock";
+import { AssistantDock, AssistantDockLauncher, AssistantDockProvider, useAssistantDock, useAssistantSuggestion } from "@/components/ai/assistant-dock";
 import { registerPurchasingBadges } from "@/app/purchasing/_components/nav-badges";
 // Package badge sources, registered from the shell so they show from the first page (§2.2): רכש / ספקים (P3) and
 // מכירות › לקוחות (P8, registers on import). Both are GETs; a role without access gets null and no badge.
@@ -146,6 +146,7 @@ function PortalChrome({ children, role, groups, badges }: { children: ReactNode;
   const isDesktop = useIsDesktop();
   const wide = useIsWide();
   const dock = useAssistantDock();
+  const suggestion = useAssistantSuggestion();
   const meta = usePageMeta();
   const pinnedRail = useSyncExternalStore(subscribeRail, readRail, () => false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -223,10 +224,12 @@ function PortalChrome({ children, role, groups, badges }: { children: ReactNode;
             bell={bell}
           />
           <OfflineBar />
-          {/* Clips horizontal spill (a wide table, a sticky header) so nothing paints over the dock or scrolls the page. */}
-          <main id="portal-main" className="min-w-0 flex-1 overflow-x-clip">{children}</main>
+          {/* Clips horizontal spill (a wide table, a sticky header) so nothing paints over the dock or scrolls the page.
+              The bottom padding lets the last rows and table pagination scroll clear of the floating ✦ button. */}
+          <main id="portal-main" className={cn("min-w-0 flex-1 overflow-x-clip", dock.available && "pb-20")}>{children}</main>
         </div>
         <AssistantDock variant="docked" />
+        <AssistantDockLauncher />
       </div>
     );
   }
@@ -236,7 +239,8 @@ function PortalChrome({ children, role, groups, badges }: { children: ReactNode;
   for (const item of roleTabs.slice(0, 2)) {
     tabs.push({ key: item.key, label: item.label, href: navHref(item), icon: item.icon, badge: item.badge ? badges[item.badge] : undefined, badgeTone: item.badgeTone });
   }
-  tabs.push({ key: "ask", label: "שאלו", centre: true, glyph: "✦", onSelect: () => dock.open() });
+  // The centre ✦ is the phone's floating entry; a page suggestion shows as one dot on it.
+  tabs.push({ key: "ask", label: "שאלו", centre: true, glyph: "✦", onSelect: () => dock.open({ tab: "chat" }), badge: suggestion ? 1 : undefined });
   tabs.push({ key: "alerts", label: "התראות", href: "/alerts", icon: Bell });
   tabs.push({ key: "more", label: "עוד", icon: MoreHorizontal, onSelect: () => setMoreOpen(true) });
 

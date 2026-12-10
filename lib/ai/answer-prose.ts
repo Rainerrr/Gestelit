@@ -117,3 +117,53 @@ export function bodyNotesWithTable(body: string, room: number) {
 export function emptyResultFollowups(options: { procurementSearch: boolean }) {
   return ["הרחיבו לשנה", ...(options.procurementSearch ? ["חפשו בספק במקום בפריט"] : [])];
 }
+
+/* ---------- Brevity (owner feedback 10 Dec 2026: "too dense", keep answers short) ---------- */
+
+/** Prose budget of headline + notes, in words, when the user did not ask for detail. */
+export const PROSE_WORD_CAP = 60;
+/** A note longer than this is cut, at a sentence end when there is one inside the limit. */
+const NOTE_WORD_CAP = 28;
+/** Notes kept at most (the artifact carries the figures; the word budget usually binds first). */
+const NOTES_MAX = 3;
+/** "פירוט", "הסבר", "בהרחבה", "מפורט", "explain": the user asked for more than the short answer. */
+const DETAIL = /פירוט|פרט\s+לי|תפרט|הסבר|תסביר|בהרחבה|מפורט|לעומק|כל הפרטים|explain|in detail/i;
+export const wantsDetail = (question: string) => DETAIL.test(question);
+
+export const countWords = (text: string) => text.split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).length;
+
+const cutWords = (text: string, max: number) => {
+  const words = text.trim().split(/\s+/);
+  if (countWords(text) <= max) return text.trim();
+  // Prefer a whole sentence: "תאריך האספקה עבר. בגסטליט הושלמו…" keeps the first sentence, never a cut clause.
+  const sentences = text.trim().split(/(?<=[.!?])\s+/);
+  let kept = "";
+  for (const sentence of sentences) {
+    const next = kept ? `${kept} ${sentence}` : sentence;
+    if (countWords(next) > max) break;
+    kept = next;
+  }
+  if (kept) return kept;
+  const head: string[] = [];
+  let count = 0;
+  for (const word of words) {
+    if (/[\p{L}\p{N}]/u.test(word)) count += 1;
+    if (count > max) break;
+    head.push(word);
+  }
+  return `${head.join(" ").replace(/[,;:–-]+$/, "")}…`;
+};
+
+/**
+ * Headline + notes within PROSE_WORD_CAP words (unless `detail`): at most 3 notes, each cut to ~28 words, and notes
+ * are dropped from the end until the budget holds. The headline is kept (it is ≤140 characters already).
+ * `visuals` (tables + charts on screen) is kept for callers; the cap is the same with or without them.
+ */
+export function capProse(parts: { headline: string; notes: string[] }, options: { detail?: boolean; visuals?: number } = {}) {
+  if (options.detail) return parts;
+  const headline = parts.headline.trim();
+  let notes = parts.notes.map((note) => cutWords(note, NOTE_WORD_CAP)).slice(0, NOTES_MAX);
+  const total = () => countWords(headline) + notes.reduce((sum, note) => sum + countWords(note), 0);
+  while (notes.length && total() > PROSE_WORD_CAP) notes = notes.slice(0, -1);
+  return { headline, notes };
+}

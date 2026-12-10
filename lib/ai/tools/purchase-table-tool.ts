@@ -4,6 +4,7 @@ import {
   PURCHASE_GROUP_BY,
   PURCHASE_TABLE_ROW_LIMIT,
   purchaseTableArtifact,
+  purchaseTableChartRows,
   purchaseTableSummary,
   runPurchaseTable,
   validatePurchaseTableArgs,
@@ -96,7 +97,7 @@ export const purchaseTableTool: AiToolExtension = {
     const artifact = purchaseTableArtifact(result, saved);
     return {
       name: "build_purchase_table",
-      data: sanitizeToolText({ ...purchaseTableSummary(result), table: { id: artifact.id, title: artifact.title, shownToUser: true } }),
+      data: sanitizeToolText({ ...purchaseTableSummary(result), table: { id: artifact.id, title: artifact.title, shownToUser: true, columns: artifact.columns.map((column) => column.label) } }),
       rowCount: result.lines.length,
       sources: ["mart_procurement_invoice_lines"],
       citations: [{
@@ -110,6 +111,7 @@ export const purchaseTableTool: AiToolExtension = {
       }],
       freshness: null,
       table: artifact,
+      chartRows: purchaseTableChartRows(result),
     };
   },
 };

@@ -2,6 +2,8 @@ import type { AiToolResult } from "@/lib/ai/tools/bina-tools";
 import { saveTableExport } from "@/lib/ai/tables/store";
 import { buildTable, compareWeeks, genericSpec, mergeBuilt, shouldAttach, tableArtifact, tableSummaryForModel, type BuiltTable } from "@/lib/ai/tables/registry";
 import type { AiTableArtifact } from "@/lib/ai/tables/types";
+import { tableFilename } from "@/lib/ai/tables/filename";
+import { rangeText } from "@/lib/ai/tables/registry";
 
 /**
  * What the orchestrator keeps to merge two tables of the same tool into one (never sent to the model). `calls` =
@@ -62,7 +64,7 @@ export async function attachTable(
     const saved = await saveTableExport({ ownerUserId: context.identity, kind: "purchase_table", spec: genericSpec(table.kind, name, args) });
     const data = result.data as Record<string, unknown> | unknown[];
     const truncated = !Array.isArray(data) && Boolean(data && (data.truncated === true || data.detailTruncated === true || data.filesTruncated === true));
-    const artifact = tableArtifact(table, saved, { truncated });
+    const artifact = { ...tableArtifact(table, saved, { truncated }), filename: tableFilename(table.title, rangeText(args) || null) };
     const summary = tableSummaryForModel(table, artifact);
     // Keep the range evidence (procurement guards read data.range) and small results as they were.
     const range = !Array.isArray(data) && data && typeof data === "object" ? (data as { range?: unknown }).range : undefined;

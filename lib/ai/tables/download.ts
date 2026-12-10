@@ -7,6 +7,9 @@ import { runAiTool } from "@/lib/ai/tools/bina-tools";
 import { getPortalSessionUser } from "@/lib/auth/portal-session";
 import { canUseAiTool, type PortalRole } from "@/lib/auth/portal-policy";
 import { latestBinaSync } from "@/lib/ai/tables/freshness";
+import { tableFilename } from "@/lib/ai/tables/filename";
+import { chartWorkbook, parseStoredChart } from "@/lib/ai/charts/build";
+import { titleFilename } from "@/lib/ai/tables/filename";
 
 /**
  * Download of an AI table artifact: owner check, then the stored spec is re-validated and re-run against the
@@ -19,20 +22,7 @@ export type TableDownload =
   | { status: 200; body: Uint8Array; filename: string }
   | { status: 400 | 403 | 404; error: string };
 
-const safeName = (value: string) => value.replace(/[\\/:*?"<>|]/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
-const day = (date = new Date()) => new Intl.DateTimeFormat("he-IL", { timeZone: "Asia/Jerusalem", day: "numeric", month: "numeric", year: "numeric" }).format(date).replace(/\//g, ".");
-
-/**
- * §3.7 filename: "{area} {search?} {from}–{to}.xlsx" with Hebrew d.m.yyyy ("רכש למינציה 1.1.2026–9.12.2026.xlsx").
- * The title's own " · range" part is dropped so the period is never written twice; with no range the file is
- * stamped with today.
- */
-export function tableFilename(title: string, range: string | null) {
-  const area = title.split(" · ").filter((part) => !/\d{1,2}\.\d{1,2}\.\d{4}|\d{4}-\d{2}-\d{2}/.test(part)).join(" ");
-  // ISO dates in the range ("2026-01-01–2026-12-10") read as the contract's d.m.yyyy ("1.1.2026–10.12.2026").
-  const period = range?.replace(/(\d{4})-(\d{2})-(\d{2})/g, (_, year: string, month: string, date: string) => `${Number(date)}.${Number(month)}.${year}`);
-  return `${safeName(`${area} ${period || day()}`)}.xlsx`;
-}
+export { tableFilename } from "@/lib/ai/tables/filename";
 
 async function currentRole(viewer: { id: string; role?: PortalRole }): Promise<PortalRole | null> {
   if (viewer.role) return viewer.role;
@@ -63,6 +53,9 @@ export async function buildTableDownload(input: {
   if (loaded.status !== "ok") return { status: 404, error: "NOT_FOUND" };
 
   const generatedBy = await viewerName(input.viewer);
+  // A chart's data (lib/ai/charts): the points the chat showed, as one §3.7 workbook. Same owner + hash checks.
+  const chart = parseStoredChart(loaded.spec);
+  if (chart) return { status: 200, body: await buildWorkbookBuffer(chartWorkbook(chart, { generatedBy })), filename: titleFilename(chart.title) };
   if (loaded.kind === "purchase_table") {
     const role = await currentRole(input.viewer);
     if (!role) return { status: 403, error: "FORBIDDEN" };

@@ -1,9 +1,11 @@
 "use client";
 
-import { Suspense, useEffect, useSyncExternalStore, type ReactNode } from "react";
+import { Suspense, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useSalesSession } from "@/lib/sales/use-sales-session";
-import { reportHref } from "@/lib/sales/overlay-links";
+import { askContextForPath, askHref, reportHref } from "@/lib/sales/overlay-links";
+import { AssistantLauncher } from "@/components/ai/assistant-launcher";
+import { dismissNudge, isNudgeDismissed } from "@/lib/ai/nudges";
 import { useSalesResource } from "@/lib/sales/fetcher";
 import { listDueFollowUps } from "@/lib/sales/data/followups";
 import { listQuotes } from "@/lib/sales/data/quotes";
@@ -115,6 +117,29 @@ export function SalesChrome({ children, portalNav }: { children: ReactNode; port
   // ⊕ knows its context: on a customer page it opens the report with that customer.
   const handleReport = () => router.push(reportHref(currentPath(), { client: customerRef }), { scroll: false });
 
+  // The floating ✦ (owner feedback 10 Dec 2026): the ask sheet on desktop, a bottom sheet on the phone. One quiet
+  // suggestion: the follow-ups due today (the same count as the היום badge), dismissable for the day.
+  const askOpen = searchParams?.get("ask") === "1";
+  const [, setDismissed] = useState(0);
+  const followNudge = todayCount > 0 && session.user ? { id: "sales:due-today" } : null;
+  const suggestion = followNudge && !isNudgeDismissed(followNudge, session.user?.id ?? "anon")
+    ? `${todayCount === 1 ? "לקוח אחד" : `${todayCount} לקוחות`} לחזור אליהם היום. למי קודם? ›`
+    : null;
+  const handleAsk = (q?: string) => router.push(askHref(q ?? null, currentPath(), { phone: false, ...askContextForPath(pathname) }), { scroll: false });
+  const launcher = reportOpen ? null : (
+    <AssistantLauncher
+      open={askOpen}
+      onOpen={() => handleAsk()}
+      suggestion={suggestion}
+      onSuggestion={() => handleAsk("למי אני צריך לחזור היום ומי באיחור? בקצרה, לפי דחיפות.")}
+      onDismiss={() => {
+        if (followNudge) dismissNudge(followNudge, session.user?.id ?? "anon");
+        setDismissed((value) => value + 1);
+      }}
+      bottomOffset={isDesktop ? undefined : "calc(76px + env(safe-area-inset-bottom))"}
+    />
+  );
+
   if (isDesktop === null) return <main className="min-h-dvh bg-background">{children}</main>;
 
   if (isDesktop) {
@@ -146,8 +171,9 @@ export function SalesChrome({ children, portalNav }: { children: ReactNode; port
         <div className="flex min-w-0 flex-1 flex-col" style={{ paddingLeft: "var(--ask-push, 0px)" }}>
           <TopBar />
           <OfflineBar />
-          <main id="sales-main" className="min-w-0 flex-1">{children}</main>
+          <main id="sales-main" className="min-w-0 flex-1 pb-20">{children}</main>
         </div>
+        {launcher}
       </div>
     );
   }
@@ -157,7 +183,8 @@ export function SalesChrome({ children, portalNav }: { children: ReactNode; port
       <PhoneHeader title={title} back={ownMeta?.back ?? null} />
       <OfflineBar />
       {/* Clearance for the fixed bottom tabs, applied once here so old pages clear the bar too. */}
-      <main id="sales-main" className={reportOpen ? "min-w-0" : "min-w-0 pb-[calc(72px+env(safe-area-inset-bottom))]"}>{children}</main>
+      <main id="sales-main" className={reportOpen ? "min-w-0" : "min-w-0 pb-[calc(136px+env(safe-area-inset-bottom))]"}>{children}</main>
+      {launcher}
       {!reportOpen ? (
         <BottomTabs
           tabs={bottomTabs(navUser, badges)}
