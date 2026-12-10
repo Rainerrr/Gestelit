@@ -5,7 +5,6 @@ import { cn } from "@/lib/utils";
 import { AssistantAnswerView } from "@/components/ai/assistant-answer";
 import { AskProgress } from "@/components/ai/ask-progress";
 import { saveTableReport } from "@/components/ai/assistant-saved";
-import { useToast } from "@/components/kit/feedback/toast";
 import type { AskInput, AssistantTurn, StageLine } from "@/components/ai/assistant-types";
 
 /**
@@ -33,7 +32,6 @@ export function AssistantThread({ turns, busy, startedAt, stages, error, onRetry
   const lastAnswer = useRef<HTMLElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const last = turns.at(-1);
-  const { toast } = useToast();
 
   // "☆ שמירה" on an answer (§4.9): saved for the signed-in user only, named after the question asked (its label),
   // else the table title (screen-generic, e.g. "חשבוניות פתוחות"), else the headline.
@@ -43,8 +41,8 @@ export function AssistantThread({ turns, busy, startedAt, stages, error, onRetry
     const table = turn?.answer?.tables?.find((entry) => entry.id === tableId);
     const asked = (question?.label || question?.content || "").replace(/^[\s✦⤓]+/, "").trim();
     const name = (asked.length <= 80 ? asked : "") || table?.title || turn?.answer?.headline || asked.slice(0, 80) || "טבלה שמורה";
-    const saved = await saveTableReport({ tableId, name, prompt: question?.label ?? question?.content ?? name }).catch(() => false);
-    toast({ text: saved ? "נשמר בשמורים של ✦ שאלו" : "לא הצלחנו לשמור. נסו שוב.", tone: saved ? undefined : "danger" });
+    // The answer shows the result inline ("★ נשמר"); a floating toast would sit over the page's table cells (§8.2).
+    return Boolean(await saveTableReport({ tableId, name, prompt: question?.label ?? question?.content ?? name }).catch(() => false));
   };
 
   useEffect(() => {
@@ -59,12 +57,12 @@ export function AssistantThread({ turns, busy, startedAt, stages, error, onRetry
       {turns.map((turn, index) => (
         turn.role === "user" ? (
           <div key={index} className="flex justify-start">
-            <p className="max-w-[92%] rounded-lg bg-sunken px-3 py-2 text-[14px] leading-5">{turn.label ?? turn.content}</p>
+            <p className="max-w-[92%] rounded-lg bg-sunken px-3 py-2 text-[14px] leading-5">{(turn.label ?? turn.content).replace(/\s*›\s*$/, "")}</p>
           </div>
         ) : (
           <article key={index} ref={index === turns.length - 1 ? lastAnswer : undefined} aria-label="תשובה">
             {turn.answer ? (
-              <AssistantAnswerView answer={turn.answer} stages={turn.stages} question={turns[index - 1]?.role === "user" ? turns[index - 1].label ?? turns[index - 1].content : undefined} onAsk={onAsk} disabled={busy} onSaveReport={(tableId) => void handleSaveReport(index, tableId)} />
+              <AssistantAnswerView answer={turn.answer} stages={turn.stages} question={turns[index - 1]?.role === "user" ? turns[index - 1].label ?? turns[index - 1].content : undefined} onAsk={onAsk} disabled={busy} onSaveReport={(tableId) => handleSaveReport(index, tableId)} />
             ) : (
               <p className="text-[14px]">{turn.content}</p>
             )}

@@ -9,6 +9,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { cn } from "@/lib/utils";
 import { clearPageMeta, setPageMeta } from "@/components/kit/page/page-meta";
 import { PageTabs, type PageTabsProps } from "@/components/kit/page/page-tabs";
+import { ChipRow } from "@/components/kit/page/chip-row";
 import { useAssistantScreenContext, type ScreenContext } from "@/components/ai/use-assistant-screen-context";
 import { tokens } from "@/components/kit/tokens";
 
@@ -129,7 +130,7 @@ export function PageHeader({ title, context, back, primary, actions = [], overfl
   const hasActions = Boolean(primary || actions.length || visibleOverflow.length || exportSlot);
   // Phone with nothing visible (title sr-only, back link desktop-only, no actions): take the header out of the flow
   // and cancel the section gap it would leave above the next block.
-  const phoneHidden = !showTitleOnPhone && !hasActions;
+  const phoneHidden = !showTitleOnPhone && !hasActions && !context;
 
   return (
     <header className={cn("space-y-1", phoneHidden && !tabs && !nudge && "max-lg:sr-only max-lg:[&:first-child+*]:!mt-0")}>
@@ -143,13 +144,26 @@ export function PageHeader({ title, context, back, primary, actions = [], overfl
       {/* Desktop: one 56px row (§3.5): h1 · context · nudge on one line, actions at the end; nothing wraps under
           the h1. Phone: the phone header already shows the title, so the h1 is visually hidden (R12, no repeat). */}
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 lg:min-h-9 lg:flex-nowrap lg:items-center">
-        <div className={cn("min-w-0 lg:flex lg:flex-1 lg:items-baseline lg:gap-3", !showTitleOnPhone && "max-lg:sr-only")}>
-          <div className="flex min-w-0 shrink-0 items-center gap-2 lg:max-w-[60%]">
+        {/* Phone: the h1 is hidden (the phone header carries the title) but the context line stays visible: it holds
+            the BINA freshness and the caveats ("חוב לפי סימון 'שולם' (הערכה)") that change a decision. */}
+        <div className={cn("min-w-0 lg:flex lg:flex-1 lg:items-baseline lg:gap-3", !showTitleOnPhone && !context && "max-lg:sr-only")}>
+          <div className={cn("flex min-w-0 shrink-0 items-center gap-2 lg:max-w-[60%]", !showTitleOnPhone && "max-lg:sr-only")}>
             <h1 className={cn(tokens.h1, "truncate max-lg:sr-only")}>{title}</h1>
             {titleAddon}
           </div>
-          {context ? <div className={cn(tokens.meta, "mt-0.5 min-w-0 lg:mt-0 lg:truncate")}>{context}</div> : null}
-          {nudge ? <div className="hidden min-w-0 shrink truncate text-[13px] text-muted-foreground lg:block">{nudge}</div> : null}
+          {/* A sentence (the memory page's privacy line) may take two lines rather than end in "…"; structured
+              context (range · freshness) stays on one line with its full text on hover. */}
+          {context ? (
+            <div
+              title={typeof context === "string" ? context : undefined}
+              className={cn(tokens.meta, "mt-0.5 min-w-0 lg:mt-0", typeof context === "string" && context.length > 48 ? "lg:line-clamp-2" : "lg:truncate")}
+            >
+              {context}
+            </div>
+          ) : null}
+          {/* The nudge gives way first ([flex-shrink:100]: the context keeps its text) and, when it runs out of room,
+              it steps aside (hidden, never chopped mid-word or mid-number by overflow:hidden). */}
+          {nudge ? <ChipRow mode="scroll" hideWhenCut className="hidden min-h-0 text-[13px] text-muted-foreground [flex-shrink:100] lg:flex">{nudge}</ChipRow> : null}
         </div>
         {hasActions ? (
           // RTL: the first child sits nearest the title. Primary, then actions (Excel last = far end), then ⋯.

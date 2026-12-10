@@ -1,28 +1,17 @@
 import "server-only";
 
-import ExcelJS from "exceljs";
-import type { SalesListParams, SalesReportData } from "@/lib/data/sales-log";
-import { SALES_EVENT_TYPE_LABELS } from "@/lib/data/sales-log-utils";
+import type ExcelJS from "exceljs";
+import { buildWorkbook, type XlsxColumn, type XlsxDetails, type XlsxSheet } from "@/lib/export/xlsx";
+import { xlsxFilename } from "@/lib/export/xlsx-filename";
+import type { SalesListParams, SalesReportActivityRow, SalesReportData } from "@/lib/data/sales-log";
+import { DORMANCY, eventTypeLabel, touchLabelText, type DormancyBucket } from "@/lib/sales/labels";
 
-const COLORS = {
-  ink: "172033",
-  muted: "667085",
-  border: "D7DFEA",
-  brand: "5B21B6",
-  brandSoft: "EDE9FE",
-  blue: "2563EB",
-  blueSoft: "DBEAFE",
-  green: "15803D",
-  greenSoft: "DCFCE7",
-  amber: "B45309",
-  amberSoft: "FEF3C7",
-  red: "B91C1C",
-  redSoft: "FEE2E2",
-  surface: "F8FAFC",
-  white: "FFFFFF",
-};
-
-const eventLabels: Record<string, string> = SALES_EVENT_TYPE_LABELS;
+/**
+ * The sales Excel (activity on /sales/activity, the team on /sales/team, the admin sales log) through the shared
+ * §3.7 contract (lib/export/xlsx.ts): row 1 is always the header, typed columns, real dates, a סה״כ row with
+ * SUBTOTAL(109) per currency, sheet order פירוט → סיכומים → פרטים, and a Hebrew file name.
+ * The activity sheet keeps the 9 Dec meeting rule: full notes, wrapped, rows tall enough to read them.
+ */
 
 const statusLabels: Record<string, string> = {
   new: "חדש",
@@ -38,168 +27,9 @@ export type SalesWorkbookOptions = {
   scope: "admin" | "personal" | "my_customers";
   ownerName?: string;
   filters?: SalesListParams;
+  /** File/details title ("פעילות הצוות"); defaults from the scope. */
+  area?: string;
 };
-
-function asDate(value: string | null | undefined) {
-  if (!value) return null;
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? null : date;
-}
-
-function styleTitle(sheet: ExcelJS.Worksheet, title: string, subtitle: string) {
-  sheet.mergeCells("A1:H1");
-  const titleCell = sheet.getCell("A1");
-  titleCell.value = title;
-  titleCell.font = { name: "Arial", size: 22, bold: true, color: { argb: COLORS.white } };
-  titleCell.alignment = { horizontal: "right", vertical: "middle" };
-  titleCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: COLORS.brand } };
-  sheet.getRow(1).height = 38;
-
-  sheet.mergeCells("A2:H2");
-  const subtitleCell = sheet.getCell("A2");
-  subtitleCell.value = subtitle;
-  subtitleCell.font = { name: "Arial", size: 10, color: { argb: COLORS.muted } };
-  subtitleCell.alignment = { horizontal: "right", vertical: "middle", wrapText: true };
-  subtitleCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: COLORS.surface } };
-  sheet.getRow(2).height = 26;
-}
-
-function sectionHeader(sheet: ExcelJS.Worksheet, row: number, title: string, endColumn = 8) {
-  sheet.mergeCells(row, 1, row, endColumn);
-  const cell = sheet.getCell(row, 1);
-  cell.value = title;
-  cell.font = { name: "Arial", size: 12, bold: true, color: { argb: COLORS.ink } };
-  cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: COLORS.brandSoft } };
-  cell.alignment = { horizontal: "right", vertical: "middle" };
-  cell.border = { bottom: { style: "thin", color: { argb: COLORS.border } } };
-  sheet.getRow(row).height = 25;
-}
-
-function metric(sheet: ExcelJS.Worksheet, row: number, column: number, label: string, value: string | number, tone = COLORS.blueSoft) {
-  const labelCell = sheet.getCell(row, column);
-  const valueCell = sheet.getCell(row + 1, column);
-  labelCell.value = label;
-  valueCell.value = value;
-  for (const cell of [labelCell, valueCell]) {
-    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: tone } };
-    cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
-    cell.border = {
-      top: { style: "thin", color: { argb: COLORS.border } },
-      bottom: { style: "thin", color: { argb: COLORS.border } },
-      left: { style: "thin", color: { argb: COLORS.border } },
-      right: { style: "thin", color: { argb: COLORS.border } },
-    };
-  }
-  labelCell.font = { name: "Arial", size: 9, color: { argb: COLORS.muted } };
-  valueCell.font = { name: "Arial", size: 15, bold: true, color: { argb: COLORS.ink } };
-}
-
-function money(value: number, currency: string) {
-  return new Intl.NumberFormat("he-IL", {
-    style: "currency",
-    currency,
-    maximumFractionDigits: 0,
-  }).format(value);
-}
-
-function setupSheet(sheet: ExcelJS.Worksheet) {
-  sheet.views = [{ rightToLeft: true, state: "frozen", ySplit: 2 }];
-  sheet.properties.defaultRowHeight = 20;
-  sheet.pageSetup = {
-    orientation: "landscape",
-    fitToPage: true,
-    fitToWidth: 1,
-    fitToHeight: 0,
-    margins: { left: 0.25, right: 0.25, top: 0.5, bottom: 0.5, header: 0.2, footer: 0.2 },
-  };
-  sheet.headerFooter.oddFooter = "&RGestelit | &D &T&Cעמוד &P מתוך &N";
-}
-
-function addSummarySheet(workbook: ExcelJS.Workbook, report: SalesReportData, options: SalesWorkbookOptions) {
-  const sheet = workbook.addWorksheet("סיכום", { properties: { tabColor: { argb: COLORS.brand } } });
-  setupSheet(sheet);
-  sheet.columns = Array.from({ length: 8 }, () => ({ width: 18 }));
-  const scopeLabel = options.scope === "admin"
-    ? "דוח ניהולי"
-    : options.scope === "my_customers"
-      ? `הלקוחות שלי · ${options.ownerName ?? "מנהל לקוח"}`
-      : `דוח אישי · ${options.ownerName ?? "איש מכירות"}`;
-  styleTitle(sheet, "דוח מכירות Gestelit", `${scopeLabel} | ${new Date(report.dateFrom).toLocaleDateString("he-IL")} - ${new Date(report.dateTo).toLocaleDateString("he-IL")} | הופק ${new Date(report.generatedAt).toLocaleString("he-IL")}`);
-
-  sectionHeader(sheet, 4, "תמונת מצב");
-  metric(sheet, 5, 1, "פעילויות", report.summary.analytics.filteredCount, COLORS.blueSoft);
-  metric(sheet, 5, 2, "פולואפים פתוחים", report.summary.openFollowUps, COLORS.amberSoft);
-  metric(sheet, 5, 3, "פולואפים באיחור", report.summary.overdueFollowUps, report.summary.overdueFollowUps ? COLORS.redSoft : COLORS.greenSoft);
-  metric(sheet, 5, 4, "פתוח", report.summary.analytics.funnel.open, COLORS.blueSoft);
-  metric(sheet, 5, 5, "זכיות", report.summary.analytics.funnel.won, COLORS.greenSoft);
-  metric(sheet, 5, 6, "אבד", report.summary.analytics.funnel.lost, COLORS.redSoft);
-  metric(sheet, 5, 7, "שיעור זכייה", `${Math.round(report.summary.analytics.funnel.winRate * 100)}%`, COLORS.greenSoft);
-  metric(sheet, 5, 8, "שיוך לאינדקס", `${report.summary.analytics.dataQuality.clientLinkRate}%`, COLORS.brandSoft);
-  sheet.getRow(5).height = 24;
-  sheet.getRow(6).height = 34;
-
-  sectionHeader(sheet, 8, "כספים לפי מטבע - ללא ערבוב מטבעות");
-  sheet.getRow(9).values = ["מטבע", "פייפליין פתוח", "הכנסה שנסגרה", "עסקאות פתוחות", "זכיות"];
-  styleTableHeader(sheet.getRow(9));
-  let row = 10;
-  for (const currency of report.summary.analytics.currencies) {
-    sheet.getRow(row).values = [currency.currency, money(currency.estimatedPipeline, currency.currency), money(currency.wonRevenue, currency.currency), currency.openCount, currency.wonCount];
-    styleBodyRow(sheet.getRow(row), row % 2 === 0);
-    row += 1;
-  }
-  if (row === 10) {
-    sheet.getCell("A10").value = "אין סכומים בתקופה שנבחרה";
-    sheet.getCell("A10").font = { italic: true, color: { argb: COLORS.muted } };
-    row += 1;
-  }
-
-  sectionHeader(sheet, row + 1, "לקוחות והזדמנויות מובילים");
-  const headerRow = row + 2;
-  sheet.getRow(headerRow).values = ["לקוח", "איש מכירות", "קבוצה", "פעילויות", "פייפליין", "פעולה הבאה", "ציון עדיפות", "פעילות אחרונה"];
-  styleTableHeader(sheet.getRow(headerRow));
-  let opportunityRow = headerRow + 1;
-  for (const item of report.summary.analytics.opportunities.slice(0, 15)) {
-    sheet.getRow(opportunityRow).values = [item.customerName, item.salesperson, item.customerGroup, item.activityCount, item.estimatedPipeline, item.nextActionDate ? asDate(item.nextActionDate) : null, item.priorityScore, asDate(item.lastActivityAt)];
-    sheet.getCell(opportunityRow, 5).numFmt = "#,##0.00";
-    sheet.getCell(opportunityRow, 6).numFmt = "dd/mm/yyyy";
-    sheet.getCell(opportunityRow, 8).numFmt = "dd/mm/yyyy hh:mm";
-    styleBodyRow(sheet.getRow(opportunityRow), opportunityRow % 2 === 0);
-    opportunityRow += 1;
-  }
-
-  sectionHeader(sheet, opportunityRow + 1, "איכות דיווח");
-  const quality = report.summary.analytics.dataQuality;
-  const qualityRows = [
-    ["שיוך לקוח לאינדקס", quality.clientLinkRate],
-    ["תיעוד סכום", quality.valueCaptureRate],
-    ["תיעוד איש קשר", quality.contactCaptureRate],
-    ["פעולה הבאה", quality.nextActionRate],
-    ["סגירת תוצאה", quality.outcomeClosureRate],
-  ];
-  qualityRows.forEach(([label, value], index) => {
-    const target = opportunityRow + 2 + index;
-    sheet.getRow(target).values = [label, `${value}%`];
-    styleBodyRow(sheet.getRow(target), index % 2 === 0);
-  });
-}
-
-function styleTableHeader(row: ExcelJS.Row) {
-  row.height = 26;
-  row.eachCell((cell) => {
-    cell.font = { name: "Arial", size: 10, bold: true, color: { argb: COLORS.white } };
-    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: COLORS.ink } };
-    cell.alignment = { horizontal: "right", vertical: "middle", wrapText: true };
-  });
-}
-
-function styleBodyRow(row: ExcelJS.Row, alternate: boolean) {
-  row.eachCell({ includeEmpty: true }, (cell) => {
-    cell.font = { name: "Arial", size: 10, color: { argb: COLORS.ink } };
-    cell.alignment = { horizontal: "right", vertical: "top", wrapText: true };
-    if (alternate) cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: COLORS.surface } };
-    cell.border = { bottom: { style: "hair", color: { argb: COLORS.border } } };
-  });
-}
 
 /** Approximate characters per line of a wrapped Arial 10 cell of the given Excel column width. */
 const CHARS_PER_WIDTH_UNIT = 1.1;
@@ -224,150 +54,266 @@ export function estimateWrappedRowHeight(cells: Array<[text: string | null | und
   return Math.min(MAX_ROW_HEIGHT, Math.max(MIN_ROW_HEIGHT, lines * LINE_HEIGHT_POINTS + 6));
 }
 
-/** The activity sheet's columns, in order (A..S). The notes column is wide and every text column wraps. */
+/** The activity sheet's columns, in order. Long text columns have a fixed width and wrap. */
 export const ACTIVITY_SHEET_COLUMNS = [
-  { header: "תאריך ושעה", width: 17 },
-  { header: "לקוח", width: 24 },
-  { header: "קוד לקוח", width: 11 },
-  { header: "מהות", width: 13 },
-  { header: "סיבה", width: 20 },
-  { header: "מצב", width: 12 },
-  { header: "הערות", width: 60 },
-  { header: "צעד הבא", width: 32 },
-  { header: "מועד חזרה", width: 13 },
-  { header: "רושם", width: 16 },
-  { header: "מנהל לקוח", width: 16 },
-  { header: "איש קשר", width: 16 },
-  { header: "קשר בפועל", width: 11 },
-  { header: "סיכום AI", width: 40 },
-  { header: "מטבע", width: 8 },
-  { header: "פייפליין", width: 14 },
-  { header: "הכנסה בפועל", width: 14 },
-  { header: "קבוצה", width: 15 },
-  { header: "אזור", width: 15 },
-] as const;
+  { key: "event_at", label: "תאריך ושעה", type: "datetime" },
+  { key: "customer_name", label: "לקוח", width: 24 },
+  { key: "customer_code", label: "קוד לקוח", type: "id" },
+  { key: "nature", label: "מהות", type: "text" },
+  { key: "contact_reason", label: "סיבה", width: 20 },
+  { key: "status", label: "מצב", type: "text", labels: statusLabels },
+  { key: "raw_note", label: "הערות", width: 60 },
+  { key: "ai_next_action", label: "צעד הבא", width: 32 },
+  { key: "next_action_date", label: "מועד חזרה", type: "date" },
+  { key: "salesperson", label: "רושם", type: "text" },
+  { key: "account_manager", label: "מנהל לקוח", type: "text" },
+  { key: "contact_person", label: "איש קשר", type: "text" },
+  { key: "contact_occurred", label: "קשר בפועל", type: "text" },
+  { key: "ai_summary", label: "סיכום AI", width: 40 },
+  { key: "currency", label: "מטבע", type: "text" },
+  { key: "estimated_revenue", label: "פייפליין", type: "money", currencyKey: "currency", sum: true },
+  { key: "actual_revenue", label: "הכנסה בפועל", type: "money", currencyKey: "currency", sum: true },
+  { key: "customer_group", label: "קבוצה", type: "text" },
+  { key: "area", label: "אזור", type: "text" },
+] as const satisfies readonly XlsxColumn[];
 
-const column = (header: (typeof ACTIVITY_SHEET_COLUMNS)[number]["header"]) => ACTIVITY_SHEET_COLUMNS.findIndex((item) => item.header === header) + 1;
-const widthOf = (header: (typeof ACTIVITY_SHEET_COLUMNS)[number]["header"]) => ACTIVITY_SHEET_COLUMNS[column(header) - 1].width;
+const WRAPPED = ["raw_note", "ai_next_action", "ai_summary", "contact_reason", "customer_name"] as const;
+const widthOf = (key: (typeof WRAPPED)[number]) => (ACTIVITY_SHEET_COLUMNS as readonly XlsxColumn[]).find((column) => column.key === key)?.width ?? 20;
 
-function addActivitySheet(workbook: ExcelJS.Workbook, report: SalesReportData) {
-  const sheet = workbook.addWorksheet("פעילויות", { properties: { tabColor: { argb: COLORS.blue } } });
-  setupSheet(sheet);
-  sheet.views = [{ rightToLeft: true, state: "frozen", ySplit: 4 }];
-  sheet.columns = ACTIVITY_SHEET_COLUMNS.map((item) => ({ width: item.width }));
-  styleTitle(sheet, "פירוט פעילויות", `${report.rows.length} רשומות | כל הסכומים נשמרים במטבע המקורי`);
-  sheet.mergeCells("A3:S3");
-  sheet.getCell("A3").value = "רושם = מי שתיעד את הפעילות; מנהל לקוח = הבעלים הקבוע של הלקוח. הערות מלאות, ללא קיצור.";
-  sheet.getCell("A3").font = { name: "Arial", size: 9, italic: true, color: { argb: COLORS.muted } };
-  sheet.getCell("A3").alignment = { horizontal: "right" };
-  sheet.getRow(4).values = ACTIVITY_SHEET_COLUMNS.map((item) => item.header);
-  styleTableHeader(sheet.getRow(4));
-  sheet.autoFilter = { from: "A4", to: "S4" };
+const numberOrNull = (value: unknown) => {
+  if (value === null || value === undefined || value === "") return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+};
 
-  report.rows.forEach((item, index) => {
-    const rowIndex = index + 5;
-    const row = sheet.getRow(rowIndex);
-    const nature = item.touch_label ?? eventLabels[item.event_type] ?? item.event_type;
-    row.values = [
-      asDate(item.event_at), item.customer_name, item.customer_code, nature, item.contact_reason ?? null,
-      statusLabels[item.status] ?? item.status, item.raw_note, item.ai_next_action,
-      item.next_action_date ? asDate(item.next_action_date) : null, item.salesperson, item.account_manager ?? null,
-      item.contact_person,
-      item.contact_occurred === true ? "כן" : item.contact_occurred === false ? "לא" : "לא סומן",
-      item.ai_summary, item.currency || "ILS", Number(item.estimated_revenue ?? 0), Number(item.actual_revenue ?? 0),
-      item.customer_group, item.area,
-    ];
-    row.getCell(column("תאריך ושעה")).numFmt = "dd/mm/yyyy hh:mm";
-    row.getCell(column("מועד חזרה")).numFmt = "dd/mm/yyyy";
-    row.getCell(column("פייפליין")).numFmt = "#,##0.00";
-    row.getCell(column("הכנסה בפועל")).numFmt = "#,##0.00";
-    styleBodyRow(row, index % 2 === 1);
-    row.height = estimateWrappedRowHeight([
-      [item.raw_note, widthOf("הערות")],
-      [item.ai_next_action, widthOf("צעד הבא")],
-      [item.ai_summary, widthOf("סיכום AI")],
-      [item.contact_reason, widthOf("סיבה")],
-      [item.customer_name, widthOf("לקוח")],
-    ]);
-    const status = item.status;
-    row.getCell(column("מצב")).fill = {
-      type: "pattern",
-      pattern: "solid",
-      fgColor: { argb: status === "won" ? COLORS.greenSoft : status === "lost" ? COLORS.redSoft : status === "follow_up" ? COLORS.amberSoft : COLORS.blueSoft },
+const nature = (row: SalesReportActivityRow) => touchLabelText(row.touch_label) ?? eventTypeLabel(row.event_type);
+
+function activitySheet(report: SalesReportData): XlsxSheet {
+  return {
+    // §3.7: the detail sheet is always "פירוט" (the summaries follow it, then פרטים).
+    name: "פירוט",
+    columns: ACTIVITY_SHEET_COLUMNS.map((column) => ({ ...column }) as XlsxColumn),
+    rowNoun: { one: "פעילות אחת", many: "פעילויות" },
+    rows: report.rows.map((row) => ({
+      event_at: row.event_at,
+      customer_name: row.customer_name,
+      customer_code: row.customer_code,
+      nature: nature(row),
+      contact_reason: row.contact_reason ?? null,
+      status: row.status,
+      raw_note: row.raw_note,
+      ai_next_action: row.ai_next_action,
+      next_action_date: row.next_action_date,
+      salesperson: row.salesperson,
+      account_manager: row.account_manager ?? null,
+      contact_person: row.contact_person,
+      // Unknown is blank, not "לא סומן" (§3.7 unknowns).
+      contact_occurred: row.contact_occurred === true ? "כן" : row.contact_occurred === false ? "לא" : null,
+      ai_summary: row.ai_summary,
+      currency: row.currency || "ILS",
+      estimated_revenue: numberOrNull(row.estimated_revenue),
+      actual_revenue: numberOrNull(row.actual_revenue),
+      customer_group: row.customer_group,
+      area: row.area,
+    })),
+  };
+}
+
+function repSheet(report: SalesReportData, personal: boolean): XlsxSheet {
+  const reps = report.summary.analytics.reps;
+  const unique = new Set(reps.map((rep) => rep.salesperson)).size === reps.length;
+  return {
+    name: personal ? "סיכום שלי" : "סיכום לפי איש מכירות",
+    rowNoun: unique ? { one: "איש מכירות אחד", many: "אנשי מכירות" } : undefined,
+    columns: [
+      { key: "salesperson", label: "איש מכירות", type: "text" },
+      { key: "currency", label: "מטבע", type: "text" },
+      { key: "activityCount", label: "פעילויות", type: "integer", sum: true },
+      { key: "uniqueClients", label: "לקוחות", type: "integer" },
+      { key: "wonCount", label: "נסגרו", type: "integer", sum: true },
+      { key: "lostCount", label: "לא נסגרו", type: "integer", sum: true },
+      { key: "conversionRate", label: "אחוז זכייה", type: "percent" },
+      { key: "overdueFollowUps", label: "חזרות באיחור", type: "integer", sum: true },
+      { key: "estimatedPipeline", label: "פייפליין", type: "money", currencyKey: "currency", sum: true },
+      { key: "wonRevenue", label: "הכנסה שנסגרה", type: "money", currencyKey: "currency", sum: true },
+      { key: "lastActivityAt", label: "פעילות אחרונה", type: "datetime" },
+    ],
+    rows: reps
+      .slice()
+      .sort((a, b) => b.activityCount - a.activityCount || a.salesperson.localeCompare(b.salesperson, "he"))
+      .map((rep) => ({
+        salesperson: rep.salesperson,
+        currency: rep.currency || "ILS",
+        activityCount: rep.activityCount,
+        uniqueClients: rep.uniqueClients,
+        wonCount: rep.wonCount,
+        lostCount: rep.lostCount,
+        // A win rate with no decided deals is unknown, not 0%.
+        conversionRate: rep.wonCount + rep.lostCount > 0 ? rep.conversionRate : null,
+        overdueFollowUps: rep.overdueFollowUps,
+        estimatedPipeline: rep.estimatedPipeline || null,
+        wonRevenue: rep.wonRevenue || null,
+        lastActivityAt: rep.lastActivityAt,
+      })),
+  };
+}
+
+/** Per customer (and currency): how much activity, the last touch, open follow-ups, money. Sorted by activity. */
+function customerSheet(report: SalesReportData): XlsxSheet {
+  type Acc = {
+    customer: string; code: number | null; currency: string; activities: number; open: number; won: number;
+    last: string | null; pipeline: number; revenue: number; manager: string | null;
+  };
+  const map = new Map<string, Acc>();
+  for (const row of report.rows) {
+    const currency = row.currency || "ILS";
+    const key = `${row.customer_code ?? row.local_client_id ?? row.customer_name}|${currency}`;
+    const acc = map.get(key) ?? {
+      customer: row.customer_name, code: row.customer_code, currency, activities: 0, open: 0, won: 0, last: null, pipeline: 0, revenue: 0,
+      manager: row.account_manager ?? null,
     };
-  });
+    acc.activities += 1;
+    if (row.status === "follow_up" || row.status === "open" || row.status === "new") acc.open += 1;
+    if (row.status === "won") acc.won += 1;
+    if (!acc.last || row.event_at > acc.last) acc.last = row.event_at;
+    acc.pipeline += numberOrNull(row.estimated_revenue) ?? 0;
+    acc.revenue += numberOrNull(row.actual_revenue) ?? 0;
+    map.set(key, acc);
+  }
+  const rows = Array.from(map.values()).sort((a, b) => b.activities - a.activities || (b.last ?? "").localeCompare(a.last ?? ""));
+  return {
+    name: "סיכום לפי לקוח",
+    columns: [
+      { key: "customer", label: "לקוח", type: "text" },
+      { key: "code", label: "קוד לקוח", type: "id" },
+      { key: "manager", label: "מנהל לקוח", type: "text" },
+      { key: "currency", label: "מטבע", type: "text" },
+      { key: "activities", label: "פעילויות", type: "integer", sum: true },
+      { key: "open", label: "פתוחות", type: "integer", sum: true },
+      { key: "won", label: "נסגרו", type: "integer", sum: true },
+      { key: "pipeline", label: "פייפליין", type: "money", currencyKey: "currency", sum: true },
+      { key: "revenue", label: "הכנסה בפועל", type: "money", currencyKey: "currency", sum: true },
+      { key: "last", label: "פעילות אחרונה", type: "datetime" },
+    ],
+    rows: rows.map((row) => ({
+      customer: row.customer,
+      code: row.code,
+      manager: row.manager,
+      currency: row.currency,
+      activities: row.activities,
+      open: row.open,
+      won: row.won,
+      pipeline: row.pipeline || null,
+      revenue: row.revenue || null,
+      last: row.last,
+    })),
+  };
 }
 
-function addPerformanceSheet(workbook: ExcelJS.Workbook, report: SalesReportData, personal: boolean) {
-  const sheet = workbook.addWorksheet(personal ? "הביצועים שלי" : "ביצועי צוות", { properties: { tabColor: { argb: COLORS.green } } });
-  setupSheet(sheet);
-  sheet.columns = [{ width: 24 }, { width: 12 }, { width: 12 }, { width: 12 }, { width: 12 }, { width: 17 }, { width: 17 }, { width: 12 }, { width: 20 }];
-  styleTitle(sheet, personal ? "הביצועים שלי" : "ביצועי צוות", "תוצאה לצד פעילות; הכנסות ופייפליין מוצגים לפי מטבע");
-  sheet.getRow(4).values = ["איש מכירות", "מטבע", "פעילויות", "לקוחות", "זכיות", "שיעור המרה", "פייפליין", "באיחור", "פעילות אחרונה"];
-  styleTableHeader(sheet.getRow(4));
-  report.summary.analytics.reps.forEach((rep, index) => {
-    const row = sheet.getRow(index + 5);
-    row.values = [rep.salesperson, rep.currency, rep.activityCount, rep.uniqueClients, rep.wonCount, rep.conversionRate, rep.estimatedPipeline, rep.overdueFollowUps, asDate(rep.lastActivityAt)];
-    row.getCell(6).numFmt = "0%";
-    row.getCell(7).numFmt = "#,##0.00";
-    row.getCell(9).numFmt = "dd/mm/yyyy hh:mm";
-    styleBodyRow(row, index % 2 === 1);
-  });
+const dayLabel = (iso: string) => {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jerusalem", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date(iso));
+  const get = (type: string) => Number(parts.find((part) => part.type === type)?.value ?? 0);
+  return `${get("day")}.${get("month")}.${get("year")}`;
+};
+
+const COVERAGE_LABELS: Record<string, string> = { gestelit_only: "דיווחי Gestelit בלבד" };
+
+function filterLabels(filters: SalesListParams, options: SalesWorkbookOptions): Array<[string, string]> {
+  const out: Array<[string, string]> = [];
+  if (options.scope === "personal") out.push(["רושם", options.ownerName ?? "המשתמש המחובר"]);
+  if (options.scope === "my_customers") out.push(["מנהל לקוח", options.ownerName ?? "המשתמש המחובר"]);
+  if (filters.salesperson) out.push(["איש מכירות", filters.salesperson]);
+  if (filters.client) out.push(["לקוח", filters.client]);
+  if (filters.search) out.push(["חיפוש", filters.search]);
+  if (filters.eventType) out.push(["מהות", eventTypeLabel(filters.eventType)]);
+  if (filters.status) out.push(["מצב", statusLabels[filters.status] ?? filters.status]);
+  if (filters.accountManager) out.push(["מנהל לקוח", filters.accountManager]);
+  if (filters.customerGroup) out.push(["קבוצת לקוח", filters.customerGroup]);
+  if (filters.area) out.push(["אזור", filters.area]);
+  if (filters.dormancyBucket) out.push(["מצב קשר", DORMANCY[filters.dormancyBucket as DormancyBucket]?.label ?? filters.dormancyBucket]);
+  if (filters.coverage) out.push(["כיסוי נתונים", COVERAGE_LABELS[filters.coverage] ?? filters.coverage]);
+  return out;
 }
 
-function addMetadataSheet(workbook: ExcelJS.Workbook, report: SalesReportData, options: SalesWorkbookOptions) {
-  const sheet = workbook.addWorksheet("פרטי הדוח", { properties: { tabColor: { argb: COLORS.muted } } });
-  setupSheet(sheet);
-  sheet.columns = [{ width: 26 }, { width: 64 }];
-  styleTitle(sheet, "פרטי הדוח", "עקיבות, חתך והגדרות שימוש");
-  const filters = options.filters ?? {};
-  const rows: Array<[string, string | number]> = [
-    ["היקף הרשאה", options.scope === "admin"
-      ? "ניהולי - כל הרשומות המורשות"
-      : options.scope === "my_customers"
-        ? `הלקוחות שלי - כל הפעילויות על הלקוחות של ${options.ownerName ?? "משתמש מחובר"}`
-        : `אישי - ${options.ownerName ?? "משתמש מחובר"}`],
-    ["הופק בתאריך", new Date(report.generatedAt).toLocaleString("he-IL")],
-    ["מתאריך", new Date(report.dateFrom).toLocaleString("he-IL")],
-    ["עד תאריך", new Date(report.dateTo).toLocaleString("he-IL")],
-    ["איש מכירות", options.scope === "personal" ? options.ownerName ?? "משתמש מחובר" : filters.salesperson ?? "הכל"],
-    ["לקוח", filters.client ?? "הכל"],
-    ["סוג פעילות", filters.eventType ? eventLabels[filters.eventType] ?? filters.eventType : "הכל"],
-    ["סטטוס", filters.status ? statusLabels[filters.status] ?? filters.status : "הכל"],
-    ["מנהל לקוח", filters.accountManager ?? "הכל"],
-    ["קבוצת לקוח", filters.customerGroup ?? "הכל"],
-    ["אזור", filters.area ?? "הכל"],
-    ["מצב קשר", filters.dormancyBucket ?? "הכל"],
-    ["כיסוי נתונים", filters.coverage ?? "הכל"],
-    ["מספר רשומות", report.rows.length],
-    ["כיסוי היסטורי", "פעילויות Gestelit מלאות בטווח הנבחר; CRM היסטורי מ-BINA עדיין לא מחובר"],
-    ["הערת מטבע", "המערכת אינה מחברת מטבעות שונים. יש לנתח כל מטבע בנפרד."],
-    ["שימוש", "דוח תפעולי לקריאה וניתוח. הנתונים משקפים דיווחי משתמשים ואינם תחליף למערכת הנהלת חשבונות."],
+export function salesWorkbookArea(options: Pick<SalesWorkbookOptions, "scope" | "area">) {
+  if (options.area) return options.area;
+  return options.scope === "admin" ? "פעילות מכירות" : options.scope === "my_customers" ? "פעילות הלקוחות שלי" : "הפעילות שלי";
+}
+
+/** "{area} {search?} {from}–{to}.xlsx" for this report (§3.7). */
+export function salesWorkbookFilename(report: Pick<SalesReportData, "dateFrom" | "dateTo">, options: Pick<SalesWorkbookOptions, "scope" | "area" | "filters">) {
+  return xlsxFilename(salesWorkbookArea(options), { search: options.filters?.search ?? null, from: report.dateFrom, to: report.dateTo });
+}
+
+function details(report: SalesReportData, options: SalesWorkbookOptions): XlsxDetails {
+  const quality = report.summary.analytics.dataQuality;
+  const caveats = [
+    "רושם = מי שתיעד את הפעילות; מנהל לקוח = הבעלים הקבוע של הלקוח. ההערות מלאות, בלי קיצור.",
+    "סכומים נשמרים במטבע המקורי; הסה״כ מחושב לכל מטבע בנפרד.",
+    `איכות דיווח: שיוך לקוח לאינדקס ${quality.clientLinkRate}% · סכום ${quality.valueCaptureRate}% · איש קשר ${quality.contactCaptureRate}% · צעד הבא ${quality.nextActionRate}% · תוצאה ${quality.outcomeClosureRate}%.`,
+    "היסטוריית CRM מ-BINA לא מחוברת: הקובץ מכיל את הפעילות שתועדה ב-Gestelit בטווח.",
   ];
-  sheet.getRow(4).values = ["שדה", "ערך"];
-  styleTableHeader(sheet.getRow(4));
-  rows.forEach(([label, value], index) => {
-    const row = sheet.getRow(index + 5);
-    row.values = [label, value];
-    styleBodyRow(row, index % 2 === 1);
+  if (report.summary.analytics.isTruncated) caveats.unshift("הטווח גדול מהמותר לקובץ אחד: לא כל השורות נכללו. צמצמו את הטווח.");
+  return {
+    title: salesWorkbookArea(options),
+    range: `${dayLabel(report.dateFrom)}–${dayLabel(report.dateTo)}`,
+    filters: filterLabels(options.filters ?? {}, options),
+    generatedAt: report.generatedAt,
+    generatedBy: options.ownerName ?? null,
+    source: "דיווחי מכירות ב-Gestelit",
+    rowCount: report.rows.length,
+    caveats,
+  };
+}
+
+/** Wrap the long text columns of the activity sheet and size each row to its text (Excel won't). */
+function wrapActivitySheet(sheet: ExcelJS.Worksheet, report: SalesReportData) {
+  const index = (key: string) => ACTIVITY_SHEET_COLUMNS.findIndex((column) => column.key === key) + 1;
+  const wrapped = WRAPPED.map(index);
+  report.rows.forEach((item, rowIndex) => {
+    const row = sheet.getRow(rowIndex + 2);
+    for (const column of wrapped) row.getCell(column).alignment = { wrapText: true, vertical: "top", horizontal: "right" };
+    row.height = estimateWrappedRowHeight([
+      [item.raw_note, widthOf("raw_note")],
+      [item.ai_next_action, widthOf("ai_next_action")],
+      [item.ai_summary, widthOf("ai_summary")],
+      [item.contact_reason, widthOf("contact_reason")],
+      [item.customer_name, widthOf("customer_name")],
+    ]);
   });
 }
 
 export async function createSalesWorkbook(report: SalesReportData, options: SalesWorkbookOptions) {
-  const workbook = new ExcelJS.Workbook();
-  workbook.creator = "Gestelit";
-  workbook.company = "Gestelit";
+  const personal = options.scope !== "admin";
+  const workbook = buildWorkbook({
+    creator: "Gestelit",
+    // פירוט → סיכומים → פרטים; the activity list is the sheet the file opens on (9 Dec meeting).
+    sheets: [activitySheet(report), repSheet(report, personal), customerSheet(report)],
+    details: details(report, options),
+  });
   workbook.created = new Date(report.generatedAt);
   workbook.modified = new Date(report.generatedAt);
   workbook.calcProperties.fullCalcOnLoad = true;
-
-  // The activity list is the first sheet and the one the file opens on (9 Dec meeting: "there's no text on it").
-  addActivitySheet(workbook, report);
-  addSummarySheet(workbook, report, options);
-  addPerformanceSheet(workbook, report, options.scope !== "admin");
-  addMetadataSheet(workbook, report, options);
+  const activity = workbook.getWorksheet("פירוט");
+  if (activity) wrapActivitySheet(activity, report);
   workbook.views = [{ x: 0, y: 0, width: 20000, height: 12000, firstSheet: 0, activeTab: 0, visibility: "visible" }];
 
   const bytes = await workbook.xlsx.writeBuffer();
   return Buffer.from(bytes);
+}
+
+/**
+ * Download response. filename* (Hebrew) comes first so clients that read the first filename token get the Hebrew
+ * name; the ASCII fallback follows for old browsers.
+ */
+export function salesWorkbookResponse(body: Buffer, filename: string) {
+  const stem = filename.replace(/\.xlsx$/i, "").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/-+/g, "-").replace(/^[-.]+|[-.]+$/g, "");
+  const ascii = `gestelit-sales${stem ? `-${stem}` : ""}.xlsx`;
+  return new Response(new Uint8Array(body), {
+    headers: {
+      "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(filename)}; filename="${ascii}"`,
+      "Cache-Control": "private, no-store",
+    },
+  });
 }

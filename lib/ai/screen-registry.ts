@@ -111,20 +111,28 @@ const REGISTRY: Partial<Record<NavKey, ChipDef[]>> = {
   ],
   jobs: [
     { id: "late-where", count: "late", label: "איפה עומדת כל עבודה באיחור", prompt: "טבלה של העבודות באיחור: לכל אחת התחנה הנוכחית ומיקום במסלול, התחנה הבאה, תקינות מול יעד ותקלה פתוחה אם יש.", requires: "get_production_table" },
-    { id: "today-no-shift", hideWhenZero: "noShift", label: "עבודות להיום בלי משמרת", prompt: "אילו עבודות מתוכננות לאספקה היום ואין עליהן משמרת פעילה? טבלה.", requires: "get_production_table" },
+    { id: "today-no-shift", count: "todayNoShift", label: "{n} עבודות להיום בלי משמרת", prompt: "אילו עבודות מתוכננות לאספקה היום ואין עליהן משמרת פעילה? טבלה.", requires: "get_production_table" },
     { id: "gross-net", label: "זמן ברוטו מול נטו לפי עבודה החודש", prompt: "טבלה של זמן ברוטו מול זמן נטו (ייצור), הכנה והשבתה לכל עבודה מתחילת החודש, לפי המשמרות (get_production_table view job_time).", requires: "get_production_table" },
     { ...exportChip(), label: "{n} שורות לאקסל", count: "rows" },
   ],
   release: [
     { id: "ready", label: "מה מוכן לשחרור היום", prompt: "אילו פק״עות חדשות מ-BINA מוכנות לשחרור לרצפה היום? טבלה עם לקוח, תיאור, תאריך קבלה ותאריך אספקה.", requires: "get_new_bina_job_candidates" },
     { id: "blocked", count: "blocked", label: "מה חוסם את {n} הפק״עות", prompt: "מה חוסם את הפק״עות שעדיין לא שוחררו: חומרים חסרים, הגדרה חסרה או קבצים? טבלה.", requires: "get_material_blockers" },
-    exportChip("רשימה לאקסל", "טבלה של הפק״עות שממתינות לשחרור, לאקסל"),
+    { ...exportChip("{n} פק״עות לאקסל", "טבלה של הפק״עות שבמסך, עם אותו סינון, לאקסל"), count: "rows" },
   ],
   reports: [
-    { id: "repeat", label: "תקלות שחזרו השבוע", prompt: "טבלה של התקלות מהשבוע האחרון, ואילו חזרו באותה תחנה יותר מפעם אחת.", requires: "get_production_table" },
-    { id: "scrap-station", label: "פסולים לפי תחנה החודש", prompt: "טבלה של תקינות ופסולים לפי תחנה מתחילת החודש, עם אחוז פסולים.", requires: "get_production_table" },
-    { id: "downtime", label: "זמן השבתה לפי תחנה", prompt: "טבלה של דיווחי התקלות ב-30 הימים האחרונים עם זמן ההשבתה, וסיכום לפי תחנה.", requires: "get_production_table" },
-    exportChip("לאקסל", "טבלה של דיווחי הרצפה שבמסך, לאקסל"),
+    // Hidden while no malfunction came back (§4.4: a chip whose count is 0 is hidden).
+    { id: "repeat", count: "repeat", label: "{n} תקלות שחזרו השבוע", prompt: "טבלה של התקלות מהשבוע האחרון, ואילו חזרו באותה תחנה יותר מפעם אחת.", requires: "get_production_table" },
+    {
+      id: "downtime",
+      label: (context) => `זמן השבתה לפי תחנה${context.filters["תקופה"] ? ` · ${context.filters["תקופה"]}` : ""}`,
+      // The page's numbers: stoppage time of the closed shifts (not malfunction reports, which may be none).
+      prompt: (context) => `זמן ההשבתה לפי תחנה${context.filters["תקופה"] ? ` בתקופה של המסך (${context.filters["תקופה"]}; התאריכים from/to בהקשר המסך)` : ""}, מזמן העצירה במשמרות שנסגרו, כמו טבלת "השבתה לפי תחנה" במסך: get_production_table עם view floor_reports ו-downtime_by_station=true. טבלה + אקסל.`,
+      requires: "get_production_table",
+    },
+    { id: "scrap-station", label: "פסולים לפי תחנה החודש", prompt: "טבלה של תקינות ופסולים לפי תחנה מתחילת החודש, עם אחוז פסולים (get_production_table view scrap).", requires: "get_production_table" },
+    // The page export holds the inbox and the analysis sheets: offered whenever either has rows (the inbox is often empty).
+    { ...exportChip("דיווחי רצפה לאקסל", "טבלה של דיווחי הרצפה שבמסך, לאקסל"), count: "exportRows", hideWhenZero: undefined },
   ],
   workers: [exportChip("לאקסל")],
   stations: [exportChip("לאקסל")],

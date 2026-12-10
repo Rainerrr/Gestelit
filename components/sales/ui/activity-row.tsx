@@ -9,12 +9,13 @@ import { useSalesSession } from "@/lib/sales/use-sales-session";
 import { outcomeLabel, ownerOf, statusLabel, type StatusKey } from "@/lib/sales/labels";
 import { relative, dateTime, shortDate } from "@/lib/sales/format";
 import type { ActivityView } from "@/lib/sales/data/activity";
-import { OutcomePill, StatusPill, TouchPill } from "./pills";
+import { TouchPill } from "./pills";
+import { OutcomeText, StatusTextMenu } from "@/components/sales/outcome-text";
 import { SkeletonRows } from "./states";
 import { tokens } from "./tokens";
 
 /**
- * One activity in any list (spec §3.3): touch pill + status/outcome pill, note clamp (1 line table,
+ * One activity in any list (spec §3.3): touch label + the outcome as plain text, note clamp (1 line table,
  * 2 lines item/timeline, ▸ expands), next step, callback, "רשם/ה: X". Owner subline "של X" only when
  * owner ≠ logger. Edit/status only for rows the viewer logged.
  */
@@ -50,9 +51,9 @@ function CustomerName({ row, className, stretched }: { row: ActivityView; classN
 }
 
 function StatusOrOutcome({ row, editable, onStatus }: { row: ActivityView; editable: boolean; onStatus?: ActivityRowProps["onStatus"] }) {
-  if (editable && onStatus) return <StatusPill status={row.status} menu onChange={(status) => onStatus(row, status)} />;
-  if (row.outcome) return <OutcomePill outcome={row.outcome} type={row.type} />;
-  return <StatusPill status={row.status} />;
+  // Plain text, never a capsule (admin §1.9); the viewer's own rows get the same text as a quiet menu button.
+  if (editable && onStatus) return <StatusTextMenu row={row} onChange={(status) => onStatus(row, status)} />;
+  return <OutcomeText row={row} className="inline" />;
 }
 
 function Note({ text, lines, className }: { text: string; lines: 1 | 2; className?: string }) {

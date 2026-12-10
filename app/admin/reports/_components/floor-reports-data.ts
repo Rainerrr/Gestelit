@@ -206,6 +206,41 @@ export function scrapTotals(sessions: CompletedSession[]): ScrapTotals {
   return { scrap, good, sessions: sessions.length, pctOfOutput: output > 0 ? (scrap / output) * 100 : null };
 }
 
+export type ScrapGroupRow = { key: string; label: string; scrap: number; good: number; sessions: number; pctOfOutput: number | null; other?: boolean };
+
+/**
+ * Scrap units grouped by station or by job, from the period's closed sessions (the same numbers as the session
+ * pages and the "פסולים" figure). Groups with scrap come first (most first); past `limit` the tail folds into one
+ * muted "שאר …" row so the totals row still sums to the figure. Groups without scrap are left out (the totals
+ * then say how many shifts had none). No scrap at all returns [].
+ */
+export function scrapBy(sessions: CompletedSession[], by: "station" | "job", limit = 6): ScrapGroupRow[] {
+  const map = new Map<string, ScrapGroupRow>();
+  for (const session of sessions) {
+    const key = by === "station" ? session.stationId ?? session.stationName : session.jobNumber || "—";
+    const label = by === "station" ? session.stationName || "ללא תחנה" : session.jobNumber || "ללא עבודה";
+    const row = map.get(key) ?? { key, label, scrap: 0, good: 0, sessions: 0, pctOfOutput: null };
+    row.scrap += session.totalScrap ?? 0;
+    row.good += session.totalGood ?? 0;
+    row.sessions += 1;
+    map.set(key, row);
+  }
+  const withPct = (row: ScrapGroupRow): ScrapGroupRow => ({ ...row, pctOfOutput: row.scrap + row.good > 0 ? (row.scrap / (row.scrap + row.good)) * 100 : null });
+  const rows = Array.from(map.values()).filter((row) => row.scrap > 0).sort((a, b) => b.scrap - a.scrap || a.label.localeCompare(b.label, "he"));
+  if (rows.length <= limit) return rows.map(withPct);
+  const rest = rows.slice(limit - 1);
+  const other: ScrapGroupRow = {
+    key: "__other",
+    label: by === "station" ? `שאר התחנות (${rest.length})` : `שאר העבודות (${rest.length})`,
+    scrap: rest.reduce((sum, row) => sum + row.scrap, 0),
+    good: rest.reduce((sum, row) => sum + row.good, 0),
+    sessions: rest.reduce((sum, row) => sum + row.sessions, 0),
+    pctOfOutput: null,
+    other: true,
+  };
+  return [...rows.slice(0, limit - 1), other].map(withPct);
+}
+
 /**
  * Malfunctions that came back: the same station + reason reported 2+ times in the window (nudge "✦ {repeat} תקלות
  * חזרו השבוע באותה תחנה"). Counts the repeated pairs, not the reports.

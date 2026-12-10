@@ -24,6 +24,7 @@ import {
   labelFor,
   notSynced,
   runAt,
+  trustNoteHe,
   runFailures,
   runRows,
   syncStatus,
@@ -180,10 +181,11 @@ export function SyncPage() {
         rows: row.row_count,
         last: row.last_row_synced_at,
         state: tableState(row)?.text ?? null,
-        note: row.trust_note ?? null,
+        note: trustNoteHe(row.trust_note),
       })),
     },
-    {
+    // No runs in the log: no header-only sheet (the פרטים sheet says why).
+    ...((payload.logs ?? []).length ? [{
       name: "ריצות",
       columns: [
         { key: "at", label: "ריצה", type: "datetime" },
@@ -197,13 +199,13 @@ export function SyncPage() {
         rows: runRows(log),
         failures: runFailures(log).map((failure) => `${failure.table}: ${failure.error}`).join("; ") || null,
       })),
-    },
+    } satisfies XlsxSheet] : []),
   ];
   const exportButton = (
     <ExportButton
       filename={xlsxFilename(TITLE, { to: new Date() })}
       sheets={sheets}
-      details={{ title: TITLE, generatedAt: new Date(), generatedBy: user?.full_name ?? null, source: "BINA · יומן הסנכרון", freshness: status?.headline.text ?? null }}
+      details={{ title: TITLE, generatedAt: new Date(), generatedBy: user?.full_name ?? null, source: "BINA · יומן הסנכרון", freshness: status?.headline.text ?? null, caveats: (payload.logs ?? []).length ? undefined : ["יומן הריצות ריק: לא נשמרו ריצות סנכרון בטווח שנטען."] }}
       disabled={!data}
     />
   );

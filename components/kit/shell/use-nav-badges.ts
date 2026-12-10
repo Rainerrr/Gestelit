@@ -14,7 +14,11 @@ import { decorate, type AttendanceRow } from "@/app/admin/hr/attendance/_compone
  * from its page (the badge then appears once that page was opened in the session).
  */
 
-export type NavBadges = Partial<Record<BadgeSource, number>> & { malfunctionOpen?: boolean };
+export type NavBadges = Partial<Record<BadgeSource, number>> & {
+  malfunctionOpen?: boolean;
+  /** BINA is 6h+ behind (red); 2–6h late is amber, the same tones as the top-bar chip and the sync page. */
+  syncSevere?: boolean;
+};
 type Loader = (signal: AbortSignal) => Promise<number | null>;
 
 const extraSources = new Map<BadgeSource, Loader>();
@@ -151,7 +155,8 @@ async function loadAdmin(signal: AbortSignal, hr: boolean): Promise<NavBadges> {
     : undefined;
   const newComplaints = complaints?.complaints ? complaints.complaints.length : undefined;
   const latest = sync?.summary?.latest ? Date.parse(sync.summary.latest) : null;
-  const syncLate = latest && Number.isFinite(latest) && Date.now() - latest > 2 * 3_600_000 ? 1 : 0;
+  const syncAge = latest && Number.isFinite(latest) ? Date.now() - latest : null;
+  const syncLate = syncAge !== null && syncAge > 2 * 3_600_000 ? 1 : 0;
   return {
     lateJobs,
     openReports: reports?.counts?.total,
@@ -160,6 +165,7 @@ async function loadAdmin(signal: AbortSignal, hr: boolean): Promise<NavBadges> {
     newComplaints,
     attendanceToCheck: flaggedDays ? flaggedDays.length : undefined,
     syncLate: sync ? syncLate : undefined,
+    syncSevere: syncAge !== null && syncAge >= 6 * 3_600_000,
     todayExceptions: lateJobs === undefined && newComplaints === undefined ? undefined : (lateJobs ?? 0) + (newComplaints ?? 0),
   };
 }

@@ -85,8 +85,8 @@ export const isDueSoon = (order: DueInput, today: string) => dueState(order, tod
 /** Open incoming orders whose delivery date has already passed. */
 export const isPastDue = (order: DueInput, today: string) => dueState(order, today) === "late";
 
-export type WeeklyFilter = "all" | "late" | "due_soon" | "not_released";
-export const parseWeeklyFilter = (value: string | null | undefined): WeeklyFilter => (value === "late" || value === "due_soon" || value === "not_released" ? value : "all");
+export type WeeklyFilter = "all" | "late" | "due_soon" | "not_released" | "released" | "invoiced";
+export const parseWeeklyFilter = (value: string | null | undefined): WeeklyFilter => (value === "late" || value === "due_soon" || value === "not_released" || value === "released" || value === "invoiced" ? value : "all");
 
 /** Jobs released to the floor (created in Gestelit) in the first `days` days of the week starting `start`. */
 export const releasesInWeek = (releasedAt: Iterable<string | null | undefined>, start: string, days: number) => {
@@ -148,7 +148,25 @@ export type InvoiceLite = {
   total_amount: number | string | null;
   currency_group?: string | null;
   date_quality?: string | null;
+  /** For the "חשבוניות ללקוח" list (?show=invoiced). */
+  bina_id?: string | null;
+  document_no?: string | number | null;
+  party_name?: string | null;
+  related_work_order_id?: string | number | null;
+  paid_status?: string | null;
 };
+
+/** The invoices `invoicedInWeek` counts, newest first: the figure "חשבוניות ללקוח" opens exactly these rows. */
+export function invoicesInWeek(docs: InvoiceLite[], start: string, days: number): InvoiceLite[] {
+  const end = addIsraelDays(start, days);
+  return docs
+    .filter((doc) => {
+      if ((doc.currency_group || "ILS") !== "ILS" || (doc.date_quality && doc.date_quality !== "valid")) return false;
+      const day = israelDayOf(doc.document_at);
+      return Boolean(day && day >= start && day < end && Number.isFinite(Number(doc.total_amount)));
+    })
+    .sort((a, b) => String(b.document_at ?? "").localeCompare(String(a.document_at ?? "")));
+}
 
 /**
  * ₪ invoiced to customers in the first `days` days of the week starting `start` (Israel days, by document date).

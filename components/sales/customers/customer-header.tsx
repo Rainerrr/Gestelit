@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import { monthsText } from "@/lib/sales/format";
 import { NO_OWNER_LABEL } from "@/lib/sales/labels";
 import type { ClientProfileView } from "@/lib/sales/data/clients";
-import { CodeChip } from "@/components/sales/ui/cells";
+import { IdCell } from "@/components/sales/ui/cells";
 import { PageHeader, type OverflowItem } from "@/components/sales/ui/page-header";
 import { toneText, tokens } from "@/components/sales/ui/tokens";
 
@@ -79,7 +79,7 @@ export function CustomerHeader({ profile, actions }: { profile: ClientProfileVie
     <div className="space-y-3">
       <PageHeader
         title={client.customer_name}
-        titleAddon={<CodeChip code={client.customer_code} className="shrink-0" />}
+        titleAddon={client.customer_code !== null && client.customer_code !== undefined ? <IdCell value={client.customer_code} className="shrink-0 text-[13px] font-normal text-muted-foreground" /> : null}
         back={BACK_TO_CLIENTS}
         showTitleOnPhone
         context={(

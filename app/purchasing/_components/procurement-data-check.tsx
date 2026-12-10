@@ -44,41 +44,42 @@ export function dateRangeLabel(grain: ProcurementCheckGrain) {
   return grain.firstDate === grain.lastDate ? hebrewDate(grain.firstDate) : hebrewDateRange(grain.firstDate, grain.lastDate);
 }
 
+/**
+ * One block per data kind, its measures as a two-column definition list: the drawer is 480px, so the old 860px
+ * matrix (scrolling sideways, one word per line in the notes) becomes a list that reads top to bottom.
+ */
 export function ProcurementDataCheckTable({ check }: { check: CheckResponse }) {
   return (
     <div className="min-w-0 space-y-3">
-      <div className="overflow-x-auto rounded-lg border">
-        <table className="w-full min-w-[860px] text-right text-[13px]">
-          <thead className="bg-sunken text-[12px] text-muted-foreground">
-            <tr>
-              <th className="p-2.5 font-medium">סוג נתון</th>
-              <th className="p-2.5 font-medium">שורות</th>
-              <th className="p-2.5 font-medium">טווח תאריכים בפועל</th>
-              {fields.map(([key, label]) => <th key={key} className="p-2.5 font-medium">{label}</th>)}
-              <th className="p-2.5 font-medium">עדכון אחרון</th>
-              <th className="p-2.5 font-medium">כיסוי</th>
-            </tr>
-          </thead>
-          <tbody>
-            {check.grains.map((grain) => (
-              <tr key={grain.grain} className="border-t align-top">
-                <td className="p-2.5">
-                  <span className="flex flex-wrap items-center gap-2 font-medium">
-                    {grain.grainLabel}
-                    {statusWord[grain.status].tone ? <StatusMark text={statusWord[grain.status].label} tone={statusWord[grain.status].tone ?? "muted"} /> : null}
-                  </span>
-                  <p className="mt-1 max-w-[260px] text-xs leading-5 text-muted-foreground">{grainNotes[grain.grain] ?? ""}</p>
-                </td>
-                <td className="p-2.5"><bdi className="num">{grain.rows == null ? "—" : number(grain.rows)}</bdi>{grain.status !== "synced" && grain.rows != null && <p className="text-xs text-muted-foreground">כל השורות המסונכרנות</p>}</td>
-                <td className="whitespace-nowrap p-2.5">{dateRangeLabel(grain)}{grain.dateFilterApplied && !!grain.undatedRows && <p className="text-xs text-muted-foreground"><bdi>{number(grain.undatedRows)}</bdi> שורות ללא תאריך מחוץ לטווח</p>}</td>
-                {fields.map(([key]) => <td key={key} className="whitespace-nowrap p-2.5"><bdi>{measureLabel(grain.missing?.[key])}</bdi></td>)}
-                <td className="whitespace-nowrap p-2.5">{hebrewTimestamp(grain.latestSync) ?? "—"}</td>
-                <td className="whitespace-nowrap p-2.5">{grain.recentWindowSample == null ? "—" : grain.recentWindowSample ? "מדגם אחרון בלבד" : "מלא"}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <ul className="divide-y rounded-lg border">
+        {check.grains.map((grain) => (
+          <li key={grain.grain} className="space-y-2 p-3">
+            <div>
+              <p className="flex flex-wrap items-center gap-2 text-[14px] font-medium">
+                {grain.grainLabel}
+                {statusWord[grain.status].tone ? <StatusMark text={statusWord[grain.status].label} tone={statusWord[grain.status].tone ?? "muted"} /> : null}
+              </p>
+              {grainNotes[grain.grain] ? <p className="mt-0.5 text-[12px] leading-5 text-muted-foreground">{grainNotes[grain.grain]}</p> : null}
+            </div>
+            <dl className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)] gap-x-3 gap-y-1 text-[13px]">
+              <dt className="text-[12px] text-muted-foreground">שורות</dt>
+              <dd className="min-w-0"><bdi className="num">{grain.rows == null ? "—" : number(grain.rows)}</bdi>{grain.status !== "synced" && grain.rows != null ? <span className="text-muted-foreground"> · כל השורות המסונכרנות</span> : null}</dd>
+              <dt className="text-[12px] text-muted-foreground">טווח תאריכים בפועל</dt>
+              <dd className="min-w-0">{dateRangeLabel(grain)}{grain.dateFilterApplied && !!grain.undatedRows ? <span className="block text-[12px] text-muted-foreground"><bdi className="num">{number(grain.undatedRows)}</bdi> שורות ללא תאריך מחוץ לטווח</span> : null}</dd>
+              {fields.map(([key, label]) => (
+                <div key={key} className="contents">
+                  <dt className="text-[12px] text-muted-foreground">{label}</dt>
+                  <dd className="min-w-0"><bdi className="num">{measureLabel(grain.missing?.[key])}</bdi></dd>
+                </div>
+              ))}
+              <dt className="text-[12px] text-muted-foreground">עדכון אחרון</dt>
+              <dd className="min-w-0 num">{hebrewTimestamp(grain.latestSync) ?? "—"}</dd>
+              <dt className="text-[12px] text-muted-foreground">כיסוי</dt>
+              <dd className="min-w-0">{grain.recentWindowSample == null ? "—" : grain.recentWindowSample ? "מדגם אחרון בלבד" : "מלא"}</dd>
+            </dl>
+          </li>
+        ))}
+      </ul>
       <p className="text-xs leading-5 text-muted-foreground">
         כל סוג נתון נספר בנפרד ואין לחבר ביניהם. תעודת קליטה ובקשת רכש אינן הזמנות רכש. &quot;עמודה לא מזוהה&quot; פירושו שהשדה קיים ב-BINA אך עדיין לא זוהה במערכת, ולא שהערך חסר. &quot;מדגם אחרון בלבד&quot; פירושו שהסנכרון קורא רק את השורות האחרונות של הטבלה.
       </p>

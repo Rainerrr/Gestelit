@@ -445,7 +445,7 @@ function caveats(result: PurchaseTableResult): string[] {
   return [
     result.range.note && result.spec.range_source !== "requested" ? result.range.note : "",
     result.spec.preset === "paper" && result.excludedLines ? `הוצאו פריטי למינציה, פילם ונייר שאינו נייר הדפסה (${result.excludedLines} שורות).` : "",
-    result.spec.preset === "lamination" && result.excludedLines ? `הוצאו ${result.excludedLines} שורות שאינן פריטי למינציה (נמצאו לפי שם הספק).` : "",
+    result.spec.preset === "lamination" && result.excludedLines ? (result.excludedLines === 1 ? "הוצאה שורה אחת שאינה פריט למינציה (נמצאה לפי שם הספק)." : `הוצאו ${result.excludedLines} שורות שאינן פריטי למינציה (נמצאו לפי שם הספק).`) : "",
     "סכומים וכמויות אינם מאוחדים בין מטבעות או יחידות; כמות בשורה ללא יחידה אינה מוצגת.",
     derivedShown ? DERIVED_COLUMNS_NOTE : "",
     result.truncated ? `הרשימה נחתכה: נכללו ${result.lines.length} השורות הראשונות מתוך ${result.totalMatches}. צמצמו טווח או חיפוש לקבלת הכול.` : "",
@@ -521,7 +521,7 @@ export function purchaseTableArtifact(result: PurchaseTableResult, saved: { id: 
     note: [
       result.annual || result.grouped ? `הקובץ כולל גם גיליון פירוט שורות (${result.lines.length} שורות) וסיכום לפי ספק.` : "הקובץ כולל גם סיכום לפי ספק עם מחיר ממוצע ומחיר אחרון.",
       columns.some((column) => column.derived) ? "עמודות עם * נגזרו מתיאור הפריט." : "",
-      result.spec.preset === "lamination" && result.excludedLines ? `הוצאו ${result.excludedLines} שורות שאינן למינציה.` : "",
+      result.spec.preset === "lamination" && result.excludedLines ? (result.excludedLines === 1 ? "הוצאה שורה אחת שאינה למינציה." : `הוצאו ${result.excludedLines} שורות שאינן למינציה.`) : "",
       currency === "mixed" ? "סכומים במטבעות שונים אינם מסוכמים." : "",
       result.truncated ? `נכללו ${result.lines.length} השורות הראשונות מתוך ${result.totalMatches}.` : "",
     ].filter(Boolean).join(" ") || undefined,

@@ -1,4 +1,5 @@
 import ExcelJS from "exceljs";
+import { xlsxFilename } from "./xlsx-filename";
 
 /**
  * Shared Excel builder (admin UX spec §3.7): one builder for every page export and every AI table.
@@ -340,6 +341,58 @@ function addTotalsRows(sheet: ExcelJS.Worksheet, sheetSpec: XlsxSheet, firstData
 
 const DETAILS_SHEET = "פרטים";
 
+/** Raw period / status enums a caller may pass as a filter value ("תקופה: this_month") → the screen's words. */
+const FILTER_WORDS: Record<string, string> = {
+  today: "היום", yesterday: "אתמול", this_week: "השבוע", last_week: "שבוע שעבר", this_month: "החודש", last_month: "חודש שעבר",
+  this_quarter: "הרבעון", last_quarter: "רבעון שעבר", this_year: "מתחילת השנה", ytd: "מתחילת השנה", last_year: "שנה שעברה",
+  last_7_days: "7 ימים", last_30_days: "30 יום", last_90_days: "90 יום", last_12_months: "12 חודשים", custom: "טווח תאריכים",
+  all: "הכול", open: "פתוחות", closed: "סגורות", late: "באיחור",
+};
+const FROM_KEYS = /^(מתאריך|מ-?תאריך|מ)$/;
+const TO_KEYS = /^(עד תאריך|עד)$/;
+
+/**
+ * The "סינון" line in the screen's words: enum values translated, a search's Latin aliases dropped when it has a Hebrew
+ * term ("למינציה, laminat" → "למינציה"), and "מתאריך" before "עד תאריך".
+ */
+export function detailsFilterLine(filters: Array<[string, string]>): string {
+  const cleaned = filters
+    .map(([key, raw]): [string, string] => {
+      let value = String(raw ?? "").trim();
+      if (FILTER_WORDS[value]) value = FILTER_WORDS[value];
+      if (/חיפוש/.test(key)) {
+        const terms = value.split(/\s*,\s*/).filter(Boolean);
+        const hebrew = terms.filter((term) => /[\u0590-\u05FF]/.test(term));
+        if (hebrew.length && hebrew.length < terms.length) value = hebrew.join(", ");
+      }
+      return [key, value];
+    })
+    .filter(([, value]) => value !== "");
+  const rank = ([key]: [string, string]) => (FROM_KEYS.test(key) ? 0 : TO_KEYS.test(key) ? 1 : 2);
+  const ordered = cleaned.map((entry, index) => ({ entry, index })).sort((a, b) => {
+    const ra = rank(a.entry);
+    const rb = rank(b.entry);
+    // Only the date pair moves; every other filter keeps its place.
+    return ra < 2 && rb < 2 ? ra - rb : a.index - b.index;
+  });
+  return ordered.length ? ordered.map(({ entry: [key, value] }) => `${key}: ${value}`).join(" · ") : "ללא";
+}
+
+/** "9.12.2026, 20:52:03" / an ISO time → "9.12.2026 20:52": one freshness format in every file. */
+export function detailsFreshness(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const text = String(value).trim();
+  if (/^\d{4}-\d{2}-\d{2}T/.test(text) && Number.isFinite(Date.parse(text))) {
+    const at = new Date(text);
+    const part = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Jerusalem", ...options }).formatToParts(at);
+    const get = (parts: Intl.DateTimeFormatPart[], type: string) => parts.find((p) => p.type === type)?.value ?? "";
+    const d = part({ year: "numeric", month: "numeric", day: "numeric" });
+    const t = part({ hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    return `${Number(get(d, "day"))}.${Number(get(d, "month"))}.${get(d, "year")} ${get(t, "hour")}:${get(t, "minute")}`;
+  }
+  return text.replace(/(\d{1,2}\.\d{1,2}\.\d{4}),?\s+(\d{1,2}:\d{2})(?::\d{2})?/g, "$1 $2");
+}
+
 function addDetailsSheet(book: ExcelJS.Workbook, details: XlsxDetails, used: Set<string>) {
   const sheet = book.addWorksheet(safeSheetName(DETAILS_SHEET, used), { views: [{ rightToLeft: true }] });
   const generatedAt = details.generatedAt ? new Date(details.generatedAt) : new Date();
@@ -347,11 +400,11 @@ function addDetailsSheet(book: ExcelJS.Workbook, details: XlsxDetails, used: Set
   const rows: Array<[string, ExcelJS.CellValue]> = [
     ["כותרת", details.title],
     ["טווח", details.range ?? null],
-    ["סינון", filters.length ? filters.map(([key, value]) => `${key}: ${value}`).join(" · ") : "ללא"],
+    ["סינון", detailsFilterLine(filters)],
     ["הופק", toDateTime(generatedAt.toISOString())],
     ["הופק על ידי", details.generatedBy ?? null],
     ["מקור", details.source ?? null],
-    ["עדכניות BINA", details.freshness ?? null],
+    ["עדכניות BINA", detailsFreshness(details.freshness)],
     ["מספר שורות", details.rowCount ?? null],
   ];
   for (const caveat of details.caveats ?? []) rows.push(["הערה", caveat]);
@@ -388,6 +441,58 @@ export async function downloadWorkbook(spec: XlsxWorkbookSpec, filename: string)
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export type ContractExport = {
+  /** The file's area, first word of the name ("צוות מכירות", "הצעות ללא תגובה"). */
+  area: string;
+  sheets: XlsxSheet[];
+  /** The "פרטים" sheet; title defaults to `area`, range to from–to, row count to the first sheet's rows. */
+  details?: Partial<XlsxDetails>;
+  search?: string | null;
+  from?: string | Date | null;
+  to?: string | Date | null;
+};
+
+/**
+ * The §3.7 contract in one call, for server export routes that still build workbooks by hand (sales team, quotes,
+ * business): row 1 is always the header (a sheet `note` moves to the "פרטים" caveats instead of a merged title
+ * row), `sum` columns get the SUBTOTAL(109) סה״כ row, the last sheet is "פרטים" (title, range, filters, generated
+ * at/by, source, row count), and the file name is Hebrew and meaningful ("{area} {search?} {from}–{to}.xlsx").
+ */
+export function contractWorkbookSpec(input: ContractExport): { spec: XlsxWorkbookSpec; filename: string } {
+  const caveats = [...(input.details?.caveats ?? [])];
+  const sheets = input.sheets.map(({ note, ...sheet }) => {
+    if (note && !caveats.includes(note)) caveats.push(note);
+    return sheet;
+  });
+  const filename = xlsxFilename(input.area, { search: input.search, from: input.from, to: input.to });
+  const range = input.details?.range ?? (filename.match(/(\d{1,2}\.\d{1,2}\.\d{4}(?:–\d{1,2}\.\d{1,2}\.\d{4})?)\.xlsx$/)?.[1] ?? null);
+  return {
+    filename,
+    spec: {
+      sheets,
+      details: {
+        ...input.details,
+        title: input.details?.title ?? input.area,
+        range,
+        rowCount: input.details?.rowCount ?? sheets[0]?.rows.length ?? null,
+        caveats,
+      },
+    },
+  };
+}
+
+/** Server: a §3.7 workbook as a download response (see contractWorkbookSpec). */
+export async function contractXlsxResponse(input: ContractExport) {
+  const { spec, filename } = contractWorkbookSpec(input);
+  return xlsxResponse(await buildWorkbookBuffer(spec), filename);
+}
+
+/** Browser: the same contract, downloaded from the page (kit ExportButton uses buildWorkbookBlob directly). */
+export async function downloadContractWorkbook(input: ContractExport) {
+  const { spec, filename } = contractWorkbookSpec(input);
+  await downloadWorkbook(spec, filename);
 }
 
 /** Download response; the ASCII fallback name keeps old browsers happy, filename* carries Hebrew. */

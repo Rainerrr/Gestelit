@@ -77,7 +77,7 @@ const NUDGES: Partial<Record<NavKey, NudgeDef>> = {
   purchasing: {
     requires: "build_purchase_table",
     build: (c) => (c.missingUnit > 0 ? {
-      text: `${n(c.missingUnit)} שורות בלי יחידה · לייצא לבדיקה ›`,
+      text: `${c.missingUnit === 1 ? "שורה אחת" : `${n(c.missingUnit)} שורות`} בלי יחידה · לייצא לבדיקה ›`,
       label: "שורות רכש בלי יחידה לאקסל",
       prompt: "טבלה של שורות הרכש מתחילת השנה שאין להן יחידה, עם ספק, פריט, כמות וסכום, לאקסל לבדיקה.",
     } : null),
@@ -85,7 +85,7 @@ const NUDGES: Partial<Record<NavKey, NudgeDef>> = {
   suppliers: {
     requires: "get_procurement_analysis",
     build: (c) => (c.unclassified > 0 ? {
-      text: `${n(c.unclassified)} ספקים בלי סיווג ›`,
+      text: `${c.unclassified === 1 ? "ספק אחד" : `${n(c.unclassified)} ספקים`} בלי סיווג ›`,
       label: "ספקים בלי סיווג",
       prompt: "אילו ספקים עדיין לא מסווגים (חומר גלם, קבלן משנה, שילוח), ומה ההוצאה אצל כל אחד השנה? טבלה.",
     } : null),

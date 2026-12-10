@@ -232,3 +232,24 @@ export function techRows(payload: SyncPayload): SyncTable[] {
   const order = (table: SyncTable) => (table.freshness_status === "blocked" ? 0 : table.freshness_status === "empty" ? 1 : table.freshness_status === "stale" ? 2 : 3);
   return [...rows].sort((a, b) => order(a) - order(b) || labelFor(a.source_table).localeCompare(labelFor(b.source_table), "he"));
 }
+
+/**
+ * The BINA trust notes are English engineering text from the sync views. The Excel "הערה" column says the same in
+ * business Hebrew; a note we do not know is left out of the file (the collapsed technical section keeps the raw text).
+ */
+const TRUST_NOTES_HE: Array<[RegExp, string]> = [
+  [/recent-window sync only|recent TOP windows|recent-window sync until/i, "מסונכרן רק חלון אחרון של שורות: אינדיקציה תפעולית, לא סה״כ מלא."],
+  [/no declared PK/i, "אין מפתח מוגדר ב-BINA; השורות מזוהות לפי צירוף שדות."],
+  [/purchase-order tables are not synced/i, "הזמנות רכש עדיין לא מסונכרנות מ-BINA."],
+  [/request lines carry no business date/i, "לשורות הבקשה אין תאריך עסקי; כותרת הבקשה עם התאריך לא מסונכרנת."],
+  [/rows with no business date/i, "שורות בלי תאריך עסקי לא נכנסות לאף טווח תאריכים ומדווחות בנפרד."],
+  [/not currently exposed to AI/i, "לא זמין לעוזר, רק לבדיקות סנכרון."],
+  [/Inferred item-stock signal/i, "מלאי משוער לפי קוד פריט בלבד, לא הקצאת חומר מדויקת לעבודה."],
+];
+
+export function trustNoteHe(note: string | null | undefined): string | null {
+  if (!note) return null;
+  if (/[֐-׿]/.test(note)) return note;
+  const parts = TRUST_NOTES_HE.filter(([pattern]) => pattern.test(note)).map(([, text]) => text);
+  return parts.length ? [...new Set(parts)].join(" ") : null;
+}

@@ -33,13 +33,16 @@ export type CustomerComboboxProps = {
   showRecent?: boolean;
   className?: string;
   id?: string;
+  /** compact = a 32px desktop control for a 44px toolbar row (R11); default = 40px. Phone stays 48px. */
+  size?: "default" | "compact";
 };
 
 const MAX_OPTIONS = 8;
 
 type Option = { kind: "hit"; hit: Hit; group: "mine" | "others" | "recent" } | { kind: "create"; name: string };
 
-export function CustomerCombobox({ mode, value, onChange, placeholder, allowCreate, onCreate, autoFocus, showRecent, className, id }: CustomerComboboxProps) {
+export function CustomerCombobox({ mode, value, onChange, placeholder, allowCreate, onCreate, autoFocus, showRecent, className, id, size = "default" }: CustomerComboboxProps) {
+  const compact = size === "compact";
   const session = useSalesSession();
   const overlay = useOverlay();
   const [query, setQuery] = useState("");
@@ -100,7 +103,7 @@ export function CustomerCombobox({ mode, value, onChange, placeholder, allowCrea
 
   if (value) {
     return (
-      <div className={cn("flex min-h-12 items-center gap-2 rounded-md border border-input bg-background px-3 lg:min-h-10", className)}>
+      <div className={cn("flex min-h-12 items-center gap-2 rounded-md border border-input bg-background px-3", compact ? "lg:min-h-8 lg:py-0" : "lg:min-h-10", className)}>
         <span className="min-w-0 flex-1 truncate text-[15px] lg:text-sm">
           {mode === "filter" ? "לקוח: " : null}
           <span className="font-medium">{value.name}</span>
@@ -113,7 +116,7 @@ export function CustomerCombobox({ mode, value, onChange, placeholder, allowCrea
             requestAnimationFrame(() => inputRef.current?.focus());
           }}
           aria-label={mode === "filter" ? "הסרת סינון לקוח" : "החלפת לקוח"}
-          className={cn("flex min-h-11 items-center gap-1 rounded px-2 text-[13px] text-primary hover:bg-accent lg:min-h-8", tokens.focusRing)}
+          className={cn("flex min-h-11 items-center gap-1 rounded px-2 text-[13px] text-primary hover:bg-accent", compact ? "lg:min-h-7" : "lg:min-h-8", tokens.focusRing)}
         >
           {mode === "filter" ? <X className="h-4 w-4" aria-hidden /> : "החלפה"}
         </button>
@@ -157,8 +160,9 @@ export function CustomerCombobox({ mode, value, onChange, placeholder, allowCrea
           onBlur={() => setTimeout(() => setOpen(false), 150)}
           onKeyDown={handleKeyDown}
           className={cn(
-            "h-12 w-full rounded-md border border-input bg-background pe-10 ps-9 lg:h-10",
+            "h-12 w-full rounded-md border border-input bg-background pe-10 ps-9",
             tokens.input,
+            compact ? "lg:h-8 lg:text-[13px]" : "lg:h-10",
             "placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           )}
         />

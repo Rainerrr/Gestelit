@@ -12,7 +12,7 @@ import { ActiveFilterChips, type ActiveChip } from "@/components/sales/ui/active
 import { FilterSheet } from "@/components/sales/ui/filter-sheet";
 import { DataTable, type SortState } from "@/components/sales/ui/data-table";
 import { CustomerCombobox } from "@/components/sales/ui/customer-combobox";
-import { EmptyState, Footnote } from "@/components/sales/ui/states";
+import { EmptyState, Footnote, RefreshingHint } from "@/components/sales/ui/states";
 import { useToast } from "@/components/sales/ui/toast";
 import { useIsMdUp } from "@/components/sales/ui/use-breakpoint";
 import { tokens } from "@/components/sales/ui/tokens";
@@ -21,7 +21,7 @@ import { useSalesSession } from "@/lib/sales/use-sales-session";
 import { useOverlay } from "@/lib/sales/overlay-links";
 import { useUrlFilters } from "@/lib/sales/url-state";
 import { canEditActivity } from "@/lib/sales/permissions";
-import { dayHeader } from "@/lib/sales/format";
+import { date as fullDate, dayHeader, shortDate } from "@/lib/sales/format";
 import { activityScopeOptions, outcomeLabel, STATUS_KEYS, type ActivityScope, type Period, type StatusKey } from "@/lib/sales/labels";
 import { periodBounds, updateActivity, type ActivityView } from "@/lib/sales/data/activity";
 import { findCustomerByRef, type Hit } from "@/lib/sales/data/search";
@@ -244,7 +244,7 @@ export function ActivityPage() {
 
   /* ---------- Pieces ---------- */
   const combobox = (
-    <CustomerCombobox mode="filter" value={customerHit} onChange={handleCustomer} placeholder="לקוח: הכל" />
+    <CustomerCombobox mode="filter" size="compact" value={customerHit} onChange={handleCustomer} placeholder="לקוח: הכל" />
   );
 
   const sheet = (
@@ -254,7 +254,7 @@ export function ActivityPage() {
       title="סינון"
       resultCount={feed.list ? feed.total : undefined}
       onClear={clearSheet}
-      trigger={<FilterMoreButton count={moreCount} />}
+      trigger={<FilterMoreButton count={moreCount} className="lg:h-8" />}
     >
       <ActivityFilterFields
         values={{ type: values.type, status: values.status, outcome: values.outcome, logger: values.logger, owner: values.owner }}
@@ -270,31 +270,55 @@ export function ActivityPage() {
     </FilterSheet>
   );
 
+  // Header context (R1): the date window of the list, "4.12–10.12.2026"; a due link with no period has no window.
+  const bounds = periodBounds(period, values.from, values.to);
+  const rangeContext = bounds ? <span className="num">{bounds.from === bounds.to ? fullDate(bounds.to) : `${shortDate(bounds.from)}–${fullDate(bounds.to)}`}</span> : "כל התאריכים";
+
   const aiLabel = [customerHit?.name && customerHit.name !== "…" ? customerHit.name : null, periodLabel(period, values.from, values.to)]
     .filter(Boolean)
     .join(" · ");
 
   return (
-    <AppPage>
+    // List screen (R11): at the 1093×700 floor the first row sits ≤270px from the top: 8px top padding and 8px
+    // between header, toolbar, figures and table on desktop (the admin list screens' rhythm).
+    <AppPage className="space-y-4 lg:space-y-2 lg:pt-2">
       <PageHeader
         title="פעילות"
-        context="מה דווח, לפי תקופה ולקוח"
-        actions={session.canExport && filters ? [<ActivityExportButton key="export" filters={filters} className="hidden lg:inline-flex" />] : []}
+        context={rangeContext}
+        actions={[
+          // Desktop: the scope switch is the view of the page, so it sits in the header row (like a tab set) and
+          // the toolbar below keeps customer · period · סינון on one 44px row at 1093.
+          ...(!phoneList && ready ? [<ScopeSwitch key="scope" ariaLabel="היקף" options={activityScopeOptions(isManager)} value={scope} onChange={handleScope} />] : []),
+          ...(session.canExport && filters ? [<ActivityExportButton key="export" filters={filters} className="hidden lg:inline-flex" />] : []),
+        ]}
       />
 
       {values.from_ai ? <AiFilterChip label={aiLabel} question={values.q} onDismiss={() => url.clear()} /> : null}
 
-      <div className="space-y-3">
-        <FilterBar
-          period={<PeriodChips value={period} presets={periodPresets(period)} from={values.from} to={values.to} onChange={handlePeriod} />}
-          scope={ready ? <ScopeSwitch ariaLabel="היקף" options={activityScopeOptions(isManager)} value={scope} onChange={handleScope} /> : null}
-          customer={phoneList ? undefined : combobox}
-          moreSlot={sheet}
-          refreshing={feed.refreshing || feed.loadingMore}
-        />
-        {phoneList ? combobox : null}
-        <ActiveFilterChips chips={chips} onClearAll={clearNarrowing} />
-      </div>
+      {phoneList ? (
+        <div className="space-y-3">
+          <FilterBar
+            period={<PeriodChips value={period} presets={periodPresets(period)} from={values.from} to={values.to} onChange={handlePeriod} />}
+            scope={ready ? <ScopeSwitch ariaLabel="היקף" options={activityScopeOptions(isManager)} value={scope} onChange={handleScope} /> : null}
+            moreSlot={sheet}
+            refreshing={feed.refreshing || feed.loadingMore}
+          />
+          {combobox}
+          <ActiveFilterChips chips={chips} onClearAll={clearNarrowing} />
+        </div>
+      ) : (
+        // Desktop toolbar (§3.5, R11): one 44px row, start → end: customer · period · סינון (the scope switch is in
+        // the header row). It wraps only when the ✦ dock narrows the page.
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
+            <div className="w-[220px] min-w-0">{combobox}</div>
+            <PeriodChips size="compact" value={period} presets={periodPresets(period)} from={values.from} to={values.to} onChange={handlePeriod} />
+            {sheet}
+            {feed.refreshing || feed.loadingMore ? <RefreshingHint /> : null}
+          </div>
+          <ActiveFilterChips chips={chips} onClearAll={clearNarrowing} />
+        </div>
+      )}
 
       <ActivityKpis
         summary={feed.list?.summary}
@@ -307,6 +331,8 @@ export function ActivityPage() {
 
       <DataTable<ActivityView>
         caption="פעילות"
+        // Compact 36px rows: ≥12 rows at the 1093×700 floor (R11); the row's actions live in its expansion.
+        density="compact"
         columns={columns}
         rows={feed.rows}
         rowKey={(row) => row.id}

@@ -439,7 +439,7 @@ function ReleaseEntry({ entry, stationName, onConfirm }: { entry: Entry; station
                   ))}
                 </ul>
               ) : (
-                <p className="text-ink-3" title="לא נמצאו ב-BINA שורות חומר או בקשות רכש פתוחות לפק״ע הזו.">—</p>
+                <p className="text-muted-foreground">— <span className="text-[12px] text-ink-3">BINA לא רשם שורות חומר או בקשות רכש פתוחות לפק״ע הזו</span></p>
               )}
             </div>
           ) : null}

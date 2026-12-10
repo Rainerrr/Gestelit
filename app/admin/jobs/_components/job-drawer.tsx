@@ -227,7 +227,8 @@ export function JobDrawer({ row, open, onClose, onChanged }: {
 
   const facts = [
     { label: "מוצר", value: row.product },
-    { label: "אספקה", value: row.due ? <DueCell value={row.due.slice(0, 10)} /> : <Dash /> },
+    // The headline already says "באיחור 6 ימ׳" / "היום": the fact is then the plain date, not the same words twice.
+    { label: "אספקה", value: row.due ? (headline ? <span className="num">{date(row.due.slice(0, 10))}</span> : <DueCell value={row.due.slice(0, 10)} />) : <Dash /> },
     {
       label: "תקינות / יעד",
       value: row.planned ? <span className="num"><bdi dir="ltr">{int(row.good)} / {int(row.planned)}</bdi></span> : <Dash reason="לא הוגדר יעד" />,
@@ -299,6 +300,8 @@ export function JobDrawer({ row, open, onClose, onChanged }: {
       <DetailDrawer
         open={open}
         onClose={onClose}
+        // Push mode (≥1280) moves the top bar aside, so the drawer runs full height (no empty band above it).
+        className="xl:top-0"
         title={drawerTitle}
         headline={headline}
         warning={warning}
@@ -354,12 +357,12 @@ export function JobDrawer({ row, open, onClose, onChanged }: {
       >
         <RouteSection row={row} />
 
-        <section className="space-y-2">
+        <section className="space-y-2 pt-3">
           <h3 className={cn(kit.sectionTitle, "border-b pb-1.5")}>כניסה לייצור</h3>
           <JobReleaseControls key={`${row.id}-${row.entry.releaseAt ?? ""}`} job={row.entry} onSaved={onChanged} />
         </section>
 
-        <section className="space-y-2">
+        <section className="space-y-2 pt-3">
           <h3 className={cn(kit.sectionTitle, "border-b pb-1.5")}>
             משמרות {sessions ? <span className="text-[13px] font-normal text-muted-foreground num">({int(sessions.length)})</span> : null}
           </h3>
@@ -489,7 +492,7 @@ function RouteSection({ row }: { row: FloorRow }) {
 function DeliveriesSection({ bina }: { bina: BinaState }) {
   if (bina.state === "none") return null;
   return (
-    <section className="space-y-2">
+    <section className="space-y-2 pt-3">
       <h3 className={cn(kit.sectionTitle, "border-b pb-1.5")}>
         משלוחים {bina.state === "loaded" && bina.deliveries ? <span className="text-[13px] font-normal text-muted-foreground num">({int(bina.deliveries.length)})</span> : null}
       </h3>

@@ -31,6 +31,7 @@ export function TeamStaleQuotes({ resource }: { resource: SalesResource<TeamQuot
 
   return (
     <Section
+      id="quotes"
       title="הצעות בלי תגובה"
       count={data ? quotes.length : undefined}
       refreshing={refreshing}

@@ -21,11 +21,12 @@ import { kit, tokens } from "@/components/kit/tokens";
 import { useAdminGuard } from "@/hooks/useAdminGuard";
 import { usePortal } from "@/contexts/PortalContext";
 import { cn } from "@/lib/utils";
-import { binaStatus, date, int, time } from "@/lib/format/display";
+import { binaStatus, date, due, int, time } from "@/lib/format/display";
 import { xlsxFilename } from "@/lib/export/xlsx-filename";
 import type { XlsxSheet } from "@/lib/export/xlsx";
 import { fetchBinaWorkOrderDetailApi, fetchBinaWorkOrdersApi } from "@/lib/api/bina";
-import { BINA_OPERATIONAL_START_LABEL } from "@/lib/bina/operational-scope";
+import { BINA_OPERATIONAL_START } from "@/lib/bina/operational-scope";
+import { useAssistantDock } from "@/components/ai/assistant-dock";
 import {
   blockerWord,
   compareRelease,
@@ -70,6 +71,8 @@ async function fetchAllWorkOrders(params: { incoming?: boolean }, signal: { canc
 
 type ListState = { rows: ReleaseRow[] | null; total: number; error: string | null; loading: boolean };
 const EMPTY: ListState = { rows: null, total: 0, error: null, loading: true };
+/** The scope start as every other date on screen (display.ts d.m.yyyy), not the long form; the year is Q5. */
+const START_LABEL = date(BINA_OPERATIONAL_START);
 
 export function ReleaseBoard() {
   const { hasAccess } = useAdminGuard();
@@ -78,6 +81,7 @@ export function ReleaseBoard() {
   const pathname = usePathname() || "/admin/release";
   const searchParams = useSearchParams();
   const freshness = useBinaFreshness(hasAccess);
+  const dock = useAssistantDock();
 
   // ?tab= is the PageTabs contract (§1.7, R13); ?view= is the earlier name and is still accepted for old links.
   const viewParam = searchParams.get("tab") ?? searchParams.get("view");
@@ -221,12 +225,14 @@ export function ReleaseBoard() {
 
   /* ---------- Table ---------- */
   const columns: DataColumn<ReleaseRow>[] = [
-    { key: "number", header: "פק״ע", width: 76, cell: (row) => <IdCell value={row.work_order_id} /> },
-    { key: "customer", header: "לקוח", width: 136, cell: (row) => <span title={row.customer_name ?? undefined}>{row.customer_name ?? <Dash />}</span> },
-    { key: "title", header: "מוצר", cell: (row) => <span title={row.title ?? undefined} className="text-muted-foreground">{row.title ?? "—"}</span> },
-    { key: "qty", header: "כמות", width: 84, numeric: true, cell: (row) => <Num value={row.bina_quantity} reason="לא סונכרן מ-BINA" /> },
-    { key: "status", header: "סטטוס BINA", width: 120, hideBelow: "xl", cell: (row) => <span className="text-muted-foreground">{binaStatus(row.status_text) || ""}</span> },
-    { key: "due", header: "אספקה", width: 104, cell: (row) => <DueCell value={row.due_at} /> },
+    // Widths fit the 1093 surface (~835px with the checkbox) with "סטטוס BINA" shown: the BINA status is part of the
+    // release decision (a PKA already "מוכן למשלוח" in BINA may not need a release), so no column hides below xl.
+    { key: "number", header: "פק״ע", width: 72, cell: (row) => <IdCell value={row.work_order_id} /> },
+    { key: "customer", header: "לקוח", width: 120, cell: (row) => <span title={row.customer_name ?? undefined}>{row.customer_name ?? <Dash />}</span> },
+    { key: "title", header: "מוצר", minWidth: 120, cell: (row) => <span title={row.title ?? undefined} className="text-muted-foreground">{row.title ?? "—"}</span> },
+    { key: "qty", header: "כמות", width: 72, numeric: true, cell: (row) => <Num value={row.bina_quantity} reason="לא סונכרן מ-BINA" /> },
+    { key: "status", header: "סטטוס BINA", width: 112, cell: (row) => <span className="text-muted-foreground" title={row.status_text ?? undefined}>{binaStatus(row.status_text) || ""}</span> },
+    { key: "due", header: "אספקה", width: 96, cell: (row) => <DueCell value={row.due_at} /> },
     view === "released"
       ? {
         key: "job",
@@ -241,15 +247,20 @@ export function ReleaseBoard() {
       : {
         key: "blockers",
         header: "חסמים",
-        width: 136,
+        width: 120,
+        // A released row (the "all" tab) links to its job instead of a plain word.
         cell: (row) => (row.released
-          ? <StatusMark tone="muted" text="שוחררה" />
+          ? (
+            <Link href={`/admin/jobs?job=${encodeURIComponent(row.gestelit_job_number ?? row.gestelit_job_id ?? "")}`} className="text-[12px] text-primary underline-offset-2 hover:underline">
+              שוחררה{row.gestelit_job_number ? <> · <bdi dir="ltr" className="num">{row.gestelit_job_number}</bdi></> : null}
+            </Link>
+          )
           : row.blockers.length ? <StatusMark tone="due" text={row.blockers.map(blockerWord).join(" · ")} title={row.blockers.join("\n")} /> : null),
       },
     {
       key: "action",
       header: "",
-      width: 72,
+      width: 64,
       noExport: true,
       // A light text action that fits a 36px compact row (H4: one visible text action).
       cell: (row) => (row.released ? null : (
@@ -259,6 +270,7 @@ export function ReleaseBoard() {
   ];
 
   const selectedRows = shown.filter((row) => selected.has(row.bina_id) && !row.released);
+  const releasedKeys = useMemo(() => new Set((all.rows ?? []).filter((row) => row.released).map((row) => row.bina_id)), [all.rows]);
   const exportRows = (rows: ReleaseRow[]): XlsxSheet[] => [{
     name: view === "released" ? "שוחררו" : view === "all" ? "כל הפק״עות" : "ממתינות לשחרור",
     columns: [
@@ -286,7 +298,7 @@ export function ReleaseBoard() {
   }];
   const exportDetails = {
     title: "שחרור מ-BINA",
-    range: `מ-${BINA_OPERATIONAL_START_LABEL}`,
+    range: `מ-${START_LABEL}`,
     filters: {
       "תצוגה": view === "released" ? "שוחררו" : view === "all" ? "כל הפק״עות הפתוחות" : "ממתינות",
       ...(figure && view !== "released" ? { "סינון": RELEASE_FIGURE_LABELS[figure] } : {}),
@@ -303,7 +315,7 @@ export function ReleaseBoard() {
   const context = (
     <span className="inline-flex flex-wrap items-center gap-x-2">
       {/* One label for screen, tooltip and Excel (spec §5.6 P1b). The year itself is open client question Q5. */}
-      <span title={`פק״עות פתוחות ב-BINA מ-${BINA_OPERATIONAL_START_LABEL}`}>מ-{BINA_OPERATIONAL_START_LABEL}</span>
+      <span title={`פק״עות פתוחות ב-BINA מ-${START_LABEL}`}>מ-{START_LABEL}</span>
       <span className="num">· {waiting.rows ? `${int(counts.waiting)} ממתינות` : "טוען…"}</span>
       {binaTime ? <span className="num">· {binaTime}</span> : null}
       {counts.ready > 0 ? (
@@ -326,7 +338,7 @@ export function ReleaseBoard() {
   ) : view === "released" ? (
     <EmptyLine text="עוד לא שוחררו פק״עות פתוחות מ-BINA." />
   ) : (
-    <EmptyLine text={`אין פק״עות שממתינות לשחרור. כל הפק״עות הפתוחות מ-${BINA_OPERATIONAL_START_LABEL} כבר ברצפה.`} action={<Link href="/admin/jobs" className="text-primary underline-offset-2 hover:underline">לעבודות</Link>} />
+    <EmptyLine text={`אין פק״עות שממתינות לשחרור. כל הפק״עות הפתוחות מ-${START_LABEL} כבר ברצפה.`} action={<Link href="/admin/jobs" className="text-primary underline-offset-2 hover:underline">לעבודות</Link>} />
   );
 
   return (
@@ -402,7 +414,16 @@ export function ReleaseBoard() {
         caption="פק״עות לשחרור"
         selection={view === "released" ? undefined : {
           selected,
-          onChange: (next) => setSelected(next),
+          // Released rows (the "all" tab) are not selectable: a tick on one is dropped at once.
+          onChange: (next) => setSelected(new Set([...next].filter((key) => !releasedKeys.has(key)))),
+          onAsk: () => {
+            const picked = shown.filter((row) => selected.has(row.bina_id));
+            const list = picked.slice(0, 20).map((row) => row.work_order_id).filter(Boolean).join(", ");
+            dock.ask({
+              label: `שאלו על ${int(picked.length)} שנבחרו`,
+              prompt: `הפק״עות ${list} מ-BINA (נבחרו במסך השחרור): מה מצבן ב-BINA, מה חוסם כל אחת (חומרים, קבצים, הגדרה), ואילו מוכנות לשחרור לרצפה? טבלה.`,
+            });
+          },
           actions: selectedRows.length ? (
             <Button size="sm" onClick={() => openSheet(selectedRows)}>שחרור {int(selectedRows.length)}</Button>
           ) : null,
@@ -425,6 +446,11 @@ export function ReleaseBoard() {
               ) : null}
             </div>
             <div className="mt-0.5 truncate text-[13px] text-muted-foreground">
+              {/* The delivery exception leads line 2: it is why the row sorts first (§3.2 phone row). */}
+              {(() => {
+                const dueWord = !row.released && row.due_at ? due(row.due_at) : null;
+                return dueWord && dueWord.tone !== "neutral" ? <span className={cn("font-medium", dueWord.tone === "late" ? "text-late" : "text-due")}>{dueWord.text} · </span> : null;
+              })()}
               {[row.title, row.bina_quantity ? `${int(row.bina_quantity)} יח׳` : null, row.blockers.length ? row.blockers.map(blockerWord).join(", ") : null, row.released && row.gestelit_job_number ? `עבודה ${row.gestelit_job_number}` : null].filter(Boolean).join(" · ")}
             </div>
           </div>

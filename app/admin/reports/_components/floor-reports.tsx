@@ -1,13 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { AppPage } from "@/components/kit/page/app-page";
 import { PageHeader } from "@/components/kit/page/page-header";
+import { PageTabs } from "@/components/kit/page/page-tabs";
 import { Section } from "@/components/kit/page/section";
 import { ScopeSwitch } from "@/components/kit/page/scope-switch";
-import { ActiveFilterChips } from "@/components/kit/page/active-filter-chips";
 import {
   PeriodChips,
   PORTAL_PERIODS,
@@ -50,6 +50,7 @@ import {
   nextAction,
   openMinutes,
   repeatedMalfunctions,
+  scrapBy,
   scrapPareto,
   scrapTotals,
   sortInbox,
@@ -60,12 +61,15 @@ import {
   type FloorReport,
   type FloorReportType,
   type ParetoRow,
+  type ScrapGroupRow,
 } from "./floor-reports-data";
 
 /**
  * דיווחי רצפה `/admin/reports` (admin spec §5.7, §6.9): one inbox for malfunctions, general and scrap reports,
  * with where the time (downtime per station) and the scrap (by reason) go.
- * Order (R1): PageHeader → type tabs (?type=) → FigureStrip → toolbar → two analysis tables → inbox table.
+ * Order (R1): PageHeader → type tabs (?type=) with the period chips on the same row → FigureStrip → two analysis
+ * tables → inbox table (its own station / open filters). At 1093×700 the first analysis row sits near the §3.5 budget
+ * and the inbox heading is above the fold.
  * URL state: ?type= · ?status=open · ?period= (+ ?from&to) · ?station= · ?id= (drawer).
  * No POST on view (R14): reads are GETs; status changes and deletes only on a click.
  */
@@ -173,10 +177,8 @@ export function FloorReports() {
   /* ---------- Derived ---------- */
   const reports = useMemo(() => data?.reports ?? [], [data]);
   const sessions = useMemo(() => data?.sessions ?? [], [data]);
-  const stationSessions = useMemo(
-    () => (stationFilter ? sessions.filter((s) => (s.stationId ?? s.stationName) === stationFilter) : sessions),
-    [sessions, stationFilter],
-  );
+  // The station filter lives on the inbox: the analysis tables rank every station, so filtering them to one station
+  // would leave a single row. Figures and analysis read all the period's shifts.
 
   const stationOptions = useMemo(() => {
     const map = new Map<string, string>();
@@ -202,12 +204,14 @@ export function FloorReports() {
   const openAll = byStation.filter((r) => r.isOpen).length;
   const openMalfunctions = byStation.filter((r) => r.type === "malfunction" && r.isOpen);
   const longOpen = openMalfunctions.some((r) => (openMinutes(r, now) ?? 0) > 60);
-  const downtime = useMemo(() => downtimeByStation(stationSessions), [stationSessions]);
+  const downtime = useMemo(() => downtimeByStation(sessions), [sessions]);
   const downtimeTotal = downtime.reduce((sum, row) => sum + row.minutes, 0);
   const { start: rangeStart } = dayBounds(range.from, range.to);
   const periodReports = byStation.filter((r) => new Date(r.createdAt).getTime() >= rangeStart.getTime());
   const pareto = useMemo(() => scrapPareto(periodReports), [periodReports]);
-  const scrap = useMemo(() => scrapTotals(stationSessions), [stationSessions]);
+  const scrap = useMemo(() => scrapTotals(sessions), [sessions]);
+  const scrapStations = useMemo(() => scrapBy(sessions, "station"), [sessions]);
+  const scrapJobs = useMemo(() => scrapBy(sessions, "job"), [sessions]);
   const repeat = repeatedMalfunctions(byStation, now - 7 * 86_400_000);
 
   const selected = openId ? reports.find((r) => r.id === openId) ?? null : null;
@@ -268,10 +272,16 @@ export function FloorReports() {
       // One "open" figure (all types); open malfunctions are its sub-line, red when one is open more than an hour.
       key: "open",
       label: "פתוחים",
-      value: loading ? "—" : int(openAll),
+      // The sub-line sits inline (§3.1: the strip stays 56px; a second line made it 76).
+      value: loading ? "—" : (
+        <>
+          {int(openAll)}
+          {openMalfunctions.length ? <span className="ms-1.5 text-[12px] font-normal text-muted-foreground">· {int(openMalfunctions.length)} תקלות</span> : null}
+        </>
+      ),
       tone: longOpen ? "late" : openAll ? "due" : "neutral",
-      sub: !loading && openMalfunctions.length ? `${int(openMalfunctions.length)} תקלות` : undefined,
-      href: hrefWith({ status: "open", type: null }),
+      // The figure toggles the inbox's open filter (the inbox header has the same switch).
+      href: status === "open" && type === "all" ? `${hrefWith({ status: null })}#inbox` : `${hrefWith({ status: "open", type: null })}#inbox`,
       active: status === "open" && type === "all",
       title: longOpen ? "יש תקלה פתוחה יותר משעה" : undefined,
     },
@@ -279,14 +289,18 @@ export function FloorReports() {
       key: "downtime",
       label: `השבתה · ${periodText} (ש:ד)`,
       value: loading || sessionsError ? "—" : hm(downtimeTotal),
-      href: "#downtime",
+      href: type === "scrap" ? hrefWith({ type: null }) + "#downtime" : "#downtime",
       title: "זמן עצירה במשמרות שנסגרו בתקופה",
     },
     {
       key: "scrap",
       label: `פסולים · ${periodText} (יח׳)`,
-      value: loading || sessionsError ? "—" : int(scrap.scrap),
-      sub: !loading && !sessionsError && scrap.pctOfOutput !== null ? `${pct(scrap.pctOfOutput)} מהתפוקה` : undefined,
+      value: loading || sessionsError ? "—" : (
+        <>
+          {int(scrap.scrap)}
+          {scrap.pctOfOutput !== null ? <span className="ms-1.5 text-[12px] font-normal text-muted-foreground">· {pct(scrap.pctOfOutput)} מהתפוקה</span> : null}
+        </>
+      ),
       href: hrefWith({ type: "scrap", status: null }),
       active: type === "scrap",
       title: "סכום הפסולים במשמרות שנסגרו בתקופה: אותם מספרים שבדפי המשמרות",
@@ -320,6 +334,33 @@ export function FloorReports() {
     { key: "share", header: "%", numeric: true, width: 64, cell: (row) => <Pct value={row.share} />, exportType: "percent", exportValue: (row) => row.share / 100 },
     { key: "cumulative", header: "% מצטבר", numeric: true, width: 84, hideBelow: "lg", cell: (row) => <Pct value={row.cumulative} />, exportType: "percent", exportValue: (row) => row.cumulative / 100 },
   ];
+
+  const scrapGroupColumns = (by: "station" | "job"): DataColumn<ScrapGroupRow>[] => {
+    const max = Math.max(0, ...(by === "station" ? scrapStations : scrapJobs).map((row) => row.scrap));
+    return [
+      {
+        key: "label",
+        header: by === "station" ? "תחנה" : "עבודה",
+        cell: (row) => (row.other ? <span className="text-muted-foreground">{row.label}</span> : by === "job" && row.key !== "—" ? (
+          <Link href={`/admin/jobs?job=${encodeURIComponent(row.label)}`} className="num text-primary hover:underline"><bdi>{row.label}</bdi></Link>
+        ) : row.label),
+        exportValue: (row) => row.label,
+        exportType: by === "job" ? "id" : undefined,
+      },
+      {
+        key: "scrap",
+        header: "פסולים (יח׳)",
+        numeric: true,
+        width: 110,
+        value: (row) => row.scrap,
+        sum: true,
+        cell: (row) => <InCellBar value={row.scrap} max={max}>{int(row.scrap)}</InCellBar>,
+        exportType: "integer",
+      },
+      { key: "pct", header: "% מהתפוקה", numeric: true, width: 92, cell: (row) => (row.pctOfOutput === null ? "—" : <Pct value={row.pctOfOutput} />), exportType: "percent", exportValue: (row) => (row.pctOfOutput === null ? null : row.pctOfOutput / 100) },
+      { key: "sessions", header: "משמרות", numeric: true, width: 76, hideBelow: "xl", value: (row) => row.sessions, sum: true, cell: (row) => <Num value={row.sessions} />, exportType: "integer" },
+    ];
+  };
 
   const inboxColumns: DataColumn<FloorReport>[] = [
     {
@@ -393,7 +434,7 @@ export function FloorReports() {
   const filterLabels: Record<string, string> = {};
   if (type !== "all") filterLabels["סוג"] = TYPE_TABS.find((t) => t.id === type)?.label ?? type;
   if (status === "open") filterLabels["מצב"] = "פתוחים בלבד";
-  if (stationLabel) filterLabels["תחנה"] = stationLabel;
+  if (stationLabel) filterLabels["תחנה (רשימת הדיווחים)"] = stationLabel;
   const exportSheets = (): XlsxSheet[] => {
     const inboxSheet: XlsxSheet = {
       name: "פירוט",
@@ -429,7 +470,7 @@ export function FloorReports() {
           { key: "hours", label: "השבתה (שעות)", type: "hours", sum: true },
           { key: "sessions", label: "משמרות", type: "integer", sum: true },
         ],
-        rows: downtimeByStation(stationSessions, 1000, { groupIdle: false }).map((row) => ({ station: row.station, hours: Math.round((row.minutes / 60) * 100) / 100, sessions: row.sessions })),
+        rows: downtimeByStation(sessions, 1000, { groupIdle: false }).map((row) => ({ station: row.station, hours: Math.round((row.minutes / 60) * 100) / 100, sessions: row.sessions })),
       },
       {
         name: "פסולים לפי סיבה",
@@ -441,6 +482,17 @@ export function FloorReports() {
         ],
         rows: scrapPareto(periodReports, 1000).map((row) => ({ reason: row.reason, count: row.count, share: row.share / 100, cumulative: row.cumulative / 100 })),
       },
+      ...(["station", "job"] as const).map((by): XlsxSheet => ({
+        name: by === "station" ? "פסולים לפי תחנה" : "פסולים לפי עבודה",
+        columns: [
+          { key: "label", label: by === "station" ? "תחנה" : "עבודה", ...(by === "job" ? { type: "id" as const } : {}) },
+          { key: "scrap", label: "פסולים (יח׳)", type: "integer", sum: true },
+          { key: "good", label: "תקינות (יח׳)", type: "integer", sum: true },
+          { key: "pct", label: "% מהתפוקה", type: "percent" },
+          { key: "sessions", label: "משמרות", type: "integer", sum: true },
+        ],
+        rows: scrapBy(sessions, by, 100_000).map((row) => ({ label: row.label, scrap: row.scrap, good: row.good, pct: row.pctOfOutput === null ? null : row.pctOfOutput / 100, sessions: row.sessions })),
+      })),
     ];
   };
 
@@ -479,10 +531,80 @@ export function FloorReports() {
     return `לא דווחו ${what} מאז ${date(range.from)}${stationLabel ? ` בתחנה ${stationLabel}` : ""}. הרצפה מדווחת דרך פוסטר ה-QR בכל תחנה.`;
   })();
 
-  const chips = [
-    ...(stationLabel ? [{ key: "station", label: `תחנה: ${stationLabel}`, onRemove: () => set({ station: null }) }] : []),
-    ...(status === "open" ? [{ key: "status", label: "פתוחים בלבד", onRemove: () => set({ status: null }) }] : []),
-  ];
+  const paretoSection = (
+    <Section
+      compact
+      title={
+        <span title={!loading && !sessionsError ? `${int(scrap.scrap)} יח׳ פסולות במשמרות התקופה${scrap.pctOfOutput !== null ? ` · ${pct(scrap.pctOfOutput)} מהתפוקה` : ""}. הטבלה סופרת דיווחי פסולים לפי הסיבה שנבחרה.` : undefined}>
+          פסולים לפי סיבה <span aria-hidden className="text-[12px] font-normal text-ink-3">ⓘ</span>
+        </span>
+      }
+      refreshing={refreshing}>
+      <DataTable
+        density="compact"
+        columns={paretoColumns}
+        rows={pareto}
+        rowKey={(row) => row.key}
+        loading={loading}
+        totals={{ label: "סה״כ" }}
+        caption="פסולים לפי סיבה"
+        empty={<EmptyLine text={scrap.scrap > 0 ? `נרשמו ${int(scrap.scrap)} יח׳ פסולות, אבל לא נשלחו דיווחי פסולים עם סיבה בתקופה.` : "לא דווחו פסולים בתקופה."} />}
+        mobileRow={(row) => (
+          <div className="min-w-0">
+            <div className="flex items-baseline justify-between gap-3 text-[15px]">
+              <span className="truncate">{row.reason}</span>
+              <span className="num shrink-0">{int(row.count)}</span>
+            </div>
+            <div className="mt-0.5 text-[13px] text-muted-foreground"><span className="num">{pct(row.share)}</span> · מצטבר <span className="num">{pct(row.cumulative)}</span></div>
+          </div>
+        )}
+      />
+    </Section>
+  );
+
+  /** Scrap units by station / by job from the period's closed shifts (the figure's numbers, broken down). */
+  const scrapSection = (by: "station" | "job") => {
+    const rows = by === "station" ? scrapStations : scrapJobs;
+    const title = by === "station" ? "פסולים לפי תחנה" : "פסולים לפי עבודה";
+    const noReasons = by === "station" && type !== "scrap" && !pareto.length && scrap.scrap > 0;
+    return (
+      <Section
+        compact
+        id={by === "station" ? "scrap-station" : "scrap-job"}
+        title={
+          noReasons ? (
+            <span title="לא נשלחו דיווחי פסולים עם סיבה בתקופה, ולכן הפילוח לפי תחנה, מכמויות המשמרות.">
+              {title} <span aria-hidden className="text-[12px] font-normal text-ink-3">ⓘ</span>
+            </span>
+          ) : title
+        }
+        refreshing={refreshing}
+        error={sessionsError ? "לא הצלחנו לטעון את המשמרות." : null}
+        onRetry={() => void load("refresh")}>
+        <DataTable
+          density="compact"
+          columns={scrapGroupColumns(by)}
+          rows={rows}
+          rowKey={(row) => row.key}
+          loading={loading}
+          totals={{ label: "סה״כ" }}
+          caption={title}
+          empty={<EmptyLine text={sessions.length ? "לא נרשמו פסולים במשמרות שנסגרו בתקופה." : "לא נסגרו משמרות בתקופה, ולכן אין נתוני פסולים."} />}
+          mobileRow={(row) => (
+            <div className="min-w-0">
+              <div className="flex items-baseline justify-between gap-3 text-[15px]">
+                <span className="truncate">{row.label}</span>
+                <span className="num shrink-0">{int(row.scrap)} יח׳</span>
+              </div>
+              <div className="mt-0.5 text-[13px] text-muted-foreground">
+                {row.pctOfOutput !== null ? <><span className="num">{pct(row.pctOfOutput)}</span> מהתפוקה · </> : null}<span className="num">{int(row.sessions)}</span> משמרות
+              </div>
+            </div>
+          )}
+        />
+      </Section>
+    );
+  };
 
   if (hasAccess === false) return null;
 
@@ -494,7 +616,7 @@ export function FloorReports() {
   );
 
   return (
-    <AppPage variant="fluid">
+    <AppPage variant="fluid" className="space-y-3 lg:space-y-2.5">
       <PageHeader
         title="דיווחי רצפה"
         context={contextLine}
@@ -511,23 +633,27 @@ export function FloorReports() {
             requires="get_production_table"
           />
         ) : null}
-        tabs={{
-          param: "type",
-          ariaLabel: "סוג דיווח",
-          tabs: TYPE_TABS.map((tab) => ({ id: tab.id, label: tab.label, count: tab.id === "all" ? ((typeCounts.malfunction + typeCounts.general + typeCounts.scrap) || null) : (typeCounts[tab.id] || null) })),
-        }}
         screen={{
           screen: "reports",
           tab: type,
           filters: { ...filterLabels, "תקופה": periodText },
-          counts: { open: openAll, openMalfunctions: openMalfunctions.length, repeat, scrapUnits: scrap.scrap, rows: inbox.length },
+          counts: { open: openAll, openMalfunctions: openMalfunctions.length, repeat, scrapUnits: scrap.scrap, rows: inbox.length, exportRows: inbox.length + downtime.length + scrapStations.length + pareto.length },
         }}
       />
 
-      <FigureStrip items={figures} loading={loading} updated={updatedText} ariaLabel="דיווחי רצפה במספרים" />
-
-      {/* Toolbar (44px at ≥1024): period · status · station · active chips. */}
-      <div className="flex flex-wrap items-center gap-2">
+      {/* Type tabs and the period on one row when the page is wide enough (a container query, so the ✦ dock or a
+          narrow window stacks them instead of cutting chips): saves the separate 44px toolbar, so the first analysis
+          row and the inbox heading come up (§3.5 budget). The period sets every table below, the tabs the inbox type. */}
+      <div className="[container-type:inline-size] lg:!mt-1">
+      <div className="space-y-2 [@container_(min-width:740px)]:flex [@container_(min-width:740px)]:items-center [@container_(min-width:740px)]:justify-between [@container_(min-width:740px)]:gap-4 [@container_(min-width:740px)]:space-y-0 [@container_(min-width:740px)]:border-b">
+        <Suspense fallback={<div className="h-10 border-b" />}>
+          <PageTabs
+            param="type"
+            ariaLabel="סוג דיווח"
+            className="[@container_(min-width:740px)]:shrink-0 [@container_(min-width:740px)]:border-b-0"
+            tabs={TYPE_TABS.map((tab) => ({ id: tab.id, label: tab.label, count: tab.id === "all" ? ((typeCounts.malfunction + typeCounts.general + typeCounts.scrap) || null) : (typeCounts[tab.id] || null) }))}
+          />
+        </Suspense>
         <PeriodChips<PortalPeriod>
           value={period}
           presets={PORTAL_PERIOD_PRESETS}
@@ -535,74 +661,66 @@ export function FloorReports() {
           from={customFrom}
           to={customTo}
           onChange={(change) => set({ period: change.period === "7d" ? null : change.period, from: change.from ?? null, to: change.to ?? null, id: null })}
-          className="max-lg:w-[calc(100%+2rem)] lg:w-auto lg:flex-nowrap"
+          className="max-lg:w-[calc(100%+2rem)] lg:w-auto lg:flex-nowrap [@container_(min-width:740px)]:min-w-0"
         />
-        <ScopeSwitch
-          size="sm"
-          ariaLabel="מצב"
-          options={[{ value: "all", label: "הכל" }, { value: "open", label: "פתוחים" }]}
-          value={status}
-          onChange={(value) => set({ status: value === "open" ? "open" : null })}
-        />
-        <ToolbarSelect ariaLabel="תחנה" allLabel="כל התחנות" value={stationFilter} options={stationOptions} onChange={(value) => set({ station: value || null })} />
-        <ActiveFilterChips chips={chips} onClearAll={() => set({ station: null, status: null })} />
+      </div>
       </div>
 
-      {/* Phone/tablet: the inbox comes first (open items first), the analysis after it; ≥1024 keeps R1 order. */}
-      <div className="flex flex-col gap-6">
-      <div className="order-2 grid gap-6 lg:order-1 xl:grid-cols-2">
-        <Section id="downtime" title="השבתה לפי תחנה" refreshing={refreshing} error={sessionsError ? "לא הצלחנו לטעון את המשמרות." : null} onRetry={() => void load("refresh")}
-          footnote={data?.sessionsCapped ? <p className="text-[12px] text-ink-3">נקראו {int(SESSION_LIMIT)} המשמרות האחרונות בלבד.</p> : null}>
-          <DataTable
-            density="compact"
-            columns={downtimeColumns}
-            rows={downtime}
-            rowKey={(row) => row.key}
-            loading={loading}
-            totals={{ label: "סה״כ" }}
-            caption="השבתה לפי תחנה"
-            empty={<EmptyLine text={sessions.length ? "לא נרשמה השבתה במשמרות שנסגרו בתקופה." : "לא נסגרו משמרות בתקופה, ולכן אין נתוני השבתה."} />}
-            mobileRow={(row) => (
-              <div className="min-w-0">
-                <div className="flex items-baseline justify-between gap-3 text-[15px]">
-                  <span className="truncate">{row.station}</span>
-                  <span className="num shrink-0">{hm(row.minutes)}</span>
-                </div>
-                <div className="mt-0.5 text-[13px] text-muted-foreground"><span className="num">{int(row.sessions)}</span> משמרות</div>
-              </div>
-            )}
-          />
-        </Section>
-        <Section
-          title={
-            <span title={!loading && !sessionsError ? `${int(scrap.scrap)} יח׳ פסולות במשמרות התקופה${scrap.pctOfOutput !== null ? ` · ${pct(scrap.pctOfOutput)} מהתפוקה` : ""}. הטבלה סופרת דיווחי פסולים לפי הסיבה שנבחרה.` : undefined}>
-              פסולים לפי סיבה <span aria-hidden className="text-[12px] font-normal text-ink-3">ⓘ</span>
-            </span>
-          }
-          refreshing={refreshing}>
-          <DataTable
-            density="compact"
-            columns={paretoColumns}
-            rows={pareto}
-            rowKey={(row) => row.key}
-            loading={loading}
-            totals={{ label: "סה״כ" }}
-            caption="פסולים לפי סיבה"
-            empty={<EmptyLine text={scrap.scrap > 0 ? `נרשמו ${int(scrap.scrap)} יח׳ פסולות, אבל לא נשלחו דיווחי פסולים עם סיבה בתקופה.` : "לא דווחו פסולים בתקופה."} />}
-            mobileRow={(row) => (
-              <div className="min-w-0">
-                <div className="flex items-baseline justify-between gap-3 text-[15px]">
-                  <span className="truncate">{row.reason}</span>
-                  <span className="num shrink-0">{int(row.count)}</span>
-                </div>
-                <div className="mt-0.5 text-[13px] text-muted-foreground"><span className="num">{pct(row.share)}</span> · מצטבר <span className="num">{pct(row.cumulative)}</span></div>
-              </div>
-            )}
-          />
-        </Section>
-      </div>
+      {/* The strip's freshness is already in the context line (no second "עודכן"). */}
+      <FigureStrip items={figures} loading={loading} ariaLabel="דיווחי רצפה במספרים" />
 
-      <Section className="order-1 lg:order-2" title={status === "open" ? "דיווחים פתוחים" : "כל הדיווחים"} count={loading ? null : inbox.length} refreshing={refreshing}>
+      {/* Phone: the inbox comes first (open items first), the analysis after it; ≥1024 keeps R1 order.
+          The two analysis tables sit side by side from 768 (§6.9: 6 rows each), so the inbox starts above the fold at 1093. */}
+      <div className="flex flex-col gap-4">
+      <div className="order-2 grid gap-4 lg:order-1 md:grid-cols-2">
+        {type === "scrap" ? (
+          <>
+            {scrapSection("station")}
+            {scrapSection("job")}
+          </>
+        ) : (
+          <>
+            <Section compact id="downtime" title="השבתה לפי תחנה" refreshing={refreshing} error={sessionsError ? "לא הצלחנו לטעון את המשמרות." : null} onRetry={() => void load("refresh")}
+              footnote={data?.sessionsCapped ? <p className="text-[12px] text-ink-3">נקראו {int(SESSION_LIMIT)} המשמרות האחרונות בלבד.</p> : null}>
+              <DataTable
+                density="compact"
+                columns={downtimeColumns}
+                rows={downtime}
+                rowKey={(row) => row.key}
+                loading={loading}
+                totals={{ label: "סה״כ" }}
+                caption="השבתה לפי תחנה"
+                empty={<EmptyLine text={sessions.length ? "לא נרשמה השבתה במשמרות שנסגרו בתקופה." : "לא נסגרו משמרות בתקופה, ולכן אין נתוני השבתה."} />}
+                mobileRow={(row) => (
+                  <div className="min-w-0">
+                    <div className="flex items-baseline justify-between gap-3 text-[15px]">
+                      <span className="truncate">{row.station}</span>
+                      <span className="num shrink-0">{hm(row.minutes)}</span>
+                    </div>
+                    <div className="mt-0.5 text-[13px] text-muted-foreground"><span className="num">{int(row.sessions)}</span> משמרות</div>
+                  </div>
+                )}
+              />
+            </Section>
+            {/* Scrap by reason when workers sent reasons; otherwise the units by station, so the half is never empty. */}
+            {pareto.length || loading ? paretoSection : scrapSection("station")}
+          </>
+        )}
+      </div>
+      {type === "scrap" && pareto.length ? <div className="order-3 grid gap-4 md:grid-cols-2">{paretoSection}</div> : null}
+
+      <Section id="inbox" compact className="order-1 lg:order-2" title={status === "open" ? "דיווחים פתוחים" : "כל הדיווחים"} count={loading ? null : inbox.length} refreshing={refreshing}>
+        {/* The inbox's own filters: open / all and the station (the analysis above ranks every station). */}
+        <div className="flex flex-wrap items-center gap-2">
+          <ScopeSwitch
+            size="sm"
+            ariaLabel="מצב"
+            options={[{ value: "all", label: "הכל" }, { value: "open", label: "פתוחים" }]}
+            value={status}
+            onChange={(value) => set({ status: value === "open" ? "open" : null })}
+          />
+          <ToolbarSelect ariaLabel="תחנה" allLabel="כל התחנות" value={stationFilter} options={stationOptions} onChange={(value) => set({ station: value || null })} />
+        </div>
         <DataTable
           density="compact"
           columns={inboxColumns}

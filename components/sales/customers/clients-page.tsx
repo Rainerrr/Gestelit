@@ -11,7 +11,7 @@ import { newClientHref, useOverlay } from "@/lib/sales/overlay-links";
 import { useUrlFilters, type FilterSchema } from "@/lib/sales/url-state";
 import { useSalesSession } from "@/lib/sales/use-sales-session";
 import { listClientIndex, listDormant, type ClientIndexParams, type ClientListRow, type ClientSort } from "@/lib/sales/data/clients";
-import type { ClientView } from "@/lib/sales/labels";
+import { CLIENT_VIEWS, type ClientView } from "@/lib/sales/labels";
 import { ActiveFilterChips, type ActiveChip } from "@/components/sales/ui/active-filter-chips";
 import { AppPage } from "@/components/sales/ui/app-page";
 import { DataTable } from "@/components/sales/ui/data-table";
@@ -254,7 +254,7 @@ export function ClientsPage() {
   const loading = !ready || list.loading;
 
   return (
-    <AppPage className="max-lg:space-y-3">
+    <AppPage className="space-y-3">
       {/* On phone the header is sr-only (0 height): no section gap above the search (lg:space-y-6 only). */}
       <div className="lg:space-y-6">
         <PageHeader
@@ -267,8 +267,7 @@ export function ClientsPage() {
           ] : []}
           exportSlot={unassigned && canAssign ? (
             <ExportButton<AssignableRow>
-              label="ייצוא ל-Excel"
-              filename={xlsxFilename("לקוחות ממתינים לשיוך", { search: q || null })}
+              filename={xlsxFilename("לקוחות ממתינים לשיוך", { search: q || null, to: new Date() })}
               details={{ title: "לקוחות ממתינים לשיוך", filters: q ? { "חיפוש": q } : undefined, source: "ספריית הלקוחות (BINA + האפליקציה)" }}
               total={unassignedTotal ?? undefined}
               fetchAll={(onProgress) => listAllAssignable({ owner: "unassigned", search: q || null }, onProgress)}
@@ -276,17 +275,19 @@ export function ClientsPage() {
                 { key: "customer", header: "לקוח", cell: (row) => row.name },
                 { key: "code", header: "קוד", exportType: "id", cell: (row) => (row.code === null ? "" : String(row.code)) },
                 { key: "source_rep", header: "נציג ב-BINA", cell: (row) => row.source_rep ?? "" },
-                // Aggregate money: whole shekels (§3.7, R6), unit in the header, one SUBTOTAL row under it (R8).
-                { key: "invoiced", header: "חשבוניות 12 ח׳ (₪)", exportType: "integer", sum: true, value: (row) => row.invoiced_12m, cell: (row) => row.invoiced_12m ?? "" },
+                // Money in the money format (§3.7: "#,##0.00 ₪"), one SUBTOTAL row under it (R8).
+                { key: "invoiced", header: "חשבוניות 12 ח׳ (₪)", exportType: "money", sum: true, value: (row) => row.invoiced_12m, cell: (row) => row.invoiced_12m ?? "" },
                 { key: "last_activity", header: "פעילות אחרונה", exportType: "date", exportValue: (row) => row.last_activity_at, cell: (row) => row.last_activity_at ?? "" },
               ]}
             />
           ) : undefined}
-          screen={{ screen: "salesClients", filters: { view: pageView, ...(q ? { q } : {}) }, counts: unassigned ? { unassigned: unassignedCount ?? 0 } : counts ? { mine: counts.mine, needsContact: counts.needs_contact } : {} }}
+          screen={{ screen: "salesClients", filters: { "תצוגה": pageView === "unassigned" ? UNASSIGNED_LABEL : CLIENT_VIEWS[pageView], ...(q ? { "חיפוש": q } : {}) }, counts: unassigned ? { unassigned: unassignedCount ?? 0 } : counts ? { mine: counts.mine, needsContact: counts.needs_contact } : {} }}
         />
 
         <div className="space-y-3">
-          <label className="relative block">
+          {/* Desktop (R11): search 280 and the view chips share one 44px toolbar row. */}
+          <div className="space-y-3 lg:flex lg:items-center lg:gap-3 lg:space-y-0">
+          <label className="relative block lg:w-[280px] lg:shrink-0">
             <span className="sr-only">חיפוש לפי שם, קוד או מנהל לקוח</span>
             <Search className="pointer-events-none absolute start-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-muted-foreground" aria-hidden />
             <input
@@ -301,12 +302,12 @@ export function ClientsPage() {
               enterKeyHint="search"
               autoComplete="off"
               className={cn(
-                "h-12 w-full rounded-lg border border-input bg-background pe-12 ps-11 placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden",
+                "h-12 w-full rounded-lg border border-input bg-background pe-12 ps-11 placeholder:text-muted-foreground lg:h-9 lg:text-[13px] [&::-webkit-search-cancel-button]:hidden",
                 tokens.input, tokens.focusRing,
               )}
             />
             {text ? (
-              <button type="button" onClick={handleClearSearch} aria-label="ניקוי החיפוש" className={cn("absolute end-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-accent", tokens.focusRing)}>
+              <button type="button" onClick={handleClearSearch} aria-label="ניקוי החיפוש" className={cn("absolute end-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-accent lg:h-8 lg:w-8", tokens.focusRing)}>
                 <X className="h-4 w-4" />
               </button>
             ) : null}
@@ -321,6 +322,7 @@ export function ClientsPage() {
               unassigned={canAssign ? { count: unassignedCount } : null}
             />
             {(unassigned ? unassignedList.refreshing : refreshing) ? <RefreshingHint className="shrink-0" /> : null}
+          </div>
           </div>
           {/* bucket=month is its own filter (ActiveFilterChip), not one of the >90-day buckets: no sub-chips then. */}
           {view === "dormant" && !unassigned && bucket !== "month" ? (

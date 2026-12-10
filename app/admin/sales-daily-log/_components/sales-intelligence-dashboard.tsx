@@ -42,13 +42,13 @@ const CONFIDENCE_LABELS: Record<Segment["confidence"], string | null> = {
 };
 
 /** ⋯ on a follow-up row: the outcomes that are not the one visible action (H4). */
-function FollowUpMenu({ activity, onMarkStatus }: { activity: SalesActivityLog; onMarkStatus: (activity: SalesActivityLog, status: SalesStatus) => void }) {
+function FollowUpMenu({ activity, onMarkStatus, compact }: { activity: SalesActivityLog; onMarkStatus: (activity: SalesActivityLog, status: SalesStatus) => void; compact?: boolean }) {
   const [open, setOpen] = useState(false);
   const item = "flex min-h-10 w-full items-center rounded px-2 text-start text-[14px] hover:bg-sunken focus-visible:bg-sunken focus-visible:outline-none";
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="icon" className="h-8 w-8" aria-label={`פעולות נוספות על ${activity.customer_name}`}>
+        <Button variant="ghost" size="icon" className={compact ? "h-6 w-6" : "h-8 w-8"} aria-label={`פעולות נוספות על ${activity.customer_name}`}>
           <MoreHorizontal className="h-4 w-4" />
         </Button>
       </PopoverTrigger>
@@ -98,8 +98,9 @@ export function SalesOverview({ summary, followUps, currency, loading, error, on
       noExport: true,
       cell: (row) => (
         <span className="inline-flex items-center gap-1">
-          <Button variant="ghost" size="sm" className="h-8 px-2" onClick={() => onMarkStatus(row, "done")}>בוצע</Button>
-          <FollowUpMenu activity={row} onMarkStatus={onMarkStatus} />
+          {/* 24px controls keep the compact row at 36px (R11: ≥10 rows under the tabs at 1093×700). */}
+          <Button variant="ghost" size="sm" className="h-6 px-2 text-[13px]" onClick={() => onMarkStatus(row, "done")}>בוצע</Button>
+          <FollowUpMenu activity={row} onMarkStatus={onMarkStatus} compact />
         </span>
       ),
     });
@@ -189,7 +190,7 @@ export function SalesOverview({ summary, followUps, currency, loading, error, on
         <p role="status" className="text-[13px] text-due">יותר מדי דיווחים לחישוב אחד. בחרו תקופה קצרה יותר, איש מכירות או לקוח כדי לראות מספרים מדויקים.</p>
       ) : null}
 
-      <Section title="למי לחזור היום" count={followUps.length || null} action={followUps.length ? { label: "לכל החזרות ←", href: reportsLink({ status: "follow_up" }) } : undefined}>
+      <Section compact title="למי לחזור היום" count={followUps.length || null} action={followUps.length ? { label: "לכל החזרות ←", href: reportsLink({ status: "follow_up" }) } : undefined}>
         <DataTable
           caption="למי לחזור היום"
           density="compact"
@@ -214,7 +215,7 @@ export function SalesOverview({ summary, followUps, currency, loading, error, on
         />
       </Section>
 
-      <Section title="פעילות הצוות" count={reps.length || null}>
+      <Section compact title="פעילות הצוות" count={reps.length || null}>
         <DataTable
           caption="פעילות הצוות"
           density="compact"
@@ -227,7 +228,7 @@ export function SalesOverview({ summary, followUps, currency, loading, error, on
         />
       </Section>
 
-      <Section title="לקוחות לחזרה לפי עדיפות" count={opportunities.length || null} footnote={opportunities.length ? <Footnote>עדיפות = איחור בחזרה, סכום פתוח וזמן מאז הקשר האחרון.</Footnote> : null}>
+      <Section compact title="לקוחות לחזרה לפי עדיפות" count={opportunities.length || null} footnote={opportunities.length ? <Footnote>עדיפות = איחור בחזרה, סכום פתוח וזמן מאז הקשר האחרון.</Footnote> : null}>
         <DataTable
           caption="לקוחות לחזרה לפי עדיפות"
           density="compact"

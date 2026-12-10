@@ -33,7 +33,7 @@ import {
 import type { WorkerWithStats } from "@/lib/data/admin-management";
 import type { ActiveSession, CompletedSession } from "@/lib/data/admin-dashboard";
 import type { Station, Worker } from "@/lib/types";
-import { date, int, relative, time } from "@/lib/format/display";
+import { date, dateTime, int, relative, time } from "@/lib/format/display";
 import { xlsxFilename } from "@/lib/export/xlsx-filename";
 import { filterHebrew } from "@/lib/search/hebrew";
 import { WorkerFormDialog } from "@/app/admin/manage/_components/worker-form-dialog";
@@ -52,7 +52,7 @@ import { adminErrorText } from "@/app/admin/stations/_components/admin-errors";
 const LOOKBACK_DAYS = 30;
 const SESSION_LIMIT = 1000;
 
-type Activity = { last: string | null; onShift: boolean; weekMinutes: number };
+type Activity = { last: string | null; lastForced?: boolean; onShift: boolean; weekMinutes: number };
 type Row = WorkerWithStats & Activity;
 type Filter = "nocode" | "nodept" | "noreport" | "onshift";
 const FILTER_LABELS: Record<Filter, string> = {
@@ -84,7 +84,13 @@ function buildActivity(closed: CompletedSession[], open: ActiveSession[], now: D
   };
   for (const session of closed) {
     const entry = get(session.workerId);
-    if (!entry.last || session.endedAt > entry.last) entry.last = session.endedAt;
+    // A system force-close is not a report by the worker: their last sign of life is the last heartbeat / status
+    // change, not the close time (9 of 11 showed "אתמול 21:23", the nightly force-close).
+    const lastByWorker = session.forcedClosedAt ? session.lastSeenAt ?? session.lastStatusChangeAt ?? session.startedAt : session.endedAt;
+    if (lastByWorker && (!entry.last || lastByWorker > entry.last)) {
+      entry.last = lastByWorker;
+      entry.lastForced = Boolean(session.forcedClosedAt);
+    }
     if (new Date(session.endedAt).getTime() >= week) entry.weekMinutes += (session.durationSeconds ?? 0) / 60;
   }
   for (const session of open) {
@@ -286,7 +292,11 @@ export function WorkersScreen() {
         if (activityError) return <Dash reason="לא הצלחנו לטעון את המשמרות" />;
         if (row.onShift) return <StatusMark text="במשמרת" tone="neutral" />;
         if (!row.last) return <span className="text-[12px] text-ink-3">אין ב-{LOOKBACK_DAYS} יום</span>;
-        return <time dateTime={row.last} title={date(row.last)} className="num">{relative(row.last)}</time>;
+        return (
+          <time dateTime={row.last} title={row.lastForced ? `${dateTime(row.last)} · המשמרת נסגרה אוטומטית; מוצג הסימן האחרון מהעובד, לא שעת הסגירה` : date(row.last)} className="num">
+            {relative(row.last)}
+          </time>
+        );
       },
       exportType: "datetime",
       exportValue: (row) => (row.last ? new Date(row.last) : null),
@@ -436,7 +446,11 @@ export function WorkersScreen() {
             <div className="min-w-0">
               <div className="flex items-baseline justify-between gap-3 text-[15px]">
                 <span className="min-w-0 truncate">{row.worker.full_name}{row.worker.is_active ? "" : " · מושבת"}</span>
-                {row.weekMinutes > 0 ? <Duration minutes={Math.round(row.weekMinutes)} className="shrink-0" /> : null}
+                {row.weekMinutes > 0 ? (
+                  <span className="shrink-0 whitespace-nowrap">
+                    <Duration minutes={Math.round(row.weekMinutes)} /> <span className="text-[12px] text-muted-foreground">ש׳ השבוע</span>
+                  </span>
+                ) : null}
               </div>
               <div className="mt-0.5 truncate text-[13px] text-muted-foreground">
                 {[row.worker.worker_code || "חסר קוד", row.worker.department, row.onShift ? "במשמרת" : row.last ? relative(row.last) : `אין דיווח ב-${LOOKBACK_DAYS} יום`].filter(Boolean).join(" · ")}

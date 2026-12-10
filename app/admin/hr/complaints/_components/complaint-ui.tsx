@@ -51,20 +51,13 @@ export function DaysOpen({ createdAt, status, className }: { createdAt: string; 
 }
 
 /**
- * Status word for the list (R4, exceptions only): "חדשה" (amber) for a new case; an open case (התקבלה, בטיפול) says
- * how long it has been open, "פתוחה 9 ימים" (amber > 7, red > 14), so it never looks like a closed one. Closed cases
- * (טופלה, סגורה) render nothing. The case page and the Excel keep the full status.
+ * Status word for the list. "חדשה" is the exception (amber dot + word); an open case says its step in plain text
+ * (התקבלה, בטיפול) so the two stay apart; a closed case reads muted (טופלה, סגורה), so the row never looks like
+ * data that failed to load. How long a case is open is its own column (DaysOpen), not folded into this word.
  */
-export function ComplaintStatusWord({ status, createdAt, className }: { status: string; createdAt?: string; className?: string }) {
-  const days = createdAt ? daysOpen(createdAt, status) : null;
-  if (status === "new") {
-    const late = days !== null && days > 7;
-    return <StatusMark text={late ? `${STATUS_WORDS.complaints.isNew.text} · ${days} ימים` : STATUS_WORDS.complaints.isNew.text} tone={days !== null && days > 14 ? "late" : "due"} className={className} />;
-  }
-  if (days === null) return null;
-  const word = STATUS_WORDS.complaints.openDays(days);
-  if (word.tone === "neutral") return <span className={cn("whitespace-nowrap text-[13px]", className)}>{days === 0 ? "פתוחה מהיום" : days === 1 ? "פתוחה יום אחד" : word.text}</span>;
-  return <StatusMark text={word.text} tone={word.tone === "late" ? "late" : "due"} className={className} />;
+export function ComplaintStatusWord({ status, className }: { status: string; createdAt?: string; className?: string }) {
+  if (status === "new") return <StatusMark text={STATUS_WORDS.complaints.isNew.text} tone="due" className={className} />;
+  return <span className={cn("whitespace-nowrap text-[13px]", !isOpenStatus(status) && "text-muted-foreground", className)}>{statusLabel(status)}</span>;
 }
 
 /** Kept for compatibility: a plain status label. */

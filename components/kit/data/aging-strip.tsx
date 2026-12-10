@@ -35,7 +35,8 @@ export function AgingStrip({ buckets, currency = "ILS", className }: { buckets: 
           const share = (Math.max(0, bucket.amount) / total) * 100;
           const body = (
             <>
-              <span className="block text-[12px] text-muted-foreground">{bucket.label}</span>
+              {/* Isolated: "90+" and "1–30" keep their order in the RTL row (never "+90" / "30–1"). */}
+              <span className="block text-[12px] text-muted-foreground"><bdi>{bucket.label}</bdi></span>
               <span className="block whitespace-nowrap text-start num text-[13px] font-medium"><bdi dir="ltr">{money(bucket.amount, currency)}</bdi></span>
               <span className="block text-start num text-[11px] text-ink-3"><bdi dir="ltr">{pct(share)}</bdi></span>
             </>

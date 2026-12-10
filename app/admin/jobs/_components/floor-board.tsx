@@ -52,6 +52,7 @@ import {
   findFloorRow,
   floorCounts,
   isFloorFigure,
+  matchesFigure,
   routeDisplay,
   sortFloorRows,
   stuckCount,
@@ -139,6 +140,48 @@ function doneColumns(): DataColumn<FloorRow>[] {
     { key: "setup", header: "הכנה (ש:ד)", width: 88, numeric: true, hideBelow: "xl", value: (row) => row.setupMinutes, sum: true, formatTotal: hours, cell: (row) => <Duration minutes={row.setupMinutes} reason="אין משמרות בתקופה" /> },
     { key: "scrap", header: "פסולים", width: 76, numeric: true, cell: (row) => (row.scrap ? <Num value={row.scrap} /> : null) },
   ];
+}
+
+/**
+ * Columns for the board's real width, not the viewport's (§5.4, §8.2): a pushed drawer (≥1280) or the ✦ dock can
+ * shrink the board to ~560px while the viewport stays wide, so the viewport `hideBelow` classes kept every column and
+ * clipped "תקינות / יעד" mid-value. With a measured width the viewport classes are dropped, and low-value columns go
+ * in `DROP_ORDER` until the fixed widths fit. Before the first measure (SSR) the viewport classes still apply.
+ */
+const DROP_ORDER: Record<"open" | "done", string[]> = {
+  open: ["lastReport", "product", "malfunctions", "customer"],
+  done: ["setup", "product", "gross", "customer"],
+};
+const FLEX_MIN = 160;
+const columnPx = (column: DataColumn<FloorRow>) => (typeof column.width === "number" ? column.width : column.minWidth ?? FLEX_MIN);
+
+function fitColumns(columns: DataColumn<FloorRow>[], width: number | null, status: "open" | "done"): DataColumn<FloorRow>[] {
+  if (!width) return columns;
+  let kept = columns.map((column) => ({ ...column, hideBelow: undefined }));
+  const total = () => kept.reduce((sum, column) => sum + columnPx(column), 0);
+  for (const key of DROP_ORDER[status]) {
+    if (total() <= width) break;
+    // The customer narrows (truncated, full name in the tooltip) before it goes.
+    if (key === "customer") {
+      kept = kept.map((column) => (column.key === "customer" ? { ...column, width: 100 } : column));
+      if (total() <= width) break;
+    }
+    kept = kept.filter((column) => column.key !== key);
+  }
+  return kept;
+}
+
+/** The element's content width, live (ResizeObserver); null until measured. */
+function useElementWidth<T extends HTMLElement>() {
+  const [width, setWidth] = useState<number | null>(null);
+  const [node, setNode] = useState<T | null>(null);
+  useEffect(() => {
+    if (!node || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => setWidth(Math.round(entry.contentRect.width)));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [node]);
+  return [setNode, width] as const;
 }
 
 /** Excel: the filtered rows, header in row 1, typed columns, hours as decimals (§3.7). */
@@ -253,6 +296,9 @@ export function FloorBoard() {
   const data = useFloorData({ enabled: hasAccess, sessionsSince });
 
   const [searchText, setSearchText] = useState(q);
+  const [boardRef, boardWidth] = useElementWidth<HTMLDivElement>();
+  // A board squeezed by the drawer or the dock (not by the viewport): one toolbar row, no inline nudge in the context.
+  const narrowBoard = boardWidth !== null && boardWidth < 760;
   const [manualConfirm, setManualConfirm] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
 
@@ -425,7 +471,7 @@ export function FloorBoard() {
     />
   ) : null;
 
-  const columns = useMemo(() => (status === "done" ? doneColumns() : openColumns()), [status]);
+  const columns = useMemo(() => fitColumns(status === "done" ? doneColumns() : openColumns(), boardWidth, status), [status, boardWidth]);
   const tableSort: SortState | null = sort.key === "urgency" ? null : { key: sort.key, dir: sort.dir };
   const handleSort = (next: SortState) => setParams({ sort: `${next.key}.${next.dir}` });
 
@@ -462,7 +508,7 @@ export function FloorBoard() {
             <span className="num">{contextText}</span>
             {updated ? <span className="num">· {updated}</span> : null}
             {data.refreshing ? <RefreshingHint /> : null}
-            {nudge ? <span className="inline-flex items-center gap-1">· {nudge}</span> : null}
+            {nudge && !narrowBoard ? <span className="inline-flex items-center gap-1">· {nudge}</span> : null}
           </span>
         }
         primary={
@@ -509,6 +555,8 @@ export function FloorBoard() {
             ...(doneLast30 === null ? {} : { done30: doneLast30 }),
             week: counts.week ?? 0,
             noShift: counts.noShift ?? 0,
+            // "עבודות להיום בלי משמרת" asks about today's jobs only: hidden when none is due today without a shift.
+            todayNoShift: counts.noShift === null ? 0 : openRows.filter((row) => matchesFigure(row, "today", now) && matchesFigure(row, "noShift", now)).length,
             missingSetup: counts.missingSetup ?? 0,
             stuck,
             rows: filtered.length,
@@ -519,7 +567,7 @@ export function FloorBoard() {
       <FigureStrip items={figures} loading={loadingFigures} variant="grid" ariaLabel="מצב הרצפה" />
 
       <div className="flex flex-wrap items-center gap-2">
-        <div className="relative w-full sm:w-64">
+        <div className={cn("relative w-full", narrowBoard ? "sm:w-44" : "sm:w-64")}>
           <Search className="pointer-events-none absolute start-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-3" aria-hidden />
           <Input
             type="search"
@@ -536,7 +584,7 @@ export function FloorBoard() {
           ) : null}
         </div>
         <Select value={customer ?? "all"} onValueChange={(value) => setParams({ customer: value === "all" ? null : value })}>
-          <SelectTrigger className="h-9 w-[calc(50%-4px)] sm:w-44 lg:h-8" aria-label="לקוח">
+          <SelectTrigger className={cn("h-9 w-[calc(50%-4px)] lg:h-8", narrowBoard ? "sm:w-36" : "sm:w-44")} aria-label="לקוח">
             <SelectValue placeholder="כל הלקוחות" />
           </SelectTrigger>
           <SelectContent>
@@ -545,7 +593,7 @@ export function FloorBoard() {
           </SelectContent>
         </Select>
         <Select value={station ?? "all"} onValueChange={(value) => setParams({ station: value === "all" ? null : value })}>
-          <SelectTrigger className="h-9 w-[calc(50%-4px)] sm:w-40 lg:h-8" aria-label="תחנה">
+          <SelectTrigger className={cn("h-9 w-[calc(50%-4px)] lg:h-8", narrowBoard ? "sm:w-32" : "sm:w-40")} aria-label="תחנה">
             <SelectValue placeholder="כל התחנות" />
           </SelectTrigger>
           <SelectContent>
@@ -561,10 +609,14 @@ export function FloorBoard() {
             from={customFrom}
             to={customTo}
             onChange={(change) => setParams({ period: change.period, from: change.period === "custom" ? change.from ?? null : null, to: change.period === "custom" ? change.to ?? null : null })}
+            // The default window (no ?period=) is the last 30 days: it is a chip of its own, selected, so the range the
+            // context line names is visibly the one in force.
+            allLabel="30 יום"
+            onAll={() => setParams({ period: null, from: null, to: null })}
           />
         ) : null}
         <ActiveFilterChips chips={chips} onClearAll={clearAll} />
-        <span className="ms-auto hidden items-center gap-2 lg:inline-flex">
+        <span className={cn("ms-auto hidden items-center gap-2", !narrowBoard && "lg:inline-flex")}>
           <span className={kit.meta}>
             <bdi dir="ltr" className="num">{int(filtered.length)}</bdi> שורות
           </span>
@@ -576,7 +628,7 @@ export function FloorBoard() {
         <p className={kit.meta}>מוצגות עבודות מ-1,000 המשמרות האחרונות בתקופה. לתקופה ארוכה יותר בחרו טווח קצר יותר.</p>
       ) : null}
 
-      <div onClickCapture={handleTableClick} onKeyDownCapture={handleTableKey}>
+      <div ref={boardRef} onClickCapture={handleTableClick} onKeyDownCapture={handleTableKey}>
       <DataTable<FloorRow>
         columns={columns}
         rows={filtered}
@@ -654,7 +706,8 @@ function FloorMobileRow({ row, status }: { row: FloorRow; status: "open" | "done
           <span className={dueResult.tone === "late" ? "text-late" : dueResult.tone === "due" ? "text-due" : undefined}>{dueResult.text}</span>
         ) : null}
         {facts.filter(Boolean).map((fact, index) => (
-          <span key={index}>{(status === "open" && dueResult) || index > 0 ? " · " : ""}<bdi>{fact}</bdi></span>
+          // good / target reads left to right ("6 / 100"), as in the desktop cell and the drawer.
+          <span key={index}>{(status === "open" && dueResult) || index > 0 ? " · " : ""}{fact === goodText(row) ? <bdi dir="ltr" className="num">{fact}</bdi> : <bdi>{fact}</bdi>}</span>
         ))}
       </div>
     </div>

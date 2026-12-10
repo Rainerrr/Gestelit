@@ -5,7 +5,7 @@ import { fetchSalesActivityFeed, isSalesActivityScope, SALES_ACTIVITY_FEED_MAX_L
 import { fetchSalesReportData, type SalesReportScope } from "@/lib/data/sales-log";
 import { resolveSalesActivityPeriod } from "@/lib/sales/activity-period";
 import { salesErrorResponse } from "@/lib/sales/route-error";
-import { createSalesWorkbook } from "@/lib/reports/sales-workbook";
+import { createSalesWorkbook, salesWorkbookFilename, salesWorkbookResponse, type SalesWorkbookOptions } from "@/lib/reports/sales-workbook";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -82,20 +82,15 @@ export async function GET(request: Request) {
       : null;
     // The feed already applied the screen's search; the legacy list search must not narrow the rows a second time.
     const report = await fetchSalesReportData(resolved ? { ...filters, search: null } : filters, scope, resolved ? { onlyIds: resolved.ids, idsTruncated: resolved.truncated } : {});
-    const workbook = await createSalesWorkbook(report, {
+    const options: SalesWorkbookOptions = {
       scope: scopeParam === "team" ? "admin" : scopeParam === "my_customers" ? "my_customers" : "personal",
+      area: scopeParam === "team" ? "פעילות הצוות" : scopeParam === "my_customers" ? "פעילות הלקוחות שלי" : "הפעילות שלי",
       ownerName: user.full_name,
-      filters,
-    });
-    const date = new Date().toISOString().slice(0, 10);
-    const name = scopeParam === "team" ? "team" : scopeParam === "my_customers" ? "my-customers" : "my-sales";
-    return new NextResponse(new Uint8Array(workbook), {
-      headers: {
-        "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "Content-Disposition": `attachment; filename="gestelit-${name}-${date}.xlsx"`,
-        "Cache-Control": "private, no-store",
-      },
-    });
+      filters: screen.search ? { ...filters, search: screen.search } : filters,
+    };
+    const workbook = await createSalesWorkbook(report, options);
+    // §3.7: "{area} {search?} {from}–{to}.xlsx" in Hebrew (was gestelit-team-2026-12-10.xlsx).
+    return salesWorkbookResponse(workbook, salesWorkbookFilename(report, options));
   } catch (error) {
     return salesErrorResponse(error, "SALES_EXPORT_FAILED");
   }

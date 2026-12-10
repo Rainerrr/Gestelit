@@ -1,12 +1,9 @@
 "use client";
 
-import { Card } from "@/components/ui/card";
-import { cn } from "@/lib/utils";
 import { count } from "@/lib/sales/format";
 import type { ActivitySummary } from "@/lib/sales/data/activity";
 import type { EventTypeKey, OutcomeKey } from "@/lib/sales/labels";
 import { KpiStrip, type KpiItem } from "@/components/sales/ui/kpi-strip";
-import { tokens } from "@/components/sales/ui/tokens";
 
 /**
  * Filter-following KPI tiles (spec §4.5, graft 4). Values come from the response summary for the current filters.
@@ -14,8 +11,8 @@ import { tokens } from "@/components/sales/ui/tokens";
  * פגישות שנקבעו (outcome=meeting_set) · הצעות שנשלחו (outcome=quote_sent) · נסגרו (outcome=won).
  * Tapping a tile adds its filter; tapping the active tile removes it. The active tile has the purple underline.
  *
- * Desktop: one strip of six tiles. The shared KpiStrip holds at most five, so the six-tile strip is drawn here
- * with the same classes. Phone: KpiStrip `line` with the wireframe's three numbers (+ the active tile if another).
+ * Desktop: the kit FigureStrip with all six figures. Phone: KpiStrip `line` with the wireframe's three numbers (+ the
+ * active tile if another).
  */
 
 export type KpiFilter = { kind: "all" } | { kind: "type"; value: EventTypeKey } | { kind: "outcome"; value: OutcomeKey };
@@ -55,36 +52,19 @@ export function ActivityKpis({ summary, loading, type, outcome, outcomeFilter, o
     onSelect: interactive(tile) && !loading ? () => onSelect(tile.filter, isActive(tile)) : undefined,
   }));
 
+  // Desktop: the kit FigureStrip (56px, label above value, the active figure underlined), the same strip as the
+  // admin pages (§3.1, at most six figures).
+  const items: KpiItem[] = TILES.map((tile) => ({
+    key: tile.key,
+    label: tile.label,
+    value: valueOf(tile),
+    active: isActive(tile),
+    onSelect: interactive(tile) && !loading ? () => onSelect(tile.filter, isActive(tile)) : undefined,
+  }));
+
   return (
     <>
-      <Card role="group" aria-label="סיכום הפעילות" className="hidden overflow-hidden rounded-lg shadow-none md:flex md:divide-x md:divide-x-reverse md:divide-border">
-        {TILES.map((tile) => {
-          const active = isActive(tile);
-          const value = valueOf(tile);
-          const body = (
-            <>
-              <span className={cn(tokens.kpiValue, "truncate")}>{value}</span>
-              <span className={cn(tokens.kpiLabel, "truncate")}>{tile.label}</span>
-              {active ? <span aria-hidden className="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-primary" /> : null}
-            </>
-          );
-          const className = "relative flex min-h-[76px] min-w-0 flex-1 flex-col justify-center gap-0.5 px-3 py-3 text-start";
-          if (!interactive(tile) || loading)
-            return <div key={tile.key} className={className}>{body}</div>;
-          return (
-            <button
-              key={tile.key}
-              type="button"
-              aria-pressed={active}
-              aria-label={`${value} ${tile.label}`}
-              onClick={() => onSelect(tile.filter, active)}
-              className={cn(className, "hover:bg-accent/60", tokens.focusRing)}
-            >
-              {body}
-            </button>
-          );
-        })}
-      </Card>
+      <KpiStrip items={items} loading={loading} ariaLabel="סיכום הפעילות" className="max-md:hidden" />
       <KpiStrip variant="line" items={phoneItems} loading={loading} ariaLabel="סיכום הפעילות" className="md:hidden" />
     </>
   );

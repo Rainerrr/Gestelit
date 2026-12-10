@@ -228,7 +228,7 @@ describe("purchase tables (§4.7, R6)", () => {
 
 describe("sales ask sheet header (§4.3 context line)", () => {
   it("names the screen and the scope", () => {
-    expect(askContextLine("/sales/team", "team")).toBe("צוות · הצוות");
+    expect(askContextLine("/sales/team", "team")).toBe("צוות");
     expect(askContextLine("/sales", "personal")).toBe("היום · שלי");
   });
 });

@@ -383,7 +383,10 @@ export default function SessionDetailPage({ params }: Props) {
       ) : null}
 
       <p className="text-[12px] text-ink-3">
-        נפתחה {dateTime(session.startedAt)}{session.endedAt ? ` · נסגרה ${dateTime(session.endedAt)}` : ""} · תחנה {session.stationName}{session.stationCode ? ` (${session.stationCode})` : ""} · עובד {session.workerName}{session.workerCode ? ` (${session.workerCode})` : ""}
+        {/* Codes are LTR tokens: isolated and unbroken, so "VIS-BND" never splits or reorders on a phone. */}
+        נפתחה {dateTime(session.startedAt)}{session.endedAt ? ` · נסגרה ${dateTime(session.endedAt)}` : ""} · תחנה {session.stationName}
+        {session.stationCode ? <> <span className="whitespace-nowrap">(<bdi dir="ltr">{session.stationCode}</bdi>)</span></> : null} · עובד {session.workerName}
+        {session.workerCode ? <> <span className="whitespace-nowrap">(<bdi dir="ltr" className="num">{session.workerCode}</bdi>)</span></> : null}
         {session.plannedQuantity === null ? null : ` · יעד העבודה ${int(session.plannedQuantity)}`}
         {forced ? ` · נסגרה אוטומטית ${date(session.forcedClosedAt)}` : ""}
       </p>

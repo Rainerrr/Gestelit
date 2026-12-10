@@ -30,9 +30,10 @@ const StationPoster = ({ station, url }: { station: Station; url: string }) => (
     </header>
     <div className="space-y-2">
       <p className="text-xl font-medium text-neutral-700">כניסה למשמרת בתחנה</p>
-      <h1 className="text-5xl font-bold leading-tight sm:text-6xl">
+      {/* One h1 per page (the screen's); each poster's station name is a level-2 heading. */}
+      <h2 className="text-5xl font-bold leading-tight sm:text-6xl">
         <bdi>{station.name}</bdi>
-      </h1>
+      </h2>
       <p className="text-lg text-neutral-700">
         קוד תחנה:{" "}
         <bdi dir="ltr" className="num">

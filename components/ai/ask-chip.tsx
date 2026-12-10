@@ -40,7 +40,7 @@ export function AskChip({ label, prompt, prefill, requires, roles, scope, varian
 
   if (variant === "nudge") {
     return (
-      <button type="button" onClick={handleClick} className={cn("inline-flex min-h-8 items-center gap-1.5 rounded text-start text-[13px] text-muted-foreground hover:text-foreground", tokens.focusRing, className)}>
+      <button type="button" onClick={handleClick} title={label} className={cn("inline-flex min-h-8 items-center gap-1.5 rounded text-start lg:shrink-0 lg:whitespace-nowrap text-[13px] text-muted-foreground hover:text-foreground", tokens.focusRing, className)}>
         <span aria-hidden className="text-primary">✦</span>
         <span>{label}</span>
       </button>
@@ -48,9 +48,11 @@ export function AskChip({ label, prompt, prefill, requires, roles, scope, varian
   }
 
   return (
-    <button type="button" onClick={handleClick} className={cn(kit.askChip, tokens.focusRing, className)}>
+    // max-w-full + title: in a row that runs out of room a chip ends in "…" with its full label on hover, never cut
+    // mid-word at the row's edge.
+    <button type="button" onClick={handleClick} title={label} className={cn(kit.askChip, "max-w-full", tokens.focusRing, className)}>
       <span aria-hidden className="text-primary">✦</span>
-      <span className="truncate">{label}</span>
+      <span className="min-w-0 truncate">{label}</span>
     </button>
   );
 }

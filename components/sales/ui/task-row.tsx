@@ -13,14 +13,14 @@ import { SalesApiError } from "@/lib/sales/fetcher";
 import { markFollowUpDone, restoreFollowUp, snoozeFollowUp, type FollowUpItem } from "@/lib/sales/data/followups";
 import { clientRefOf } from "@/lib/sales/data/activity";
 import type { QuoteView } from "@/lib/sales/data/quotes";
-import { DueDot, Pill } from "./pills";
+import { DueDot } from "./pills";
 import { QuoteActions } from "./quote-actions";
 import { useToast } from "./toast";
 import { tokens } from "./tokens";
 
 /**
  * A to-do row on Today / Team (spec §3.3). Follow-up: customer, due pill, note line, "דווח" (with resolves)
- * + ⋯ (טופל · דחה למחר · דחה לשבוע · פתיחת הלקוח). Quote: customer, "הצעה {מס׳} · {סכום} · {n} ימים בלי תשובה"
+ * + ⋯ (טופל · דחה למחר · דחה לשבוע · פתיחת הלקוח). Quote: customer (no type pill: the meta line already starts "הצעה", admin §1.9), "הצעה {מס׳} · {סכום} · {n} ימים בלי תשובה"
  * (daysText: "יום אחד", "יומיים"; "נשלחה היום" at 0)
  * and the three quote buttons. Optimistic collapse + toast with undo.
  */
@@ -140,7 +140,6 @@ function QuoteRow({ item, showRep, onResolved, quoteActions, className }: QuoteP
       <div className="min-w-0 flex-1 space-y-0.5">
         <div className="flex min-w-0 items-center gap-2 text-[15px] lg:text-sm">
           <CustomerLink name={item.customer_name} href={customerHref(ref)} />
-          <Pill tone="info" className="shrink-0">הצעה</Pill>
           {showRep && item.owner_name ? <span className="truncate text-[13px] text-muted-foreground">{item.owner_name}</span> : null}
         </div>
         <p className="truncate text-[13px] text-muted-foreground">

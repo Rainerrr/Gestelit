@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import { count as formatCount, date as formatDate, daysFromToday, since, shortDate } from "@/lib/sales/format";
 import type { ClientListRow, ClientSort } from "@/lib/sales/data/clients";
 import { NEVER_CONTACTED_LABEL } from "@/lib/sales/labels";
-import { MoneyCell, CodeChip, LockedValue, UnavailableValue } from "@/components/sales/ui/cells";
+import { MoneyCell, IdCell, LockedValue, UnavailableValue } from "@/components/sales/ui/cells";
 import type { DataColumn } from "@/components/sales/ui/data-table";
 import { DueDot, OwnerBadge } from "@/components/sales/ui/pills";
 import { toneText } from "@/components/sales/ui/tokens";
@@ -138,7 +138,7 @@ export function clientColumns({ isManager, canWrite, capabilities, invoicedSorta
       cell: (row) => (
         <span className="flex min-w-0 items-center gap-2">
           <span className="truncate font-medium">{row.name}</span>
-          <CodeChip code={row.code} className="shrink-0" />
+          {row.code !== null && row.code !== undefined ? <IdCell value={row.code} className="shrink-0 text-[12px] text-muted-foreground" /> : null}
         </span>
       ),
     },

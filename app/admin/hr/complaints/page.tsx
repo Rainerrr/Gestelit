@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useAdminGuard } from "@/hooks/useAdminGuard";
 import { usePortal } from "@/contexts/PortalContext";
@@ -17,6 +17,7 @@ import { ExportButton } from "@/components/kit/data/export-button";
 import { COMPLAINT_CATEGORIES, COMPLAINT_STATUSES, complaintCategoryLabels, complaintStatusLabels, isComplaintCategory, isComplaintStatus } from "@/lib/complaints/rules";
 import { date, int } from "@/lib/format/display";
 import { xlsxFilename } from "@/lib/export/xlsx-filename";
+import { cn } from "@/lib/utils";
 import { isDayKey, rangeLabel, useJson, useUrlParams } from "@/app/admin/hr/labor/_components/hr-data";
 import { categoryLabel, ComplaintStatusWord, DaysOpen, daysOpen, isOpenStatus, statusLabel, toolbarSelect } from "./_components/complaint-ui";
 
@@ -47,37 +48,59 @@ const COMPLAINT_PERIODS: readonly PortalPeriod[] = ["month", "quarter", "ytd", "
 /** Presets in the period select; "טווח" keeps its calendar chip next to it. */
 const PERIOD_SELECT: readonly PortalPeriod[] = ["month", "quarter", "ytd", "12m"];
 
-/* ---------- One-line preview: read lazily from the case endpoint (GET, no side effects), open cases only ---------- */
+/* ---------- One-line preview: read lazily from the case endpoint (GET, no side effects), open cases only ----------
+ * Each case is read once per page load: results and in-flight reads are module-level, and a re-render that changes
+ * the wanted set never aborts or repeats a read already running (the old effect re-fetched the batch on every tick). */
 const previewCache = new Map<string, string>();
+const previewInFlight = new Set<string>();
+/** Reads that failed (403/404/offline) are not retried on every render; a reload tries again. */
+const previewFailed = new Set<string>();
 const PREVIEW_LIMIT = 40;
+const PREVIEW_WORKERS = 4;
 
 function usePreviews(items: ListItem[]) {
   const [, setTick] = useState(0);
-  const wanted = items.filter((item) => isOpenStatus(item.status)).slice(0, PREVIEW_LIMIT);
-  const missing = wanted.filter((item) => !previewCache.has(`${item.id}@${item.updated_at}`));
-  const missingKey = missing.map((item) => item.id).join(",");
+  // Re-render while the page is mounted, whichever effect run started the read (a later run must not mute an
+  // earlier one's results: the wanted set changes as reads land).
+  const mounted = useRef(true);
   useEffect(() => {
-    if (!missing.length) return;
-    const controller = new AbortController();
-    const queue = [...missing];
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const wanted = items.filter((item) => isOpenStatus(item.status)).slice(0, PREVIEW_LIMIT);
+  const keyOf = (item: ListItem) => `${item.id}@${item.updated_at}`;
+  const missing = wanted.filter((item) => !previewCache.has(keyOf(item)) && !previewInFlight.has(keyOf(item)) && !previewFailed.has(keyOf(item)));
+  const missingKey = missing.map(keyOf).join(",");
+  useEffect(() => {
+    // Re-checked at run time: a double-invoked effect (dev Strict Mode) must not queue the same reads twice.
+    const queue = missing.filter((item) => !previewCache.has(keyOf(item)) && !previewInFlight.has(keyOf(item)));
+    if (!queue.length) return;
+    queue.forEach((item) => previewInFlight.add(keyOf(item)));
     const worker = async () => {
-      while (queue.length && !controller.signal.aborted) {
+      while (queue.length) {
         const item = queue.shift()!;
+        const key = keyOf(item);
         try {
-          const response = await fetch(`/api/admin/hr/complaints/${item.id}`, { cache: "no-store", signal: controller.signal });
-          if (!response.ok) continue;
+          const response = await fetch(`/api/admin/hr/complaints/${item.id}`, { cache: "no-store" });
+          if (!response.ok) {
+            previewFailed.add(key);
+            continue;
+          }
           const data = (await response.json()) as { complaint?: { description?: string } };
-          previewCache.set(`${item.id}@${item.updated_at}`, (data.complaint?.description ?? "").replace(/\s+/g, " ").trim().slice(0, 160));
-          setTick((n) => n + 1);
+          previewCache.set(key, (data.complaint?.description ?? "").replace(/\s+/g, " ").trim().slice(0, 160));
+          if (mounted.current) setTick((n) => n + 1);
         } catch {
-          /* aborted or offline: the cell stays empty */
+          previewFailed.add(key); // offline: the cell stays empty
+        } finally {
+          previewInFlight.delete(key);
         }
       }
     };
-    void Promise.all([worker(), worker(), worker(), worker()]);
-    return () => controller.abort();
+    void Promise.all(Array.from({ length: PREVIEW_WORKERS }, worker));
   }, [missingKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  return (item: ListItem) => previewCache.get(`${item.id}@${item.updated_at}`) ?? null;
+  return (item: ListItem) => previewCache.get(keyOf(item)) ?? null;
 }
 
 const rank = (item: ListItem) => (item.status === "new" ? 0 : isOpenStatus(item.status) ? 1 : 2);
@@ -147,18 +170,24 @@ function ComplaintsBoard() {
       ),
     },
     { key: "received", header: "התקבלה", width: 100, exportType: "datetime", exportValue: (item) => item.created_at, cell: (item) => <span className="num whitespace-nowrap" title={item.created_at}>{date(item.created_at)}</span> },
+    {
+      key: "days",
+      header: "פתוחה",
+      width: 84,
+      exportLabel: "ימים פתוחה",
+      exportType: "integer",
+      exportValue: (item) => daysOpen(item.created_at, item.status),
+      cell: (item) => (isOpenStatus(item.status) ? <DaysOpen createdAt={item.created_at} status={item.status} /> : <Dash reason="הפנייה נסגרה" />),
+    },
     { key: "topic", header: "נושא", width: 140, exportValue: (item) => categoryLabel(item.category), cell: (item) => categoryLabel(item.category) },
-    { key: "preview", header: "תקציר", hideBelow: "lg", noExport: true, cell: (item) => <span className="block truncate text-muted-foreground">{preview(item) ?? ""}</span> },
+    { key: "preview", header: "תקציר", hideBelow: "lg", noExport: true, cell: (item) => (isOpenStatus(item.status)
+      ? <span className="block truncate text-muted-foreground">{preview(item) ?? ""}</span>
+      : <span className="text-muted-foreground" title="התקציר מוצג לפניות פתוחות; התוכן המלא בתיק">—</span>) },
     { key: "identity", header: "פונה", width: 76, hideBelow: "xl", exportValue: (item) => (item.is_anonymous ? "אנונימית" : "מזוהה"), cell: (item) => (item.is_anonymous ? <span className="text-muted-foreground">אנונימית</span> : "מזוהה") },
-    { key: "assignee", header: "אחראי", width: 120, exportValue: (item) => item.assigned_to_name ?? "", cell: (item) => item.assigned_to_name ?? (isOpenStatus(item.status) ? <Dash reason="לא שויך אחראי" /> : null) },
+    { key: "assignee", header: "אחראי", width: 120, exportValue: (item) => item.assigned_to_name ?? "", cell: (item) => item.assigned_to_name ?? <Dash reason={isOpenStatus(item.status) ? "לא שויך אחראי" : "לא שויך אחראי לפני הסגירה"} /> },
     { key: "status", header: "מצב", width: 124, exportValue: (item) => statusLabel(item.status), cell: (item) => <ComplaintStatusWord status={item.status} createdAt={item.created_at} /> },
   ];
-  // Excel keeps the full status word and a separate days-open number (the screen shows them as one word).
-  const exportColumns: DataColumn<ListItem>[] = [
-    ...columns.slice(0, 2),
-    { key: "days", header: "ימים פתוחה", exportType: "integer", exportValue: (item) => daysOpen(item.created_at, item.status), cell: () => null },
-    ...columns.slice(2),
-  ];
+  const exportColumns = columns;
 
   const chips: ActiveChip[] = [
     ...(status ? [{ key: "status", label: `מצב: ${complaintStatusLabels[status as keyof typeof complaintStatusLabels]}`, onRemove: () => url.set({ status: null }) }] : []),
@@ -199,14 +228,15 @@ function ComplaintsBoard() {
 
       <FigureStrip items={figures} loading={list.loading} ariaLabel="סינון פניות" />
 
-      <div className="flex flex-wrap items-center gap-2">
+      {/* Phone: an even 2-column grid (the selects fill their cell); desktop: one wrapping row. */}
+      <div className="grid grid-cols-2 items-center gap-2 lg:flex lg:flex-wrap">
         <label className="sr-only" htmlFor="complaint-status">מצב</label>
-        <select id="complaint-status" className={toolbarSelect} value={status ?? ""} onChange={(e) => url.set({ status: e.target.value || null })}>
+        <select id="complaint-status" className={cn(toolbarSelect, "max-lg:h-10 max-lg:w-full max-lg:max-w-none")} value={status ?? ""} onChange={(e) => url.set({ status: e.target.value || null })}>
           <option value="">כל המצבים</option>
           {COMPLAINT_STATUSES.map((s) => <option key={s} value={s}>{complaintStatusLabels[s]}</option>)}
         </select>
         <label className="sr-only" htmlFor="complaint-category">נושא</label>
-        <select id="complaint-category" className={toolbarSelect} value={category ?? ""} onChange={(e) => url.set({ category: e.target.value || null })}>
+        <select id="complaint-category" className={cn(toolbarSelect, "max-lg:h-10 max-lg:w-full max-lg:max-w-none")} value={category ?? ""} onChange={(e) => url.set({ category: e.target.value || null })}>
           <option value="">כל הנושאים</option>
           {COMPLAINT_CATEGORIES.map((c) => <option key={c} value={c}>{complaintCategoryLabels[c]}</option>)}
         </select>
@@ -214,7 +244,7 @@ function ComplaintsBoard() {
         <label className="sr-only" htmlFor="complaint-period">תקופה</label>
         <select
           id="complaint-period"
-          className={toolbarSelect}
+          className={cn(toolbarSelect, "max-lg:h-10 max-lg:w-full max-lg:max-w-none")}
           value={period ?? ""}
           onChange={(e) => url.set({ period: e.target.value || null, from: null, to: null })}
         >
@@ -228,10 +258,10 @@ function ComplaintsBoard() {
           labels={PORTAL_PERIODS}
           from={range?.from}
           to={range?.to}
-          className="mx-0 w-auto px-0"
+          className="mx-0 w-auto px-0 max-lg:[&_button]:h-10 max-lg:[&_button]:w-full"
           onChange={(change) => url.set({ period: change.period, from: change.period === "custom" ? change.from ?? null : null, to: change.period === "custom" ? change.to ?? null : null })}
         />
-        <ActiveFilterChips chips={chips.filter((chip) => chip.key !== "period")} onClearAll={() => url.set({ status: null, category: null, period: null, from: null, to: null, view: null })} />
+        <ActiveFilterChips className="max-lg:col-span-2" chips={chips.filter((chip) => chip.key !== "period")} onClearAll={() => url.set({ status: null, category: null, period: null, from: null, to: null, view: null })} />
         {list.refreshing ? <RefreshingHint /> : null}
       </div>
 

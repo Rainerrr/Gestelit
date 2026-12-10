@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { StatusKey } from "@/lib/sales/labels";
 import type { ActivityView } from "@/lib/sales/data/activity";
-import { StatusPill } from "@/components/sales/ui/pills";
+import { StatusTextMenu } from "@/components/sales/outcome-text";
 import { tokens } from "@/components/sales/ui/tokens";
 import { CallbackDate, customerHref } from "./activity-cells";
 
@@ -109,7 +109,7 @@ export function ActivityExpanded({ row, canEdit, canWrite, onStatus, onEdit }: {
         {editable ? (
           <span className="inline-flex min-h-11 items-center gap-2 md:min-h-8">
             <span className={tokens.meta}>שינוי מצב</span>
-            <StatusPill status={row.status as StatusKey} menu onChange={(status) => onStatus(row, status)} />
+            <StatusTextMenu row={row} onChange={(status) => onStatus(row, status)} className="h-8 rounded-md border border-border px-2" />
           </span>
         ) : null}
         {editable ? (

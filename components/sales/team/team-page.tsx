@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Download, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AppPage } from "@/components/sales/ui/app-page";
 import { PageHeader } from "@/components/sales/ui/page-header";
@@ -11,7 +10,8 @@ import { Section } from "@/components/sales/ui/section";
 import { Footnote } from "@/components/sales/ui/states";
 import { useToast } from "@/components/sales/ui/toast";
 import { useIsDesktop } from "@/components/sales/ui/use-breakpoint";
-import { count } from "@/lib/sales/format";
+import { count, date as fullDate, shortDate } from "@/lib/sales/format";
+import { periodBounds } from "@/lib/sales/data/activity";
 import { SalesApiError } from "@/lib/sales/fetcher";
 import { TEAM_PERIOD_PRESETS } from "@/lib/sales/labels";
 import { useOverlay } from "@/lib/sales/overlay-links";
@@ -25,7 +25,7 @@ import { TeamStaleQuotes } from "./team-stale-quotes";
 import { downloadTeamExport, TEAM_FILTER_SCHEMA, useTeamQuotes, useTeamSummary, type TeamPeriod } from "./use-team-data";
 
 /**
- * צוות (spec §4.8), managers only. PageHeader (no filled button; ✦ שאלו על הצוות outline + ייצוא ל-Excel ghost on desktop, the same label as /sales/activity)
+ * צוות (spec §4.8), managers only. PageHeader (no filled button; ✦ שאלו על הצוות outline + ⤓ ייצוא ghost on desktop, the same label as /sales/activity)
  * → period chips → KPI strip → נציגים (rep table / phone rows) → לקוחות בלי קשר החודש → הצעות בלי תגובה →
  * collapsed ranking (#ranking) → footnote. Phone: export is the last element. Reps are sent to /sales.
  */
@@ -93,23 +93,28 @@ export function TeamPage() {
 
   const askButton = (
     <Button key="ask" type="button" variant="outline" className="h-9 gap-1.5" onClick={handleAsk}>
-      <Sparkles className="h-4 w-4" aria-hidden />
+      <span aria-hidden className="text-primary">✦</span>
       שאלו על הצוות
     </Button>
   );
   const exportButton = (
     <Button key="export" type="button" variant="ghost" className="h-9 gap-1.5" disabled={exporting} onClick={() => void handleExport()}>
-      <Download className="h-4 w-4" aria-hidden />
-      ייצוא ל-Excel
+      <span aria-hidden>⤓</span>
+      ייצוא
     </Button>
   );
   const headerActions = isDesktop ? [...(session.canAskAi ? [askButton] : []), ...(canExport ? [exportButton] : [])] : [];
 
+  // Header context (R1): the date window of the figures, "4.12–10.12.2026".
+  const bounds = periodBounds(period.period, period.from, period.to);
+  const rangeContext = bounds ? <span className="num">{bounds.from === bounds.to ? fullDate(bounds.to) : `${shortDate(bounds.from)}–${fullDate(bounds.to)}`}</span> : undefined;
+
   if (isRep || forbidden) return <AppPage><PageHeader title="צוות" /></AppPage>;
 
   return (
-    <AppPage>
-      <PageHeader title="צוות" context="תוצאות לפי נציג" actions={headerActions} />
+    // R11 rhythm on desktop: 8px top padding, 12px between blocks, so the rep table starts near the fold at 1093.
+    <AppPage className="lg:space-y-3 lg:pt-2">
+      <PageHeader title="צוות" context={rangeContext} actions={headerActions} />
 
       <PeriodChips value={period.period} presets={TEAM_PERIOD_PRESETS} from={period.from} to={period.to} onChange={handlePeriod} />
 
@@ -145,8 +150,8 @@ export function TeamPage() {
 
       {canExport && isDesktop === false ? (
         <Button type="button" variant="ghost" className="h-11 gap-1.5" disabled={exporting} onClick={() => void handleExport()}>
-          <Download className="h-4 w-4" aria-hidden />
-          ייצוא ל-Excel
+          <span aria-hidden>⤓</span>
+          ייצוא
         </Button>
       ) : null}
     </AppPage>

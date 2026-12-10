@@ -47,3 +47,14 @@ const online = {
 export function useOnline(): boolean {
   return useSyncExternalStore(online.subscribe, online.get, () => true);
 }
+
+const lg = mediaStore("(min-width: 1024px)");
+const xl = mediaStore("(min-width: 1280px)");
+
+/** The Tailwind tier of the viewport ("md" below 1024, "lg", "xl" from 1280), null before hydration. */
+export function useViewportTier(): "md" | "lg" | "xl" | null {
+  const isLg = useSyncExternalStore(lg.subscribe, lg.get, serverValue);
+  const isXl = useSyncExternalStore(xl.subscribe, xl.get, serverValue);
+  if (isLg === null || isXl === null) return null;
+  return isXl ? "xl" : isLg ? "lg" : "md";
+}

@@ -4,6 +4,7 @@ import { Suspense, useEffect, useMemo, useState, useSyncExternalStore, type Reac
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Bell, MoreHorizontal } from "lucide-react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { PortalGate, usePortal } from "@/contexts/PortalContext";
 import { NotificationProvider } from "@/contexts/NotificationContext";
 import { NotificationCenter } from "@/components/notifications/notification-center";
@@ -11,6 +12,7 @@ import { canAccessHrRole } from "@/lib/auth/hr-access";
 import { landingForRole, roleLabels, type PortalRole } from "@/lib/auth/portal-policy";
 import { activeNavKey, navGroupsForRole, navHref, navItem, navItemsForRole, phoneTabsForRole, titleForPath } from "@/lib/nav/app-nav";
 import { cn } from "@/lib/utils";
+import { badgeCount, freshness } from "@/lib/format/display";
 import { tokens } from "@/components/kit/tokens";
 import { useIsDesktop, useOnline } from "@/components/kit/use-breakpoint";
 import { ToastProvider } from "@/components/kit/feedback/toast";
@@ -90,10 +92,49 @@ function useNavGroups(role: PortalRole | null | undefined, hr: boolean, badges: 
     items: group.items.map((item) => {
       const value = item.badge ? badges[item.badge] : undefined;
       // דיווחי רצפה: red only while a malfunction is open.
-      const tone = item.key === "reports" ? (badges.malfunctionOpen ? "late" : "neutral") : item.badgeTone;
+      // סנכרון BINA: amber at 2–6h, red from 6h (the same as the top-bar chip and the sync page).
+      const tone = item.key === "reports" ? (badges.malfunctionOpen ? "late" : "neutral") : item.key === "sync" ? (badges.syncSevere ? "late" : "due") : item.badgeTone;
       return { key: item.key, label: item.label, href: navHref(item), icon: item.icon, badge: typeof value === "number" && value > 0 ? value : undefined, badgeTone: tone };
     }),
   })), [role, hr, badges]);
+}
+
+/**
+ * The bell for portal roles without stored notifications (purchasing): the same anatomy as the admin bell, a
+ * popover with the open alert lines and "כל ההתראות ›" (never a bare link that skips the popover). Today the one
+ * computed line is "BINA לא עודכן" (amber 2–6h, red 6h+); it clears itself when BINA syncs, so there is nothing to
+ * mark as read.
+ */
+function PortalBell({ active, openAlerts, tone, freshnessText }: { active: boolean; openAlerts: number; tone: "late" | "due" | "ok" | "neutral"; freshnessText: string | null }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button type="button" aria-label={openAlerts ? `התראות, ${openAlerts} פתוחות` : "התראות"} aria-current={active ? "page" : undefined} className={cn("relative flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground hover:bg-sunken hover:text-foreground", active && "bg-primary-tint text-primary", tokens.focusRing)}>
+          <Bell className="h-[18px] w-[18px]" strokeWidth={1.75} aria-hidden />
+          {openAlerts ? (
+            <span aria-hidden className={cn("absolute end-0.5 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-semibold leading-none text-background", tone === "late" ? "bg-late" : "bg-due")}>
+              <bdi dir="ltr">{badgeCount(openAlerts)}</bdi>
+            </span>
+          ) : null}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent dir="rtl" align="end" collisionPadding={12} className="w-80 p-0">
+        <div className="flex items-center justify-between border-b px-3 py-2">
+          <p className="text-[14px] font-semibold">התראות</p>
+          <Link href="/alerts" onClick={() => setOpen(false)} className={cn("text-[13px] text-primary hover:underline", tokens.focusRing)}>כל ההתראות ›</Link>
+        </div>
+        {openAlerts ? (
+          <Link href="/alerts" onClick={() => setOpen(false)} className={cn("block px-3 py-2.5 text-[13px] hover:bg-sunken", tokens.focusRing)}>
+            <span className={cn("font-medium", tone === "late" ? "text-late" : "text-due")}>BINA לא עודכן</span>
+            {freshnessText ? <span className="block text-[12px] text-muted-foreground">{freshnessText}</span> : null}
+          </Link>
+        ) : (
+          <p className="px-3 py-3 text-[13px] text-muted-foreground">אין התראות פתוחות.</p>
+        )}
+      </PopoverContent>
+    </Popover>
+  );
 }
 
 /** The last nav item the user was on (module-level: survives the shell remounting between portal sections). */
@@ -108,7 +149,8 @@ function PortalChrome({ children, role, groups, badges }: { children: ReactNode;
   const meta = usePageMeta();
   const pinnedRail = useSyncExternalStore(subscribeRail, readRail, () => false);
   const [moreOpen, setMoreOpen] = useState(false);
-  const latest = useBinaFreshness(Boolean(role));
+  // Only roles that may read the sync status ask for it (no 403 on every page view for other roles).
+  const latest = useBinaFreshness(role === "admin" || role === "purchasing");
   const ownKey = activeNavKey(pathname);
   useEffect(() => {
     if (ownKey) lastScreenKey = ownKey;
@@ -147,10 +189,12 @@ function PortalChrome({ children, role, groups, badges }: { children: ReactNode;
   // /alerts and /account* have no sidebar item: their home is the bell and the footer account row.
   const onAlerts = pathname === "/alerts" || pathname.startsWith("/alerts/");
   const onAccount = pathname === "/account" || pathname.startsWith("/account/");
+  // Non-admin portal roles (purchasing): the bell links to /alerts and carries the same open count that /alerts
+  // lists for them (today: the computed "BINA לא עודכן" line, amber 2–6h, red 6h+).
+  const syncTone = latest === undefined ? "neutral" : freshness(latest).tone;
+  const openAlerts = syncTone === "neutral" ? 0 : 1;
   const bell = role === "admin" ? <NotificationCenter active={onAlerts} /> : (
-    <Link href="/alerts" aria-label="התראות" aria-current={onAlerts ? "page" : undefined} className={cn("flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground hover:bg-sunken hover:text-foreground", onAlerts && "bg-primary-tint text-primary", tokens.focusRing)}>
-      <Bell className="h-[18px] w-[18px]" strokeWidth={1.75} aria-hidden />
-    </Link>
+    <PortalBell active={onAlerts} openAlerts={openAlerts} tone={syncTone} freshnessText={latest === undefined ? null : freshness(latest).text} />
   );
 
   if (isDesktop === null) return <main className="min-h-dvh bg-background">{children}</main>;
@@ -224,12 +268,14 @@ function ShellRouter({ children }: { children: ReactNode }) {
 
   // Sales roles keep the sales chrome. Admin viewing /sales/* stays in the portal shell (admin spec §2.2): the same
   // grouped sidebar, top bar (search · freshness · ✦ שאלו · bell), role line and dock; the sales overlays still mount.
-  if (onSales && role !== "admin") {
+  // A sales role keeps it on /alerts and /account too (its nav, its bell, its role line "מנהל/ת מכירות"), never the
+  // admin shell with an empty sidebar and the admin-only BINA freshness GETs that answer 403 for this role.
+  if (role === "sales" || (onSales && role !== "admin")) {
     return (
-      <>
+      <NotificationProvider enabled={false} sideEffects={false}>
         <SalesChrome portalNav={null}>{children}</SalesChrome>
         <SalesExtras pathname={pathname} />
-      </>
+      </NotificationProvider>
     );
   }
 

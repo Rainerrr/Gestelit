@@ -29,6 +29,7 @@ import { AssistantHistory } from "@/components/ai/assistant-history";
 import { AssistantSaved } from "@/components/ai/assistant-saved";
 import { AssistantMemory } from "@/components/ai/assistant-memory";
 import { AiTableArtifacts } from "@/components/ai/table-artifact";
+import { compactHebrewDates } from "@/lib/format/hebrew";
 import { ASK_LIMIT_MS } from "@/components/ai/ask-progress";
 import type { AiTableArtifact } from "@/lib/ai/tables/types";
 import type { AskInput, AssistantConversation, AssistantStreamEvent, StageLine } from "@/components/ai/assistant-types";
@@ -56,6 +57,8 @@ export type AssistantDockApi = {
   close: () => void;
   toggle: () => void;
   ask: (input: AskInput, scope?: Record<string, unknown>) => void;
+  /** The viewer can ask here (the provider is mounted and enabled for the role). */
+  available?: boolean;
 };
 
 /** The dock's question param (`?ask=1&askq=…`). Never `q`: that is the page's own search filter. */
@@ -461,6 +464,7 @@ export function AssistantDockProvider({ children, enabled = true }: { children: 
 
   const value = useMemo<DockContextValue>(() => ({
     isOpen: enabled && open,
+    available: enabled,
     width,
     open: openDock,
     close,
@@ -488,6 +492,12 @@ const TABS: { id: DockTab; label: string }[] = [
   { id: "saved", label: "שמורים" },
   { id: "memory", label: "זיכרון" },
 ];
+
+/** The dock header line with each date range ("4.12–10.12.2026") in its own LTR isolate, so it never reads backwards. */
+function HeaderScope({ text }: { text: string }) {
+  const parts = text.split(/(\d{1,2}\.\d{1,2}(?:\.\d{4})?–\u2060?\d{1,2}\.\d{1,2}(?:\.\d{4})?)/g);
+  return <>{parts.map((part, index) => (index % 2 ? <bdi key={index} dir="ltr" className="whitespace-nowrap">{part}</bdi> : part))}</>;
+}
 
 /** "עבודות · באיחור · 3": the nav label + the page's filters + its row count. Never a slug or "מסך ניהול". */
 function useHeaderContext(title: string, pathname: string, answerScope: string | null) {
@@ -649,10 +659,35 @@ export function AssistantDock({ variant }: { variant: "docked" | "sheet" }) {
     </div>
   ) : null;
 
+  // The first-open line names only what this screen offers right now: a capability whose chip is hidden (its
+  // count is 0, no digest today) is left out, so the line never advertises something the dock does not show.
+  const chipKey = (text: string) => text.replace(/[\d()]+/g, " ").replace(/\s+/g, " ").trim();
+  const discovery = (() => {
+    if (!seenNote) return null;
+    const prefix = "כאן אפשר לבקש: ";
+    if (!seenNote.startsWith(prefix)) return seenNote;
+    const visible = chips.filter((chip) => chip.kind !== "export").map((chip) => chipKey(chip.label));
+    const caps = seenNote.slice(prefix.length).split(" · ").filter((cap) => {
+      const key = chipKey(cap);
+      // "כל הרכש של פריט + אקסל" is a free-text capability (no chip of its own).
+      return cap === "כל הרכש של פריט + אקסל" || visible.some((label) => label.includes(key) || key.includes(label));
+    });
+    // A chip whose label is built from the screen ("זמן השבתה לפי תחנה · 7 ימים") is not in the static line: name it
+    // too (without its live suffix), so the line lists what the dock shows below it.
+    for (const chip of chips) {
+      if (caps.length >= 3 || chip.kind === "export") continue;
+      const label = chip.label.split(" · ")[0].trim();
+      const key = chipKey(label);
+      if (caps.some((cap) => chipKey(cap).includes(key) || key.includes(chipKey(cap)))) continue;
+      caps.push(label);
+    }
+    return caps.length ? `${prefix}${caps.join(" · ")}` : null;
+  })();
+
   const empty = digestView ?? (
     <div className="space-y-3">
       {screenKey === "complaints" ? <p className="text-[13px] text-muted-foreground">העוזר לא קורא תוכן פניות עובדים.</p> : null}
-      {seenNote ? <p className="text-[13px] text-muted-foreground">{seenNote}</p> : null}
+      {discovery ? <p className="text-[13px] text-muted-foreground">{discovery}</p> : null}
       {chips.length ? (
         <div className="flex flex-wrap gap-2">
           {chips.map((chip) => (
@@ -702,7 +737,8 @@ export function AssistantDock({ variant }: { variant: "docked" | "sheet" }) {
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1">
             <h2 className="text-[15px] font-semibold"><span aria-hidden className="text-primary">✦</span> שאלו</h2>
-            <p className="truncate text-[12px] text-muted-foreground" title={headerContext}>{headerContext}</p>
+            {/* Up to two lines, so the range the answer used ("… · 1.1–10.12.2026") is never cut off. */}
+            <p className="line-clamp-2 text-[12px] leading-4 text-muted-foreground" title={headerContext}><HeaderScope text={compactHebrewDates(headerContext)} /></p>
           </div>
           <button type="button" onClick={dock.newChat} disabled={state.busy} className={cn("h-8 shrink-0 rounded-md px-2 text-[13px] text-primary hover:bg-sunken disabled:opacity-50", tokens.focusRing)}>+ שיחה חדשה</button>
           <button type="button" onClick={dock.close} aria-label="סגירה" className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-md hover:bg-sunken", tokens.focusRing)}>

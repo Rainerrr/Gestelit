@@ -4,7 +4,8 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { CalendarRange, ListFilter, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { PeriodChips, type PeriodChange } from "@/components/kit/page/period-chips";
+import { PORTAL_PERIODS, PeriodChips, portalPeriodRange, type PeriodChange, type PortalPeriod } from "@/components/kit/page/period-chips";
+import { defaultPaperRange } from "@/lib/paper/summary";
 import { useIsDesktop } from "@/components/kit/use-breakpoint";
 import { shortDate } from "@/lib/format/display";
 import { cn } from "@/lib/utils";
@@ -14,6 +15,17 @@ import { tokens } from "@/components/kit/tokens";
  * Toolbar pieces for the purchasing screens (spec §3.5: one 44px row at 1093). Native selects (h-8, 16px on phone),
  * a period button that opens the app-wide preset chips, and a search box that applies on Enter or after a pause.
  */
+
+/**
+ * One period set for רכש and נייר (§8 "Paper: the same presets"): the app-wide portal presets plus "5 שנים", the
+ * paper default and the multi-year window both screens can use (1 January four years ago to today).
+ */
+export type PurchasingPeriod = Exclude<PortalPeriod, "custom"> | "5y" | "custom";
+export const PURCHASING_PERIOD_PRESETS: readonly PurchasingPeriod[] = ["today", "7d", "month", "quarter", "ytd", "12m", "5y", "custom"];
+export const PURCHASING_PERIODS: Record<PurchasingPeriod, string> = { ...PORTAL_PERIODS, "5y": "5 שנים" };
+export function purchasingPeriodRange(period: Exclude<PurchasingPeriod, "custom">) {
+  return period === "5y" ? defaultPaperRange() : portalPeriodRange(period);
+}
 
 export const toolbarControl = "h-8 rounded-md border border-input bg-card px-2 text-[16px] lg:text-[13px] text-foreground";
 
@@ -126,7 +138,7 @@ export function PeriodPicker<P extends string>({ value, labels, presets, from, t
       <PopoverTrigger asChild>
         <Button type="button" variant="outline" size="sm" className="h-8 shrink-0 gap-1.5 px-2.5 text-[13px] font-normal" aria-label={`תקופה: ${current}`}>
           <CalendarRange className="h-4 w-4 text-ink-3" aria-hidden />
-          <span className="num">{current}</span>
+          <bdi dir={value === ("custom" as P) && from ? "ltr" : undefined} className="num">{current}</bdi>
         </Button>
       </PopoverTrigger>
       <PopoverContent dir="rtl" align="start" collisionPadding={12} className="w-[min(92vw,420px)] p-3">

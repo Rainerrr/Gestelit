@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Download, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { salesFetchBlob, SalesApiError } from "@/lib/sales/fetcher";
@@ -10,7 +10,7 @@ import { israelDate } from "@/lib/sales/dates";
 import { useToast } from "@/components/sales/ui/toast";
 
 /**
- * "ייצוא ל-Excel" (spec §4.5, H3): always ghost, only with sales_export (the caller decides). While the file is
+ * "⤓ ייצוא" (spec §4.5, H3; the admin label, §3.3 ExportButton): always ghost, only with sales_export (the caller decides). While the file is
  * built the button reads "מכין קובץ…" and is disabled. Same filters as the screen, through the adapter's export URL.
  */
 export function ActivityExportButton({ filters, className }: { filters: ActivityFilters; className?: string }) {
@@ -25,7 +25,7 @@ export function ActivityExportButton({ filters, className }: { filters: Activity
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = filename ?? `gestelit-activity-${israelDate()}.xlsx`;
+      link.download = filename ?? `פעילות ${israelDate()}.xlsx`;
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -46,8 +46,8 @@ export function ActivityExportButton({ filters, className }: { filters: Activity
       aria-busy={busy || undefined}
       className={cn("h-11 gap-1.5 text-[14px] lg:h-9 lg:text-[13px]", className)}
     >
-      {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Download className="h-4 w-4" aria-hidden />}
-      {busy ? "מכין קובץ…" : "ייצוא ל-Excel"}
+      {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <span aria-hidden>⤓</span>}
+      {busy ? "מכין קובץ…" : "ייצוא"}
     </Button>
   );
 }

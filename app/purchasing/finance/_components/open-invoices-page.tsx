@@ -24,6 +24,7 @@ import { cn } from "@/lib/utils";
 import {
   AGING_KEYS,
   AGING_LABEL,
+  type AgingKey,
   CUSTOMER_SORTS,
   DOC_SORTS,
   STATUS_LABEL,
@@ -72,9 +73,14 @@ const AGING_BAND = cn(
   "[@container(min-width:700px)]:[&_.block]:inline [@container(min-width:700px)]:[&_.block]:ml-1.5 [@container(min-width:700px)]:[&_bdi.block]:font-semibold",
   // One 20px text line under the bar (the cell's strut would make it 24).
   "[@container(min-width:700px)]:[&_.grid>div]:leading-5",
+  // The far (left) edge fades, so a bucket cut by the screen edge reads as "scrolls on", not as a clipped number.
+  "max-md:[mask-image:linear-gradient(to_left,black_82%,transparent)]",
   "max-md:-mx-4 max-md:px-4 max-md:[scrollbar-width:none] max-md:[&_.grid]:flex max-md:[&_.grid]:w-max max-md:[&_.grid]:gap-x-4",
   "max-md:[&_.block]:inline max-md:[&_.block]:ml-1 max-md:[&_bdi.block]:font-semibold",
 );
+
+/** A bucket name isolated left-to-right (LRI…PDI): "90+" and "1–30" never flip to "+90" / "30–1" in the RTL page. */
+const agingText = (key: AgingKey) => (key === "current" ? AGING_LABEL[key] : `\u2066${AGING_LABEL[key]}\u2069`);
 
 export function OpenInvoicesPage() {
   const router = useRouter();
@@ -196,7 +202,7 @@ export function OpenInvoicesPage() {
     },
   ];
 
-  const agingBuckets = AGING_KEYS.map((key) => ({ key, label: AGING_LABEL[key], amount: figures.aging[key], href: hrefWith({ aging: key, status: null, doc: null }) }));
+  const agingBuckets = AGING_KEYS.map((key) => ({ key, label: agingText(key), amount: figures.aging[key], href: hrefWith({ aging: key, status: null, doc: null }) }));
   // AgingStrip renders plain anchors; keep the navigation client-side so the loaded rows stay.
   const handleAgingClick = (event: MouseEvent<HTMLDivElement>) => {
     const anchor = (event.target as Element).closest("a");
@@ -210,7 +216,7 @@ export function OpenInvoicesPage() {
   /* ---------- Active filter chips ---------- */
   const chips: ActiveChip[] = [];
   if (filters.status) chips.push({ key: "status", label: STATUS_LABEL[filters.status], onRemove: () => setParams({ status: null }) });
-  if (filters.aging) chips.push({ key: "aging", label: `גיל חוב: ${AGING_LABEL[filters.aging]}`, onRemove: () => setParams({ aging: null }) });
+  if (filters.aging) chips.push({ key: "aging", label: `גיל חוב: ${agingText(filters.aging)}`, onRemove: () => setParams({ aging: null }) });
   if (filters.customer !== null) chips.push({ key: "customer", label: `לקוח: ${customerNames.get(filters.customer) ?? filters.customer}`, onRemove: () => setParams({ customer: null }) });
   if (filters.q) chips.push({ key: "q", label: `חיפוש: ${filters.q}`, onRemove: () => setParams({ q: null }) });
   const clearAll = () => setParams({ status: null, aging: null, customer: null, q: null, doc: null });
@@ -232,16 +238,21 @@ export function OpenInvoicesPage() {
   }, [customers]);
 
   const customerColumns: DataColumn<CustomerAging>[] = [
-    { key: "name", header: "לקוח", sortable: true, cell: (row) => <bdi className="font-medium">{row.name}</bdi> },
+    // 128px floor (not the kit's 160): with the ✦ dock open at 1093 the surface is ~597px, and the name may truncate
+    // before סה״כ or ימי איחור scroll out of view.
+    { key: "name", header: "לקוח", sortable: true, minWidth: 128, cell: (row) => <bdi className="font-medium">{row.name}</bdi> },
     ...AGING_KEYS.map((key): DataColumn<CustomerAging> => ({
       key,
-      header: AGING_LABEL[key],
+      header: agingText(key),
       numeric: true,
       sortable: true,
-      width: 96,
+      width: 88,
+      // A bucket with no debt in the filtered rows carries nothing: it is the first to go when the table is narrow
+      // (the ✦ dock at 1093), so סה״כ and ימי איחור ("ממי לגבות קודם") stay on screen without scrolling sideways.
+      hideBelow: key !== "current" && Math.abs(customersTotals[key]) < 0.005 ? "lg" : undefined,
       value: (row) => row.buckets[key],
       sum: true,
-      formatTotal: () => money(customersTotals[key]),
+      formatTotal: () => <Money value={customersTotals[key]} />,
       // A zero bucket stays blank, as in the Hashavshevet aging report.
       cell: (row) => (blankZero(row.buckets[key]) === null ? null : <Money value={row.buckets[key]} className={cn(key === "90+" && "text-late")} />),
     })),
@@ -253,17 +264,18 @@ export function OpenInvoicesPage() {
       width: 110,
       value: (row) => row.total,
       sum: true,
-      formatTotal: () => money(customersTotals.total),
+      formatTotal: () => <Money value={customersTotals.total} />,
       cell: (row) => <Money value={row.total} className="font-medium" />,
     },
     {
       key: "maxDaysLate",
-      header: "מקס׳ ימי איחור",
+      // "ממי לגבות קודם" needs this at the 1093 floor too: a short header (the full name in the tooltip) and 88px
+      // buckets keep the customer name ≥180px (spec §6.7).
+      header: <span title="מקסימום ימי איחור בין החשבוניות הפתוחות של הלקוח">ימי איחור</span>,
+      exportLabel: "מקס׳ ימי איחור",
       numeric: true,
       sortable: true,
-      width: 112,
-      // Below xl the customer name keeps its 180px (spec §6.7); the drill-down shows the days per invoice.
-      hideBelow: "xl",
+      width: 88,
       cell: (row) => (row.maxDaysLate === null ? null : <span className={cn("num", toneTextClass[lateTone(row.maxDaysLate)])}>{int(row.maxDaysLate)}</span>),
     },
     {
@@ -327,9 +339,10 @@ export function OpenInvoicesPage() {
   const customerName = filters.customer !== null ? customerNames.get(filters.customer) ?? null : null;
   const exportButton = (
     <ExportButton<FinanceDoc>
-      filename={xlsxFilename(TITLE, { search: exportFilterWords(filters, customerName), to: new Date() })}
-      // The first sheet is the view on screen: לפי לקוח opens on the aging summary, מסמכים on the documents.
-      sheets={tab === "customers" ? [customerSheet(customerRows), documentsSheet(docRows, now)] : [documentsSheet(docRows, now), customerSheet(customerRows)]}
+      // The tab is in the name, so the two views never download the same file name.
+      filename={xlsxFilename(tab === "customers" ? `${TITLE} לפי לקוח` : `${TITLE} מסמכים`, { search: exportFilterWords(filters, customerName), to: new Date() })}
+      // §3.7 sheet order on both tabs: פירוט → סיכום לפי לקוח → פרטים.
+      sheets={[documentsSheet(docRows, now), customerSheet(customerRows)]}
       details={financeDetails({ filters: hebrewFilters, generatedBy: user?.full_name ?? null, freshness: fresh?.text ?? null, caveats })}
       disabled={loading || docs.length === 0}
     />
@@ -354,7 +367,8 @@ export function OpenInvoicesPage() {
       variant="nudge"
       requires="get_open_debts"
       // Short enough to share the 1093 header row with the title and the caveat (the prompt asks for the Excel).
-      label={`${int(allFigures.overdueCount)} באיחור · ${money(allFigures.overdue)} · רשימה לגבייה ›`}
+      // The amount is isolated left-to-right (LRI…PDI) so "93,428 ₪" reads like every <Money> cell, not "₪ 93,428".
+      label={`${int(allFigures.overdueCount)} באיחור · \u2066${money(allFigures.overdue)}\u2069 · רשימה לגבייה ›`}
       prompt="רשימה לגבייה לפי לקוח: חשבוניות לקוח שעברו את תאריך הפירעון, עם לקוח, מספר חשבונית, תאריך פירעון, ימי איחור, יתרה פתוחה ופק״ע. טבלה עם אקסל. החוב הוא הערכה לפי סימון 'שולם' בבינה."
     />
   ) : null;
@@ -460,7 +474,7 @@ export function OpenInvoicesPage() {
                   </div>
                   <div className="mt-0.5 truncate text-[13px] text-muted-foreground">
                     {/* Exceptions only (R4): no "no overdue debt" line on normal customers. */}
-                    {row.overdue > 0 ? <><span className="text-late">באיחור <bdi dir="ltr" className="num">{money(row.overdue)}</bdi></span>{" · "}</> : null}
+                    {row.overdue > 0 ? <><span className={toneTextClass[lateTone(row.maxDaysLate ?? 0)]}>באיחור <bdi dir="ltr" className="num">{money(row.overdue)}</bdi></span>{" · "}</> : null}
                     {row.maxDaysLate !== null ? <>עד <span className="num">{int(row.maxDaysLate)}</span> ימי איחור · </> : null}
                     <span className="num">{int(row.docCount)}</span> חשבוניות
                   </div>
@@ -514,7 +528,7 @@ export function OpenInvoicesPage() {
         </>
       )}
 
-      <InvoiceDrawer doc={selectedDoc} related={docs} isAdmin={isAdmin} generatedBy={user?.full_name ?? null} onClose={closeDrawer} />
+      <InvoiceDrawer doc={selectedDoc} related={docs} isAdmin={isAdmin} generatedBy={user?.full_name ?? null} freshness={fresh?.text ?? null} onClose={closeDrawer} />
     </AppPage>
   );
 }

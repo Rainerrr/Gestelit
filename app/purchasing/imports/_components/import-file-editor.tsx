@@ -13,6 +13,7 @@ import { AppPage } from "@/components/kit/page/app-page";
 import { PageHeader } from "@/components/kit/page/page-header";
 import { Section } from "@/components/kit/page/section";
 import { Dash, Money } from "@/components/kit/data/cells";
+import { usePortal } from "@/contexts/PortalContext";
 import { EmptyLine, InlineError, SkeletonRows } from "@/components/kit/data/states";
 import { useToast } from "@/components/kit/feedback/toast";
 import { AskChip } from "@/components/ai/ask-chip";
@@ -21,7 +22,7 @@ import { xlsxFilename } from "@/lib/export/xlsx-filename";
 import type { XlsxSheet } from "@/lib/export/xlsx";
 import { cn } from "@/lib/utils";
 import { tokens } from "@/components/kit/tokens";
-import { date, money, pct } from "@/lib/format/display";
+import { date, pct } from "@/lib/format/display";
 import { filterHebrew } from "@/lib/search/hebrew";
 import {
   COST_KINDS,
@@ -99,6 +100,7 @@ const toLines = (lines: LineForm[]): CostLine[] => lines.filter((line) => parseA
 const s = (value: unknown) => (value === null || value === undefined ? "" : String(value));
 
 export function ImportFileEditor({ id }: { id: string }) {
+  const { user } = usePortal();
   const isNew = id === "new";
   const router = useRouter();
   const { toast } = useToast();
@@ -132,6 +134,8 @@ export function ImportFileEditor({ id }: { id: string }) {
   const applied = useMemo(() => defaultsForDate(defaults, form.order_date || null), [defaults, form.order_date]);
   const input = useMemo(() => toInput(form, isNew ? null : id), [form, isNew, id]);
   const costLines = useMemo(() => toLines(lines), [lines]);
+  // "תיק יבוא-2026-02", never "תיק יבוא יבוא-2026-02" (references often start with the word already).
+  const fileTitle = form.reference ? (form.reference.trim().startsWith("יבוא") ? `תיק ${form.reference.trim()}` : `תיק יבוא ${form.reference.trim()}`) : "תיק יבוא חדש";
   const preview = useMemo(() => calculateLandedCost(input, costLines, applied), [input, costLines, applied]);
   const current = form.status === "final" ? preview.final : preview.estimated;
   const uplift = upliftPct({ total_ils: current.total_ils, per_ton_ils: current.per_ton_ils, components: current.components });
@@ -197,11 +201,11 @@ export function ImportFileEditor({ id }: { id: string }) {
       {/* Sticky result band (48px): what the file costs per ton right now. */}
       <div className="sticky top-[52px] z-20 -mx-4 border-y bg-background/95 px-4 py-2 backdrop-blur lg:top-14 lg:mx-0 lg:rounded-lg lg:border">
         <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1 text-[13px]">
-          <span><span className="text-muted-foreground">עלות לטון </span><span className="num text-[18px] font-semibold">{current.per_ton_ils == null ? "—" : money(current.per_ton_ils)}</span></span>
-          <span><span className="text-muted-foreground">סה״כ </span><span className="num font-semibold">{current.total_ils == null ? "—" : money(current.total_ils)}</span></span>
+          <span><span className="text-muted-foreground">עלות לטון </span><span className="num text-[18px] font-semibold">{current.per_ton_ils == null ? "—" : <Money value={current.per_ton_ils} />}</span></span>
+          <span><span className="text-muted-foreground">סה״כ </span><span className="num font-semibold">{current.total_ils == null ? "—" : <Money value={current.total_ils} />}</span></span>
           {uplift != null ? <span><bdi dir="ltr" className="num">{uplift > 0 ? "+" : ""}{pct(uplift)}</bdi> על הסחורה</span> : null}
           <span className="num text-muted-foreground">
-            הערכה {preview.estimated.per_ton_ils == null ? "—" : money(preview.estimated.per_ton_ils)} ← בפועל {preview.final.per_ton_ils == null ? "—" : money(preview.final.per_ton_ils)}
+            הערכה {preview.estimated.per_ton_ils == null ? "—" : <Money value={preview.estimated.per_ton_ils} />} ← בפועל {preview.final.per_ton_ils == null ? "—" : <Money value={preview.final.per_ton_ils} />}
           </span>
           {preview.lines_missing_fx > 0 ? <span className="text-due">{preview.lines_missing_fx} שורות בלי שער: הסכום לא יחושב</span> : null}
           {!form.total_tons ? <span className="text-due">חסרה כמות בטון</span> : null}
@@ -312,7 +316,7 @@ export function ImportFileEditor({ id }: { id: string }) {
                       )}
                     </td>
                     <td className="px-3 text-end">
-                      {ils === null ? <Dash reason="חסר שער" /> : <span className={cn("num", deposit && "text-muted-foreground line-through")} title={deposit ? "פיקדון מוחזר: לא נכלל בעלות" : undefined}>{money(ils)}</span>}
+                      {ils === null ? <Dash reason="חסר שער" /> : <span className={cn("num", deposit && "text-muted-foreground line-through")} title={deposit ? "פיקדון מוחזר: לא נכלל בעלות" : undefined}><Money value={ils} /></span>}
                     </td>
                     <td className="px-2"><Input aria-label="הערה" className="h-8 min-w-28" value={line.note} onChange={(event) => setLine(index, { note: event.target.value })} /></td>
                     <td className="px-1">
@@ -336,9 +340,9 @@ export function ImportFileEditor({ id }: { id: string }) {
                   </td>
                   <td className="px-3 text-end whitespace-nowrap">
                     <span className="text-[11px] font-normal text-muted-foreground">הערכה </span>
-                    {ilsTotal.value === null ? <Dash reason={ilsTotal.reason ?? undefined} /> : <span className="num">{money(ilsTotal.value)}</span>}
+                    {ilsTotal.value === null ? <Dash reason={ilsTotal.reason ?? undefined} /> : <Money value={ilsTotal.value} />}
                     <span className="text-[11px] font-normal text-muted-foreground"> · בפועל </span>
-                    {ilsFinal.value === null ? <Dash reason={ilsFinal.reason ?? undefined} /> : <span className="num">{money(ilsFinal.value)}</span>}
+                    {ilsFinal.value === null ? <Dash reason={ilsFinal.reason ?? undefined} /> : <Money value={ilsFinal.value} />}
                   </td>
                   <td colSpan={2} />
                 </tr>
@@ -352,9 +356,9 @@ export function ImportFileEditor({ id }: { id: string }) {
             ))}
             <ExportButton
               className="ms-auto"
-              filename={xlsxFilename(`תיק יבוא ${form.reference || "חדש"}`, {})}
+              filename={xlsxFilename(fileTitle, { to: new Date() })}
               sheets={[costLinesSheet(costLines, input)]}
-              details={{ title: `תיק יבוא ${form.reference || "חדש"} · שורות עלות`, source: "תיק יבוא שהוזן במערכת", caveats: ["שורות שהוזנו בלבד: ברירות מחדל לשחרור והובלה מחושבות במסך בפירוק העלות.", "פיקדון מוחזר אינו עלות ומופיע בעמודה נפרדת."] }}
+              details={{ title: `${fileTitle} · שורות עלות`, range: form.order_date ? `הזמנה ${date(form.order_date)}` : null, generatedBy: user?.full_name || user?.email || null, source: "תיק יבוא שהוזן במערכת", caveats: ["שורות שהוזנו בלבד: ברירות מחדל לשחרור והובלה מחושבות במסך בפירוק העלות.", "פיקדון מוחזר אינו עלות ומופיע בעמודה נפרדת."] }}
               disabled={!costLines.length}
             />
           </div>
@@ -472,7 +476,7 @@ function ResultTable({ estimated, final, deposits }: { estimated: StageResult; f
           <tr className="h-9"><td className="px-3">עלות לטון</td><td className="px-3 text-end"><Money value={estimated.per_ton_ils} /></td><td className="px-3 text-end"><Money value={final.per_ton_ils} /></td></tr>
         </tfoot>
       </table>
-      {deposits ? <p className="border-t px-3 py-2 text-[12px] text-muted-foreground">פיקדון שהוחרג מהעלות: <span className="num">{money(deposits)}</span></p> : null}
+      {deposits ? <p className="border-t px-3 py-2 text-[12px] text-muted-foreground">פיקדון שהוחרג מהעלות: <Money value={deposits} /></p> : null}
     </div>
   );
 }
@@ -516,7 +520,7 @@ function DefaultsSection({ defaults, onSaved }: { defaults: ImportsPayload["defa
               <tr key={row.valid_from} className="h-9">
                 <td className="px-3">{row.valid_from <= ORIGINAL_DEFAULT ? "ברירת מחדל מקורית" : <span className="num">{date(row.valid_from)}</span>}</td>
                 <td className="px-3 text-end num">{row.port_release_pct}%</td>
-                <td className="px-3 text-end num">{money(row.freight_amount_ils)}</td>
+                <td className="px-3 text-end"><Money value={row.freight_amount_ils} /></td>
                 <td className="px-3 text-end num">{row.freight_basis_tons}</td>
                 <td className="px-3 text-muted-foreground">{row.note ?? ""}</td>
               </tr>

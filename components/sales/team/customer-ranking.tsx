@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Section } from "@/components/sales/ui/section";
-import { CodeChip } from "@/components/sales/ui/cells";
+import { IdCell } from "@/components/sales/ui/cells";
 import { EmptyState, SkeletonRows } from "@/components/sales/ui/states";
 import { tokens } from "@/components/sales/ui/tokens";
 import { cn } from "@/lib/utils";
@@ -55,7 +55,7 @@ export function CustomerRanking({ period, open, onOpenChange }: { period: TeamPe
                     ) : (
                       <span className="truncate text-[15px] font-medium lg:text-sm">{row.name}</span>
                     )}
-                    <CodeChip code={row.code} className="shrink-0" />
+                    {row.code !== null && row.code !== undefined ? <IdCell value={row.code} className="shrink-0 text-[12px] text-muted-foreground" /> : null}
                   </span>
                   <span className={tokens.meta}>{count(row.count)} חשבוניות</span>
                 </div>

@@ -27,6 +27,37 @@ const JOB_LABOUR_SOURCES = ["mart_job_labor", "hourly_rates"];
 const WORKER_RATED_SOURCES = ["mart_job_labor"];
 /** Below this share of the standard the page says "בדוק יחידות" (units were probably not reported), not "slow". */
 const CHECK_UNITS_PCT = 5;
+/** Named periods the dock chips use ("השבוע" = the page's Sunday-first week, as on נוכחות ושעות). */
+export const LABOUR_PERIODS = ["this_week", "last_week", "this_month", "last_month", "yesterday"] as const;
+type LabourPeriod = (typeof LABOUR_PERIODS)[number];
+const WEEKDAY_LETTERS = ["א׳", "ב׳", "ג׳", "ד׳", "ה׳", "ו׳", "ש׳"];
+const dayUtc = (key: string) => new Date(`${key}T00:00:00Z`);
+const keyOf = (date: Date) => date.toISOString().slice(0, 10);
+const plusDays = (key: string, days: number) => keyOf(new Date(dayUtc(key).getTime() + days * DAY));
+const weekdayOf = (key: string) => dayUtc(key).getUTCDay();
+
+/** from/to (YYYY-MM-DD, Israel days) of a named period; "this_*" ends today. */
+export function labourPeriodRange(period: LabourPeriod, today: string): { from: string; to: string } {
+  const sunday = plusDays(today, -weekdayOf(today));
+  switch (period) {
+    case "this_week": return { from: sunday, to: today };
+    case "last_week": return { from: plusDays(sunday, -7), to: plusDays(sunday, -1) };
+    case "this_month": return { from: `${today.slice(0, 8)}01`, to: today };
+    case "last_month": {
+      const first = dayUtc(`${today.slice(0, 8)}01`);
+      const lastDay = plusDays(keyOf(first), -1);
+      return { from: `${lastDay.slice(0, 8)}01`, to: lastDay };
+    }
+    case "yesterday": {
+      const day = plusDays(today, -1);
+      return { from: day, to: day };
+    }
+  }
+}
+
+/** "א׳ 6.12": the weekday is computed, never guessed by the model. */
+const weekdayLabel = (key: string) => `${WEEKDAY_LETTERS[weekdayOf(key)]} ${Number(key.slice(8, 10))}.${Number(key.slice(5, 7))}`;
+
 const hours = (seconds: number | null | undefined) => (typeof seconds === "number" && Number.isFinite(seconds) ? Math.round((seconds / 3600) * 100) / 100 : null);
 
 export async function runLabourTable(args: Record<string, unknown>, context: { role?: string; identity?: string; maxRows: number; now?: Date }): Promise<AiToolResult> {
@@ -34,13 +65,18 @@ export async function runLabourTable(args: Record<string, unknown>, context: { r
   if (!canAccessHrRole(context.role as Parameters<typeof canAccessHrRole>[0])) return { name, data: { error: "HR_FORBIDDEN", hint: "Labour data is restricted to משאבי אנוש screens." }, rowCount: 0, sources: [] };
   const now = context.now ?? new Date();
   const view: LabourView = (LABOUR_VIEWS as readonly string[]).includes(String(args.view)) ? (args.view as LabourView) : "worker_day";
-  const from = typeof args.from === "string" && ISO_DAY.test(args.from) ? args.from : israelDate(new Date(now.getTime() - 7 * DAY));
-  const to = typeof args.to === "string" && ISO_DAY.test(args.to) ? args.to : israelDate(now);
+  const today = israelDate(now);
+  const period = (LABOUR_PERIODS as readonly string[]).includes(String(args.period)) ? labourPeriodRange(args.period as LabourPeriod, today) : null;
+  const from = typeof args.from === "string" && ISO_DAY.test(args.from) ? args.from : period?.from ?? israelDate(new Date(now.getTime() - 7 * DAY));
+  const to = typeof args.to === "string" && ISO_DAY.test(args.to) ? args.to : period?.to ?? today;
+  const flaggedOnly = args.flagged_only === true;
   const search = typeof args.search === "string" ? args.search.trim().slice(0, 60) : "";
   const limit = Math.max(1, Math.min(Math.floor(Number(args.limit) || context.maxRows), context.maxRows));
   await logAiSecurityEvent({ eventType: "hr_labour_read", severity: "info", details: { view, from, to, actor: context.identity ?? null } });
 
   let rows: Array<Record<string, string | number | null>> = [];
+  /** Rows the page counts as לבדיקה ("במשמרת" is shown but not flagged). */
+  const flagged = new WeakSet<object>();
   if (view === "worker_day") {
     const [days, settings] = await Promise.all([fetchWorkerDays({ from, to }), fetchHrSettings()]);
     rows = days.map((day) => {
@@ -48,8 +84,9 @@ export async function runLabourTable(args: Record<string, unknown>, context: { r
       const status = classifyDeviation(deviation, settings);
       // The attendance page's own exception rule (נוכחות ושעות), so the AI flags exactly the days the page flags.
       const exception = exceptionOf({ ...day, deviation_pct: deviation, status, notified_at: null }, israelDate(now), now);
-      return {
+      const row = {
         work_date: day.work_date,
+        weekday: weekdayLabel(day.work_date),
         worker_name: day.worker_name,
         worker_code: day.worker_code,
         clock_in_at: day.clock_in_at,
@@ -60,10 +97,18 @@ export async function runLabourTable(args: Record<string, unknown>, context: { r
         setup_hours: hours(day.setup_seconds),
         stoppage_hours: hours(day.stoppage_seconds),
         deviation_hours: day.gross_seconds !== null ? hours(day.gross_seconds - day.station_seconds) : null,
-        // Exceptions only (R4), worded as on the page: במשמרת, חסרה יציאה, מעל 12 שעות, לבדיקה (incl. net over gross),
-        // חריגה N%, חסרה כניסה.
-        flag: exception ? exception.text : null,
+        // Exceptions only (R4). Every flagged day is "לבדיקה" on the page; the word here says why, as the week
+        // grid's לבדיקה column does: נטו מעל ברוטו, סטייה N%, חריגה N%, חסרה יציאה, מעל 12 שעות, חסרה כניסה, במשמרת.
+        flag: !exception
+          ? null
+          : exception.key === "netOverGross"
+            ? "נטו מעל ברוטו"
+            : exception.key === "toCheck" && deviation !== null
+              ? `סטייה ${Math.round(deviation)}%`
+              : exception.text,
       };
+      if (exception?.flagged) flagged.add(row);
+      return row;
     });
   } else if (view === "job_cost") {
     const jobs = await fetchJobLabor({ from, to }, { includeCost: true });
@@ -100,10 +145,37 @@ export async function runLabourTable(args: Record<string, unknown>, context: { r
     }));
   }
   if (search) rows = rows.filter((row) => [row.worker_name, row.job_number, row.customer_name].some((value) => typeof value === "string" && value.includes(search)));
+  // The asked column leads the order (§4.5): flagged days first (as the attendance page), the lowest share of the
+  // standard first, the costliest job first.
+  const text = (value: unknown) => (typeof value === "string" ? value : "");
+  const num = (value: unknown, fallback: number) => (typeof value === "number" && Number.isFinite(value) ? value : fallback);
+  if (view === "worker_day") {
+    // Flagged, then on shift, then the rest (the page's order).
+    const rank = (row: object & { flag?: unknown }) => (flagged.has(row) ? 0 : row.flag ? 1 : 2);
+    rows.sort((a, b) => rank(a) - rank(b) || text(b.work_date).localeCompare(text(a.work_date)) || text(a.worker_name).localeCompare(text(b.worker_name), "he"));
+  } else if (view === "worker_rated") {
+    rows.sort((a, b) => num(a.pct_of_rated, Infinity) - num(b.pct_of_rated, Infinity) || text(a.worker_name).localeCompare(text(b.worker_name), "he"));
+  } else {
+    rows.sort((a, b) => num(b.labour_cost, -Infinity) - num(a.labour_cost, -Infinity) || num(b.gross_hours, 0) - num(a.gross_hours, 0));
+  }
+  const isFlagged = (row: Record<string, unknown>) => (view === "worker_day" ? flagged.has(row) : Boolean(row.flag));
+  const flaggedCount = view === "job_cost" ? null : rows.filter(isFlagged).length;
+  const ratedCount = view === "worker_rated" ? rows.filter((row) => row.pct_of_rated !== null).length : null;
+  if (flaggedOnly && view !== "job_cost") rows = rows.filter(isFlagged);
   const selected = rows.slice(0, limit);
   return {
     name,
-    data: sanitizeToolText({ view, range: { from, to }, rows: selected, totalMatching: rows.length, truncated: rows.length > selected.length, restricted: "HR data (admin only). Never combine with complaint content." }),
+    data: sanitizeToolText({
+      view,
+      range: { from, to, fromWeekday: weekdayLabel(from), toWeekday: weekdayLabel(to) },
+      rows: selected,
+      totalMatching: rows.length,
+      // Counts to quote in the headline: they match the screen (same exception rule, same range).
+      ...(flaggedCount !== null ? { flaggedCount } : {}),
+      ...(ratedCount !== null ? { workersWithStandard: ratedCount } : {}),
+      truncated: rows.length > selected.length,
+      restricted: "HR data (admin only). Never combine with complaint content.",
+    }),
     rowCount: selected.length,
     sources: view === "worker_day" ? WORKER_DAY_SOURCES : view === "worker_rated" ? WORKER_RATED_SOURCES : JOB_LABOUR_SOURCES,
     freshness: now.toISOString(),
@@ -119,7 +191,9 @@ export const labourTableTool: AiToolExtension = {
       "worker_day = per worker per day: clock in/out, gross hours and net hours (net = time at stations: setup + production + stoppage), setup/stoppage, deviation, flags as on the attendance page (במשמרת, חסרה יציאה, מעל 12 שעות, לבדיקה, חריגה N%, חסרה כניסה);",
       "job_cost = per PKA (job): workers, sessions, gross/production/setup/stoppage hours, good/scrap, labour cost in ILS;",
       "worker_rated = output per production hour vs the station's rated speed: under 5% flagged בדוק יחידות (units probably not reported), else under the low-output threshold (default 80%) flagged.",
-      "Dates YYYY-MM-DD; default the last 7 days. Never reads or mentions employee complaints.",
+      "Range: period this_week (Sunday→today, the attendance page's week: use it for השבוע), last_week, this_month (החודש), last_month, yesterday (מאתמול); or from/to YYYY-MM-DD; default the last 7 days.",
+      "flagged_only=true returns only flagged rows (מי חרג, לבדיקה, מתחת לתקן). Rows come sorted by the asked measure: flagged days first, lowest % of standard first, highest labour cost first.",
+      "flaggedCount = the days the attendance page counts as לבדיקה (every flagged row, whatever its word: נטו מעל ברוטו, סטייה N%, חריגה N%, חסרה יציאה, מעל 12 שעות, חסרה כניסה); quote it as the number of flagged days. Use each row's weekday field for the day name (never compute weekdays yourself). Never reads or mentions employee complaints.",
     ].join(" "),
     parameters: {
       type: "object",
@@ -127,6 +201,8 @@ export const labourTableTool: AiToolExtension = {
         view: { type: "string", enum: [...LABOUR_VIEWS] },
         from: { type: "string", description: "YYYY-MM-DD" },
         to: { type: "string", description: "YYYY-MM-DD" },
+        period: { type: "string", enum: [...LABOUR_PERIODS], description: "Named range; from/to win when both are given" },
+        flagged_only: { type: "boolean", description: "Only flagged rows (worker_day, worker_rated)" },
         search: { type: "string", description: "Worker name or job number" },
         limit: { type: "integer", minimum: 1, maximum: 500 },
       },

@@ -76,7 +76,7 @@ export function SystemThemeSync() {
 }
 
 /** The menu is narrow: "מכשיר" keeps the three cells single-line and equal; the full "לפי המכשיר" is the accessible name. */
-const MODES: { value: ThemeMode; label: string; name?: string }[] = [
+export const MODES: { value: ThemeMode; label: string; name?: string }[] = [
   { value: "system", label: "מכשיר", name: "לפי המכשיר" },
   { value: "light", label: "בהיר" },
   { value: "dark", label: "כהה" },
@@ -130,6 +130,10 @@ export function AccountMenu({ trigger, showClients, align = "end", side, links }
                 <li><Link href="/sales/clients" className={itemClass} onClick={() => setOpen(false)}>לקוחות</Link></li>
               ) : null}
               <li><Link href="/sales/settings" className={itemClass} onClick={() => setOpen(false)}>הגדרות</Link></li>
+              {/* The same account pages every portal role has (/account is not reachable only by URL). */}
+              {PORTAL_ACCOUNT_LINKS.map((link) => (
+                <li key={link.href}><Link href={link.href} className={itemClass} onClick={() => setOpen(false)}>{link.label}</Link></li>
+              ))}
             </>
           )}
           <li className="px-2 pb-1 pt-2 text-[12px] text-muted-foreground">ערכת צבע</li>

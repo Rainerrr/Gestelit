@@ -7,7 +7,7 @@ import { ActivityDate, CallbackDate, CustomerLink, StatusCell, ownerSubline } fr
 
 /**
  * Desktop columns of /sales/activity (spec §4.5), start → end:
- * תאריך 104 · לקוח + owner subline 172 · מהות 88 · מצב 104 · הערה (flex, min 200) · חזרה 80 (≥xl, else in the
+ * תאריך 104 · לקוח + owner (same line) 172 · מהות 88 · מצב 104 · הערה (flex, min 200) · חזרה 80 (≥xl, else in the
  * expanded row) · רושם 104 (not in "רשמתי אני"). Fits 1093px at 125% zoom: fixed 572 + note ≥240 within ~812.
  * תאריך is 104 so the widest label ("אתמול 15:15", "30.11 15:15", ~75px at 13px) fits in full beside 24px padding.
  */
@@ -27,9 +27,10 @@ export function activityColumns({ showLogger }: { showLogger: boolean }): DataCo
       cell: (row) => {
         const subline = ownerSubline(row);
         return (
-          <span className="flex min-w-0 flex-col leading-tight">
-            <CustomerLink row={row} />
-            {subline ? <span className="truncate text-[12px] text-muted-foreground">{subline}</span> : null}
+          // One line (compact 36px rows, R11): the name, then "של X" muted; both truncate, full text on hover.
+          <span className="flex min-w-0 items-baseline gap-1.5" title={subline ? `${row.customerName} · ${subline}` : undefined}>
+            <CustomerLink row={row} className="min-w-0" />
+            {subline ? <span className="min-w-0 shrink-[2] truncate text-[12px] text-muted-foreground">{subline}</span> : null}
           </span>
         );
       },

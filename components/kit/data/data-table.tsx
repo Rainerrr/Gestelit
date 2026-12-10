@@ -9,9 +9,11 @@ import { cn } from "@/lib/utils";
 import { count as formatCount } from "@/lib/sales/format";
 import type { XlsxCellValue, XlsxColumnType } from "@/lib/export/xlsx";
 import { publishTableContext, type TableContext } from "@/components/ai/use-assistant-screen-context";
+import { useAssistantDock } from "@/components/ai/assistant-dock";
 import { InlineError, SkeletonRows } from "@/components/kit/data/states";
 import { SelectionBar } from "@/components/kit/data/selection-bar";
 import { tokens } from "@/components/kit/tokens";
+import { useViewportTier } from "@/components/kit/use-breakpoint";
 
 /**
  * DataTable, a.k.a. DataGrid (sales spec §3.3, admin spec §3.2). ≥md: table with a sticky header, tabular
@@ -189,6 +191,16 @@ function pageNumbers(page: number, pages: number): (number | "…")[] {
   return out;
 }
 
+/**
+ * A numeric cell's content in its own bidi isolate (direction from its first strong character, LTR when it has
+ * none), so a plain money string reads "25,488 ₪" and never flips to "₪ 25,488" in an RTL row; a Hebrew value
+ * ("באיחור 5 ימ׳") still reads right to left.
+ */
+function NumericContent({ children }: { children: ReactNode }) {
+  if (children === null || children === undefined || children === false) return null;
+  return <bdi>{children}</bdi>;
+}
+
 export function DataTable<R>({
   columns, rows: sourceRows, rowKey, rowHref, expandable, mobileRow, groupBy, groupTotal, sort, onSortChange, paging,
   loading, refreshing, error, onRetry, empty, stickyTotal, caption, className,
@@ -196,6 +208,7 @@ export function DataTable<R>({
 }: DataTableProps<R>) {
   const router = useRouter();
   const pathname = usePathname();
+  const dock = useAssistantDock();
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
 
   /* ---------- Sort: controlled, or URL-backed for compact tables without paging ---------- */
@@ -246,17 +259,39 @@ export function DataTable<R>({
   const surfaceRef = useRef<HTMLDivElement>(null);
   const tableRef = useRef<HTMLTableElement>(null);
   const [overflowing, setOverflowing] = useState(false);
+  const [surfaceWidth, setSurfaceWidth] = useState<number | null>(null);
   useLayoutEffect(() => {
     const surface = surfaceRef.current;
     const tableElement = tableRef.current;
     if (!surface || !tableElement || typeof ResizeObserver === "undefined") return;
-    const measure = () => setOverflowing(tableElement.offsetWidth > surface.clientWidth + 1);
+    const measure = () => {
+      setSurfaceWidth(surface.clientWidth || null);
+      setOverflowing(tableElement.offsetWidth > surface.clientWidth + 1);
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(surface);
     observer.observe(tableElement);
     return () => observer.disconnect();
   }, [rows.length > 0, Boolean(error)]); // eslint-disable-line react-hooks/exhaustive-deps
+  /* ---------- Column hiding follows the table's own width, not only the viewport ----------
+   * `hideBelow` drops low-value columns at the viewport tier (CSS, before hydration). Once the surface is measured,
+   * the tier is the smaller of the viewport's and the one whose column budget fits the surface, so a drawer that
+   * pushes the board or the ✦ dock drops the same columns a narrower window would, instead of clipping values. */
+  const viewportTier = useViewportTier();
+  const RANK = { md: 1, lg: 2, xl: 3 } as const;
+  const containerTier: keyof typeof RANK | null = surfaceWidth === null
+    ? null
+    : minWidths.xl <= surfaceWidth + 1 ? "xl" : minWidths.lg <= surfaceWidth + 1 ? "lg" : "md";
+  const tier: keyof typeof RANK | null = viewportTier === null || containerTier === null
+    ? null
+    : RANK[containerTier] < RANK[viewportTier] ? containerTier : viewportTier;
+  const isHidden = (column: DataColumn<R>) => Boolean(tier && column.hideBelow && RANK[column.hideBelow] > RANK[tier]);
+  const hideClass = (column: DataColumn<R>) => {
+    if (!column.hideBelow) return undefined;
+    if (!tier) return HIDE[column.hideBelow];
+    return isHidden(column) ? "hidden" : undefined;
+  };
   const scrolls = Boolean(scrollX || overflowing);
   const compact = density === "compact";
   const rowHeight = compact ? "h-9 text-[13px]" : "h-11";
@@ -420,7 +455,7 @@ export function DataTable<R>({
       <div className="min-w-0">
         <div className="flex items-baseline justify-between gap-3 text-[15px]">
           <span className="min-w-0 truncate">{columns[0]?.cell(row)}</span>
-          {columns.find((column) => column.numeric) ? <span className="shrink-0 num">{columns.find((column) => column.numeric)?.cell(row)}</span> : null}
+          {columns.find((column) => column.numeric) ? <span className="shrink-0 num"><NumericContent>{columns.find((column) => column.numeric)?.cell(row)}</NumericContent></span> : null}
         </div>
         <div className="mt-0.5 truncate text-[13px] text-muted-foreground">{columns.slice(1, 4).filter((column) => !column.numeric).map((column) => column.cell(row)).filter(Boolean).map((node, index) => <span key={index}>{index ? " · " : ""}{node}</span>)}</div>
       </div>
@@ -483,14 +518,21 @@ export function DataTable<R>({
   // The totals label spans the leading text columns that have no total, so "סה״כ (23 שורות)" is never cut. Not when
   // the table scrolls sideways: the label cell is sticky there, and a sticky span would cover the totals beside it,
   // so it stays one column wide (the empty cells keep every total under its header at any scroll).
+  // The label sits in the first visible column: when the identity column is hidden (a code column below xl), the
+  // label moves to the next one instead of disappearing and shifting every total one column toward the start.
+  // The span counts visible columns only (a hidden cell takes no grid slot).
+  const labelAt = tier ? Math.max(0, columns.findIndex((column) => !isHidden(column))) : 0;
+  const labelFits = labelAt === 0 || Boolean(totalsRow && totalsRow[labelAt] === null && !columns[labelAt].numeric);
+  const spanned = new Set<number>();
   let totalsSpan = 1;
-  if (totalsRow && !scrolls) {
-    while (
-      totalsSpan < columns.length
-      && totalsRow[totalsSpan] === null
-      && !columns[totalsSpan].numeric
-      && !columns[totalsSpan].hideBelow
-    ) totalsSpan += 1;
+  if (totalsRow && !scrolls && labelFits) {
+    for (let index = labelAt + 1; index < columns.length; index += 1) {
+      const column = columns[index];
+      if (tier && isHidden(column)) continue;
+      if (totalsRow[index] !== null || column.numeric || (!tier && column.hideBelow)) break;
+      spanned.add(index);
+      totalsSpan += 1;
+    }
   }
   const truncates = (column: DataColumn<R>) => column.truncate ?? !column.noExport;
   const table = (
@@ -501,7 +543,8 @@ export function DataTable<R>({
     >
       <table
         ref={tableRef}
-        className={cn("w-full border-collapse text-sm", scrollX ? "min-w-max" : "table-fixed min-w-[var(--dt-min-md)] lg:min-w-[var(--dt-min-lg)] xl:min-w-[var(--dt-min-xl)]")}
+        className={cn("w-full border-collapse text-sm", scrollX ? "min-w-max" : tier ? "table-fixed" : "table-fixed min-w-[var(--dt-min-md)] lg:min-w-[var(--dt-min-lg)] xl:min-w-[var(--dt-min-xl)]")}
+        style={!scrollX && tier ? { minWidth: minWidths[tier] } : undefined}
         aria-busy={loading || refreshing || undefined}
       >
         {caption ? <caption className="sr-only">{caption}</caption> : null}
@@ -522,7 +565,7 @@ export function DataTable<R>({
                   scope="col"
                   aria-sort={ariaSort}
                   style={column.width !== undefined ? { width: typeof column.width === "number" ? `${column.width}px` : column.width } : undefined}
-                  className={cn("overflow-hidden whitespace-nowrap", compact ? "h-9 px-3 text-[12px] font-semibold text-muted-foreground" : "h-10 px-3 text-[12px] font-medium text-muted-foreground", alignOf(column), column.hideBelow && HIDE[column.hideBelow], columnIndex === 0 && stickyFirst, columnIndex === 0 && scrolls && (compact ? "bg-sunken" : "bg-card"))}
+                  className={cn("overflow-hidden whitespace-nowrap", compact ? "h-9 px-3 text-[12px] font-semibold text-muted-foreground" : "h-10 px-3 text-[12px] font-medium text-muted-foreground", alignOf(column), hideClass(column), columnIndex === 0 && stickyFirst, columnIndex === 0 && scrolls && (compact ? "bg-sunken" : "bg-card"))}
                 >
                   {sortable && sortHandler ? (
                     <button
@@ -530,10 +573,10 @@ export function DataTable<R>({
                       onClick={() => sortHandler({ key: column.key, dir: active ? (activeSort?.dir === "desc" ? "asc" : "desc") : column.numeric ? "desc" : "asc" })}
                       className={cn("inline-flex max-w-full items-center gap-1 rounded hover:text-foreground", column.numeric && "flex-row-reverse", active && "text-foreground", tokens.focusRing)}
                     >
-                      <span className="truncate">{column.header}</span>
+                      <span className="truncate"><bdi>{column.header}</bdi></span>
                       {active ? (activeSort?.dir === "asc" ? <ArrowUp className="h-3 w-3 shrink-0" aria-hidden /> : <ArrowDown className="h-3 w-3 shrink-0" aria-hidden />) : null}
                     </button>
-                  ) : column.header}
+                  ) : <bdi>{column.header}</bdi>}
                 </th>
               );
             })}
@@ -567,10 +610,10 @@ export function DataTable<R>({
                     </td>
                   ) : null}
                   {columns.map((column, index) => (
-                    <td key={column.key} className={cn(truncates(column) ? cn("truncate", cellPad) : cn("overflow-visible whitespace-nowrap", compact ? "px-2 py-1.5" : "px-2 py-2"), alignOf(column), column.numeric && "num", column.hideBelow && HIDE[column.hideBelow], index === 0 && stickyFirst)}>
+                    <td key={column.key} className={cn(truncates(column) ? cn("truncate", cellPad) : cn("overflow-visible whitespace-nowrap", compact ? "px-2 py-1.5" : "px-2 py-2"), alignOf(column), column.numeric && "num", hideClass(column), index === 0 && stickyFirst)}>
                       {index === 0 && href && !expandable ? (
                         <Link href={href} className="block truncate hover:underline" tabIndex={-1}>{column.cell(row)}</Link>
-                      ) : column.cell(row)}
+                      ) : column.numeric ? <NumericContent>{column.cell(row)}</NumericContent> : column.cell(row)}
                     </td>
                   ))}
                 </tr>
@@ -591,15 +634,23 @@ export function DataTable<R>({
           <tfoot className={cn("rule-double z-10 bg-sunken font-semibold", !scrolls && "sticky bottom-0")}>
             <tr className={cn(rowHeight, "num")}>
               {selection ? <td className="w-10" /> : null}
-              {totalsRow.map((value, index) => (index > 0 && index < totalsSpan ? null : (
-                <td
-                  key={columns[index].key}
-                  colSpan={index === 0 && totalsSpan > 1 ? totalsSpan : undefined}
-                  className={cn(index === 0 ? "whitespace-nowrap" : "truncate", cellPad, alignOf(columns[index]), columns[index].hideBelow && HIDE[columns[index].hideBelow!], index === 0 && stickyFirst, index === 0 && scrolls && "bg-sunken")}
-                >
-                  {value}
-                </td>
-              )))}
+              {totalsRow.map((value, index) => {
+                if (spanned.has(index)) return null;
+                const isLabel = labelFits && index === labelAt;
+                const content = index === 0 ? (labelFits && labelAt === 0 ? value : null) : isLabel ? totalsRow[0] : value;
+                return (
+                  <td
+                    key={columns[index].key}
+                    colSpan={isLabel && totalsSpan > 1 ? totalsSpan : undefined}
+                    // A total is exact money: never cut it with an ellipsis ("…9,764 ₪" for 119,764 ₪). Numeric totals keep a
+                    // tighter padding and may use the cell's padding gutter instead of truncating (600 weight is wider
+                    // than the 400-weight body values the column was sized for).
+                    className={cn(isLabel ? cn("whitespace-nowrap", cellPad) : columns[index].numeric ? (compact ? "overflow-visible whitespace-nowrap px-1.5 py-1.5" : "overflow-visible whitespace-nowrap px-1.5 py-2") : cn("truncate", cellPad), alignOf(columns[index]), hideClass(columns[index]), index === 0 && stickyFirst, index === 0 && scrolls && "bg-sunken")}
+                  >
+                    {columns[index].numeric && !isLabel ? <NumericContent>{content}</NumericContent> : content}
+                  </td>
+                );
+              })}
             </tr>
           </tfoot>
         ) : null}
@@ -609,11 +660,16 @@ export function DataTable<R>({
   );
 
   const selectedCount = selection?.selected.size ?? 0;
+  // §3.2: "✦ שאלו על 3 שנבחרו" on every table that publishes its screen context, even when the page wires no handler:
+  // the dock reads the selection from that context.
+  const defaultAsk = selection && !selection.onAsk && screenContext && dock.available
+    ? () => dock.ask({ prompt: `על ${selectedCount} השורות שבחרתי בטבלה: מה המצב שלהן ומה דורש טיפול?`, label: `שאלו על ${selectedCount} שנבחרו` })
+    : undefined;
 
   return (
     <div className={className}>
       {selection && selectedCount > 0 ? (
-        <SelectionBar count={selectedCount} onClear={() => selection.onChange(new Set())} onExport={selection.onExport} onAsk={selection.onAsk} actions={selection.actions} className="mb-2" />
+        <SelectionBar count={selectedCount} onClear={() => selection.onChange(new Set())} onExport={selection.onExport} onAsk={selection.onAsk ?? defaultAsk} actions={selection.actions} className="mb-2" />
       ) : null}
       {error ? <InlineError text={error} onRetry={onRetry} /> : null}
       {showEmpty ? <div className={tokens.surface}>{empty}</div> : (

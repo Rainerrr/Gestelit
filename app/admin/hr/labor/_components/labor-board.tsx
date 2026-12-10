@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import Link from "next/link";
 import { AppPage } from "@/components/kit/page/app-page";
 import { PageHeader } from "@/components/kit/page/page-header";
@@ -58,7 +58,14 @@ const SORT_KEYS: Record<string, (job: JobLaborSummary) => number> = {
 
 export function LaborBoard() {
   const url = useUrlParams();
-  const tab: Tab = url.get("tab") === "workers" ? "workers" : "jobs";
+  const rawTab = url.get("tab");
+  // "worker" (singular) is a common hand-typed alias. Any other unknown value falls back to לפי פק״ע.
+  const tab: Tab = rawTab === "workers" || rawTab === "worker" ? "workers" : "jobs";
+  // Normalise an unknown ?tab= in the URL so exactly one PageTab is underlined (R13: the URL names the view shown).
+  const { set: setUrl } = url;
+  useEffect(() => {
+    if (rawTab !== null && rawTab !== "workers") setUrl({ tab: tab === "workers" ? "workers" : null });
+  }, [rawTab, tab, setUrl]);
   const periodParam = url.get("period");
   const period: PortalPeriod = (LABOUR_PRESETS as readonly string[]).includes(periodParam ?? "") ? (periodParam as PortalPeriod) : "month";
   const customFrom = url.get("from");
@@ -128,6 +135,8 @@ export function LaborBoard() {
     ...(includeCost ? [{ key: "cost", label: "עלות עבודה", value: <Money value={jobTotals.cost} />, href: url.hrefWith({ sort: null }) } satisfies FigureItem] : []),
     { key: "jobs", label: "פק״עות", value: int(jobRows.length), href: "#labor-jobs" },
     ...(includeCost && jobTotals.uncosted > 0 ? [{ key: "uncosted", label: "שעות בלי תעריף (ש:ד)", value: hm(jobTotals.uncosted / 60), tone: "due", href: "/admin/hr/attendance?settings=1", title: "עובדים בלי תעריף שעה: השעות שלהם לא מתומחרות. הגדרת תעריף ›" } satisfies FigureItem] : []),
+    // A figure slot like the others (label above, value below), not a bare sentence: the value says why it is empty.
+    { key: "bina-price", label: "מחיר מכירה (BINA)", value: <span className="text-[15px] font-normal text-muted-foreground">לא מסונכרן</span>, title: "מחיר המכירה מ-BINA לא מסונכרן עדיין, ולכן אין עמודת אחוז מהמחיר." },
   ];
 
   /* ---------- Workers ---------- */
@@ -280,7 +289,7 @@ export function LaborBoard() {
         }}
       />
 
-      {tooLong ? null : <FigureStrip items={tab === "jobs" ? jobFigures : workerFigures} loading={active.loading} note={tab === "jobs" ? "מחיר מכירה מ-BINA: לא מסונכרן" : noStandard ? "לתחנות אין קצב מדורג" : undefined} ariaLabel="סיכום התקופה" />}
+      {tooLong ? null : <FigureStrip items={tab === "jobs" ? jobFigures : workerFigures} loading={active.loading} note={tab === "jobs" ? undefined : noStandard ? "לתחנות אין קצב מדורג" : undefined} ariaLabel="סיכום התקופה" />}
 
       {/* Desktop: the period sits in the header and "מתחת ל-80%" is the figure above (a filter), so no toolbar row
           is spent unless a filter is on (its chip) or a refresh is running. Phone: the chips scroll under the strip. */}

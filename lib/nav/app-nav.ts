@@ -131,8 +131,9 @@ export const PAGE_ENTRIES: PageEntry[] = [
   { path: "/admin/session", label: "משמרת", roles: ADMIN_PROD, highlight: "jobs" },
   { path: "/admin/stations/posters", label: "תחנות", roles: ADMIN_PROD, highlight: "stations" },
   { path: "/admin/messages", label: "הודעות לרצפה", roles: ADMIN },
-  // Transitional and out of the nav: it lights up no item (R12, its own name is "יומן מכירות").
-  { path: "/admin/sales-daily-log", label: "יומן מכירות", roles: ADMIN },
+  // Out of the nav, under its own name "יומן מכירות" (R12); it lights up מכירות › פעילות (§8.2: exactly one item
+  // highlighted), which also gives its ✦ dock the sales chips (למי לחזור היום · טבלת פעילות לפי איש מכירות …).
+  { path: "/admin/sales-daily-log", label: "יומן מכירות", roles: ADMIN, highlight: "salesActivity" },
 ];
 
 /** The link for a nav item (kept as a function so callers need no change if links ever vary per role). */

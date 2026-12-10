@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { cn } from "@/lib/utils";
-import { ownerOf, type StatusKey } from "@/lib/sales/labels";
+import { ownerOf } from "@/lib/sales/labels";
 import { daysFromToday, relative, shortDate, time, dateTime } from "@/lib/sales/format";
 import type { ActivityView } from "@/lib/sales/data/activity";
-import { DueDot, OutcomePill, StatusPill } from "@/components/sales/ui/pills";
+import { DueDot } from "@/components/sales/ui/pills";
+import { OutcomeText } from "@/components/sales/outcome-text";
 import { tokens } from "@/components/sales/ui/tokens";
 
 /** Small pieces shared by the table columns, the phone row and the expanded row of /sales/activity. */
@@ -59,8 +60,10 @@ export function CallbackDate({ row, prefix }: { row: ActivityView; prefix?: stri
   return <span className="whitespace-nowrap tabular-nums" title={dateTime(row.callbackDate)}>{text}</span>;
 }
 
-/** מצב column: the outcome when the row has one, else the status (spec §4.5). Never a button here. */
-export function StatusCell({ row }: { row: ActivityView }) {
-  if (row.outcome) return <OutcomePill outcome={row.outcome} type={row.type} />;
-  return <StatusPill status={row.status as StatusKey} />;
+/**
+ * מצב column: the outcome when the row has one, else the status (spec §4.5), as plain text (admin §1.9: no per-row
+ * normal-state pills). Never a button here.
+ */
+export function StatusCell({ row, className }: { row: ActivityView; className?: string }) {
+  return <OutcomeText row={row} className={className} />;
 }

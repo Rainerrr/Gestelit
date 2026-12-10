@@ -107,7 +107,8 @@ export function CustomerKpis({ profile, jobs, jobsUnavailable, quotes, quotesUna
     {
       key: "invoiced",
       label: "חשבוניות החודש",
-      value: kpiMoney(invoicedThisMonth(profile)),
+      // No invoices this month: a dash, never a bold "0 ₪" (§1.9).
+      value: invoicedThisMonth(profile) ? kpiMoney(invoicedThisMonth(profile)) : "—",
       onSelect: () => onSelect("more"),
     },
   ];

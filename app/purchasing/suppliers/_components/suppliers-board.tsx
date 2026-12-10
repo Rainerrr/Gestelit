@@ -20,7 +20,7 @@ import { Section } from "@/components/kit/page/section";
 import { useToast } from "@/components/kit/feedback/toast";
 import { AskChip } from "@/components/ai/ask-chip";
 import { useUrlFilters } from "@/lib/sales/url-state";
-import { date, int, money, unitPrice } from "@/lib/format/display";
+import { date, int } from "@/lib/format/display";
 import { xlsxFilename } from "@/lib/export/xlsx-filename";
 import { otherCurrencyColumns, otherCurrencyValues } from "@/lib/procurement/export";
 import type { XlsxSheet } from "@/lib/export/xlsx";
@@ -119,8 +119,9 @@ export function SuppliersBoard() {
       key: "amount", header: "הוצאה בטווח (₪)", width: 136, numeric: true,
       cell: (row) => (
         <span className="inline-flex flex-col items-end">
-          <InCellBar value={row.amount} max={maxAmount}>{row.amount === null ? "—" : money(row.amount)}</InCellBar>
-          {row.other.length ? <span className="text-[11px] text-muted-foreground"><CurrencyTotalsText totals={row.other} /></span> : null}
+          {/* To the agora, like the totals row: the column adds up by eye. */}
+          <InCellBar value={row.amount} max={maxAmount}><Money value={row.amount} precision="line" /></InCellBar>
+          {row.other.length ? <span className="text-[11px] text-muted-foreground"><CurrencyTotalsText totals={row.other} precision="line" /></span> : null}
         </span>
       ),
       // Every currency in the totals row, one per line to the agora ("68,127.50 ₪" over "2,689.50 $"), never added.
@@ -166,10 +167,10 @@ export function SuppliersBoard() {
     <AppPage variant="fluid" className="space-y-2 lg:pt-2">
       <PageHeader
         title="ספקים"
-        context={report.data ? <span className="num">{int(all.length)} ספקים · {int(unclassified)} לא מסווגים · {rangeText}</span> : undefined}
+        context={report.data ? <span className="num">{int(all.length)} ספקים · {int(unclassified)} לא מסווגים · <bdi dir="ltr">{rangeText}</bdi></span> : undefined}
         tabs={tabs}
         actions={[<AskChip key="ask" label="הוצאה לפי ספק + אקסל" prompt={`טבלת הוצאה לפי ספק, ${rangeText}, עם סוג ומקור, ואקסל.`} requires="build_purchase_table" />]}
-        exportSlot={<ExportButton filename={xlsxFilename("ספקים", { search: q || null, from: range.from, to: range.to })} sheets={[exportSheet]} details={{ title: "ספקים · הוצאה בטווח", range: rangeText, filters: hebrewFilters, source: "BINA · חשבוניות ספק; סיווג ידני", caveats: ["הוצאה בש״ח; כל מטבע אחר בעמודה משלו, עם סה״כ משלו, ואינו מתווסף לש״ח."] }} disabled={!rows.length} />}
+        exportSlot={<ExportButton filename={xlsxFilename("ספקים", { search: q || null, from: range.from, to: range.to })} sheets={[exportSheet]} details={{ title: "ספקים · הוצאה בטווח", range: rangeText, generatedBy: user?.full_name || user?.email || null, filters: hebrewFilters, source: "BINA · חשבוניות ספק; סיווג ידני", caveats: ["הוצאה בש״ח; כל מטבע אחר בעמודה משלו, עם סה״כ משלו, ואינו מתווסף לש״ח."] }} disabled={!rows.length} />}
         screen={{ screen: "suppliers", filters: { ...hebrewFilters, "טווח": rangeText }, counts: { rows: rows.length, unclassified, suppliers: all.length }, selection: open ? [{ type: "supplier", id: String(open.supplier_code), label: open.supplier_name }] : undefined }}
       />
       <FigureStrip items={figures} loading={report.loading} ariaLabel="סיכום ספקים" />
@@ -204,7 +205,7 @@ export function SuppliersBoard() {
         empty={<EmptyLine text={q ? `לא נמצא ספק "${q}" עם חשבוניות ב-${rangeText}.` : role === "unassigned" ? "כל הספקים בטווח מסווגים." : `אין חשבוניות ספק ב-${rangeText}.`} action={period !== "12m" ? <Link className="text-primary hover:underline" href={filters.hrefFor({ period: "12m", from: null, to: null })}>12 חודשים</Link> : undefined} />}
         mobileRow={(row) => (
           <div className="min-w-0">
-            <div className="flex items-baseline justify-between gap-3 text-[15px]"><span className="truncate">{row.supplier_name}</span><span className="num shrink-0">{row.amount === null ? "—" : money(row.amount)}</span></div>
+            <div className="flex items-baseline justify-between gap-3 text-[15px]"><span className="truncate">{row.supplier_name}</span><span className="shrink-0"><Money value={row.amount} /></span></div>
             <div className="mt-0.5 truncate text-[13px] text-muted-foreground">{row.role ? SUPPLIER_TYPE_LABELS[row.role] : <span className="text-due">לא מסווג</span>} · {int(row.invoices)} חשבוניות{row.lastInvoice ? ` · ${date(row.lastInvoice)}` : ""}</div>
           </div>
         )}
@@ -215,7 +216,7 @@ export function SuppliersBoard() {
         open={Boolean(open)}
         onClose={() => filters.set({ supplier: null })}
         title={open?.supplier_name ?? "ספק"}
-        headline={open ? <span>{open.amount === null ? "—" : money(open.amount)} <span className="text-[13px] font-normal text-muted-foreground">· {int(open.invoices)} חשבוניות</span></span> : null}
+        headline={open ? <span><Money value={open.amount} precision="line" /> <span className="text-[13px] font-normal text-muted-foreground">· {int(open.invoices)} חשבוניות</span></span> : null}
         warning={open && !open.role ? "הספק עדיין לא מסווג" : null}
         facts={open ? [
           { label: "קוד ספק", value: <IdCell value={open.supplier_code} /> },
@@ -308,8 +309,8 @@ function Capabilities({ code, rows, canEdit, onSaved }: { code: number; rows: Ca
                 <div className="min-w-0">
                   <p className="truncate">{row.service_name}</p>
                   <p className="num text-[12px] text-muted-foreground">
-                    {row.unit_price != null ? `${isKnownCurrency(row.currency) ? unitPrice(row.unit_price, row.currency) : row.unit_price} ל${row.unit}` : `מחיר לא הוזן · ${row.unit}`}
-                    {" · "}{date(row.valid_from)}–{row.valid_until ? date(row.valid_until) : "ללא סיום"}
+                    {row.unit_price != null ? <>{isKnownCurrency(row.currency) ? <Money value={row.unit_price} currency={row.currency} precision="unit" /> : row.unit_price} ל{row.unit}</> : `מחיר לא הוזן · ${row.unit}`}
+                    {" · "}{row.valid_until ? <bdi dir="ltr">{date(row.valid_from)}–{date(row.valid_until)}</bdi> : <>מ-{date(row.valid_from)}, ללא סיום</>}
                     {expired ? <span className="text-due"> · פג תוקף</span> : null}
                   </p>
                 </div>

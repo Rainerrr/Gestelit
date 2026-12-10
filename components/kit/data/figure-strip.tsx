@@ -91,7 +91,7 @@ export function FigureStrip({ items = [], variant = "strip", areas, loading, not
     return (
       <DotSeparated ariaLabel={ariaLabel} className={cn("text-[13px] text-muted-foreground", className)}>
         {shown.map((item) => {
-          const content = <><span className={cn("font-medium num", item.tone && item.tone !== "neutral" ? TONE_CLASS[item.tone] : "text-foreground")}>{loading ? "—" : item.value}</span> {item.label}</>;
+          const content = <><span className={cn("font-medium num", item.tone && item.tone !== "neutral" ? TONE_CLASS[item.tone] : "text-foreground")}>{loading ? "—" : <bdi>{item.value}</bdi>}</span> {item.label}</>;
           return item.href ? (
             <Link key={item.key} href={item.href} className={cn("inline-flex min-h-11 items-center gap-1 underline-offset-2 hover:underline lg:min-h-8", item.active && "text-primary underline", tokens.focusRing)}>{content}</Link>
           ) : item.onSelect ? (
@@ -108,8 +108,10 @@ export function FigureStrip({ items = [], variant = "strip", areas, loading, not
   // Phone: always a 2×N grid of 64px cells (an odd last figure spans the row); the note is a muted line under it.
   const phoneGrid = columns > 1;
   const tail = note || updated ? (
-    <div className="flex min-w-0 items-center gap-3 px-4 text-[12px] text-ink-3 max-md:col-span-2 max-md:border-t max-md:py-2 md:ms-auto md:shrink">
-      {note ? <span className="truncate">{note}</span> : null}
+    // md+: the tail takes the room left on the strip's row (basis 0) and truncates there, so a long note never wraps
+    // onto a second row of the strip; the full text is its title.
+    <div className="flex min-w-0 items-center justify-end gap-3 px-4 text-[12px] text-ink-3 max-md:col-span-2 max-md:border-t max-md:py-2 md:min-w-[6rem] md:flex-1 md:basis-0">
+      {note ? <span className="min-w-0 truncate" title={typeof note === "string" ? note : undefined}>{note}</span> : null}
       {updated ? <span className="num whitespace-nowrap">{updated}</span> : null}
     </div>
   ) : null;
@@ -135,26 +137,31 @@ export function FigureStrip({ items = [], variant = "strip", areas, loading, not
           className={cn(
             // md+: a cell never shrinks below its value (min-content), so a narrow strip wraps a figure to a second
             // row instead of letting money overlap the next figure or cutting it with an ellipsis.
-            "figure-cell relative flex min-h-16 min-w-0 flex-col justify-center px-4 py-2 md:min-h-14 md:min-w-min md:max-w-[240px]",
+            "figure-cell relative flex min-h-16 min-w-0 flex-col justify-center px-4 py-2 md:min-h-14 md:min-w-min md:max-w-[240px] md:py-1.5",
             phoneGrid ? "md:flex-1" : "flex-1",
             phoneGrid && columns % 2 === 1 && index === columns - 1 && "max-md:col-span-2 max-md:!border-e-0",
           )}
         >
-          <span className="flex items-center gap-1 text-[12px] leading-4 text-muted-foreground">
-            {/* Labels wrap (never "מכירות BINA החוד…"). */}
-            <span className="min-w-0">{item.label}</span>
+          <span className="flex min-w-0 items-center gap-1 text-[12px] leading-4 text-muted-foreground">
+            {/* One line, so the strip stays 56px (§3.1): a label that does not fit truncates and keeps its full text
+                in the title. On the phone grid (64px cells) it may take two lines. */}
+            <span className="min-w-0 max-md:line-clamp-2 md:truncate" title={item.label}>{item.label}</span>
             {item.info ? <FigureInfo info={item.info} /> : null}
           </span>
           <span className="flex min-w-0 items-center gap-2">
             {/* Long text values ("4 ימים · שיחה 2") wrap at a smaller size instead of being cut off on the phone grid. */}
             <span className={cn("figure-value whitespace-nowrap text-[18px] font-semibold leading-[26px] num xl:text-[20px]", TONE_CLASS[item.tone ?? "neutral"], isLongValue(item.value) && "figure-value-long whitespace-normal text-[15px] leading-snug [overflow-wrap:anywhere] xl:text-[17px]")}>
-              {loading ? "—" : item.value}
+              {/* Its own bidi isolate: "68,128 ₪" never flips to "₪ 68,128" in the RTL strip. */}
+              {loading ? "—" : <bdi>{item.value}</bdi>}
             </span>
+            {/* The delta sits beside the value, not under it, so a figure with a delta keeps the 56px strip. */}
+            {item.delta && !loading ? <span className="shrink-0 whitespace-nowrap text-[11px] leading-4">{item.delta}</span> : null}
             {item.spark && !loading ? <span className="shrink-0" dir="ltr">{item.spark}</span> : null}
           </span>
-          {item.delta ? <span className="text-[11px] leading-4">{item.delta}</span> : null}
-          {/* The meta line sits under the value (§3.1, 11px) and wraps: a number in it is never cut by an ellipsis. */}
-          {item.sub ? <span className="text-[11px] leading-4 text-muted-foreground ">{item.sub}</span> : null}
+          {/* The meta line sits under the value (§3.1, 11px). md+: one line, so the strip keeps its 56px row (a wrapped
+              second line was clipped by the strip's rounded frame); it truncates and keeps the full text as its title.
+              The phone grid (64px cells) lets it wrap. */}
+          {item.sub ? <span className="min-w-0 text-[11px] leading-4 text-muted-foreground md:truncate" title={typeof item.sub === "string" ? item.sub : undefined}>{item.sub}</span> : null}
           {item.active ? <span aria-hidden className="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-primary" /> : null}
         </Interactive>
       ))}
@@ -180,7 +187,7 @@ function FigureBoard({ areas, loading, className, ariaLabel }: { areas: FigureAr
             {area.figures.slice(0, 5).map((figure) => {
               const body = (
                 <>
-                  <span className={cn("text-[15px] font-semibold num", TONE_CLASS[figure.tone ?? "neutral"])}>{loading ? "—" : figure.value}</span>
+                  <span className={cn("text-[15px] font-semibold num", TONE_CLASS[figure.tone ?? "neutral"])}>{loading ? "—" : <bdi>{figure.value}</bdi>}</span>
                   <span className="text-[12px] text-muted-foreground">{figure.label}</span>
                 </>
               );

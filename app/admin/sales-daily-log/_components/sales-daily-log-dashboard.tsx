@@ -22,19 +22,21 @@ import { SALES_EVENT_TYPES, SALES_STATUSES, type SalesStatus } from "@/lib/data/
 import { AppPage } from "@/components/kit/page/app-page";
 import { PageHeader } from "@/components/kit/page/page-header";
 import { ScopeSwitch } from "@/components/kit/page/scope-switch";
+import { PageTabs } from "@/components/kit/page/page-tabs";
 import { PORTAL_PERIOD_PRESETS, portalPeriodRange, type PortalPeriod } from "@/components/kit/page/period-chips";
 import { FigureStrip, type FigureItem } from "@/components/kit/data/figure-strip";
 import { EmptyLine } from "@/components/kit/data/states";
 import { useToast } from "@/components/kit/feedback/toast";
 import { SalesOverview, type ReportsLink } from "./sales-intelligence-dashboard";
-import { DEFAULT_SALES_DASHBOARD_FILTERS, rangeLabel, SalesLogFilters, STATUS_LABELS, type SalesDashboardFilterState } from "./sales-dashboard-filters";
+import { DEFAULT_SALES_DASHBOARD_FILTERS, rangeLabel, SalesLogActiveChips, SalesLogFilters, STATUS_LABELS, type SalesDashboardFilterState } from "./sales-dashboard-filters";
 import { SalesQuickReport } from "./sales-quick-report";
 import { SalesReportsTable } from "./sales-reports-table";
 
 /**
  * יומן מכירות (admin spec §5.22): transitional, out of the nav (highlights מכירות › צוות), restyled to the kit until
  * /sales/team reaches parity (decision Q3: keep it for now). R1 order: PageHeader (h1 · range · "דיווח חדש" ·
- * ⤓ ייצוא) → tabs סקירה / דיווחים → FigureStrip (every figure a filter link) → one toolbar → tables.
+ * ⤓ ייצוא) → tabs סקירה / דיווחים with the one toolbar at the end of the same row (R11 at 1093) → active chips →
+ * FigureStrip (every figure a filter link) → tables.
  * Every filter and the tab live in the URL (R13). No hero, no KPI tiles, no bar+line chart, one date format.
  */
 
@@ -259,6 +261,16 @@ export function SalesDailyLogDashboard() {
     set(next);
   };
 
+  const handleAdvanced = (patch: Partial<typeof advanced>) => set({
+    ...(patch.owner !== undefined ? { owner: patch.owner || null } : {}),
+    ...(patch.group !== undefined ? { group: patch.group || null } : {}),
+    ...(patch.dormancy !== undefined ? { dormancy: patch.dormancy || null } : {}),
+  });
+  const handleClearAll = () => {
+    setText("");
+    clear(["rep", "client", "type", "status", "q", "owner", "group", "dormancy", "page"]);
+  };
+
   const errorText = (resource: { error: unknown }, what: string) => (resource.error ? `לא הצלחנו לטעון ${what}.` : null);
   const reportsTotal = reports.data?.count ?? null;
   const hasFilters = Boolean(values.rep || values.client || values.type || values.status || values.owner || values.group || values.dormancy || q);
@@ -282,49 +294,51 @@ export function SalesDailyLogDashboard() {
             {exporting ? "מכין קובץ…" : "ייצוא"}
           </Button>
         )}
-        tabs={{
-          tabs: [
-            { id: "overview", label: "סקירה" },
-            { id: "reports", label: "דיווחים", count: analytics?.filteredCount ?? null },
-          ],
-          value: tab,
-          onChange: (id) => set({ tab: id === "overview" ? null : (id as "reports") }, { resetKeys: [] }),
-        }}
         screen={{
           screen: "salesTeam",
           tab,
           filters: Object.fromEntries(Object.entries({ "תקופה": rangeLabel(range.from, range.to), "איש מכירות": values.rep, "לקוח": values.client, "מצב": values.status ? STATUS_LABELS[values.status] : undefined, "חיפוש": q || undefined }).filter((entry): entry is [string, string] => Boolean(entry[1]))),
-          counts: analytics ? { rows: analytics.filteredCount, dueFollowUps, overdueFollowUps } : {},
+          // `due` feeds the ✦ chip "למי לחזור היום (n)" (§4.4 Sales, admin viewing).
+          counts: analytics ? { rows: analytics.filteredCount, due: dueFollowUps, dueFollowUps, overdueFollowUps } : {},
         }}
       />
 
-      <div className="space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <FigureStrip items={figures} loading={summary.loading} className="min-w-0 flex-1" ariaLabel="מספרי המכירות בתקופה" />
-          {currencies.length > 1 ? (
-            <ScopeSwitch size="sm" ariaLabel="מטבע" options={currencies.map((value) => ({ value, label: value === "ILS" ? "₪" : value }))} value={currency} onChange={(cur) => set({ cur: cur === "ILS" ? null : cur }, { resetKeys: [] })} />
-          ) : null}
-        </div>
+      {/* R11 at 1093×700: the toolbar shares the tab row (tabs at the start, filters at the end), so the first row of
+          "למי לחזור היום" starts within 310px. On phone the toolbar (search · סינון) sits under the tabs. */}
+      <div className="space-y-2 lg:flex lg:items-center lg:gap-4 lg:space-y-0 lg:border-b">
+        <PageTabs
+          tabs={[
+            { id: "overview", label: "סקירה" },
+            { id: "reports", label: "דיווחים", count: analytics?.filteredCount ?? null },
+          ]}
+          value={tab}
+          onChange={(id) => set({ tab: id === "overview" ? null : (id as "reports") }, { resetKeys: [] })}
+          ariaLabel="תצוגת יומן המכירות"
+          className="lg:flex-none lg:border-b-0"
+        />
         <SalesLogFilters
+          className="min-w-0 lg:flex-1 lg:[&>div:first-child]:justify-end"
+          showChips={false}
           value={filters}
           advanced={advanced}
           search={text}
           onSearch={setText}
           onChange={handleFilters}
-          onAdvancedChange={(patch) => set({
-            ...(patch.owner !== undefined ? { owner: patch.owner || null } : {}),
-            ...(patch.group !== undefined ? { group: patch.group || null } : {}),
-            ...(patch.dormancy !== undefined ? { dormancy: patch.dormancy || null } : {}),
-          })}
-          onClearAll={() => {
-            setText("");
-            clear(["rep", "client", "type", "status", "q", "owner", "group", "dormancy", "page"]);
-          }}
+          onAdvancedChange={handleAdvanced}
+          onClearAll={handleClearAll}
           salespeople={salespeople}
           clients={clientNames}
           groups={groups}
           refreshing={summary.refreshing || reports.refreshing}
         />
+      </div>
+      <SalesLogActiveChips value={filters} advanced={advanced} onChange={handleFilters} onAdvancedChange={handleAdvanced} onClearAll={handleClearAll} />
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <FigureStrip items={figures} loading={summary.loading} className="min-w-0 flex-1" ariaLabel="מספרי המכירות בתקופה" />
+        {currencies.length > 1 ? (
+          <ScopeSwitch size="sm" ariaLabel="מטבע" options={currencies.map((value) => ({ value, label: value === "ILS" ? "₪" : value }))} value={currency} onChange={(cur) => set({ cur: cur === "ILS" ? null : cur }, { resetKeys: [] })} />
+        ) : null}
       </div>
 
       {tab === "reports" ? (

@@ -115,13 +115,14 @@ export function exportFilterWords(filters: Pick<FinanceFilters, "status" | "agin
 }
 
 export function financeDetails(options: {
+  title?: string;
   filters: Array<[string, string]>;
   generatedBy?: string | null;
   freshness?: string | null;
   caveats?: string[];
 }): Omit<XlsxDetails, "rowCount"> {
   return {
-    title: "חשבוניות פתוחות",
+    title: options.title ?? "חשבוניות פתוחות",
     filters: options.filters,
     generatedAt: new Date(),
     generatedBy: options.generatedBy ?? null,

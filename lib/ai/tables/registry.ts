@@ -123,7 +123,7 @@ const AGING_LABEL: Record<string, string> = { "שוטף": "שוטף", "1-30": "1
 export function agingBuckets(rows: Array<Record<string, AiTableCell>>, currency: string | null | "mixed") {
   const groups = new Map<string, Record<string, AiTableCell>>();
   for (const row of rows) {
-    const raw = String(row.aging_bucket ?? "");
+    const raw = String(row.aging_bucket ?? "").replace("–", "-");
     if (!AGING_ORDER.includes(raw)) continue;
     const money = currency === "mixed" ? String(row.currency ?? "ILS") : null;
     const id = `${raw}|${money ?? ""}`;
@@ -174,8 +174,18 @@ const KINDS: Record<TableKind, KindDef> = {
   supplier_summary: {
     title: (args) => `הוצאה לפי ספק${span(args)}${searchPart(args)}`,
     rows: pick("suppliers"),
-    columns: ["supplier_name", "supplier_code", "supplier_role", "currency", "invoice_count", "line_count", "line_amount", "open_balance", "overdue_balance"],
-    labels: { invoice_count: { label: "חשבוניות", type: "integer", sum: true }, line_count: { label: "שורות", type: "integer", sum: true } },
+    // Spend: one row per supplier, one money column per currency (get_procurement_analysis merges them), so the
+    // amount sits next to the supplier and every total is in one currency. Balances: get_supplier_summary rows.
+    columns: ["supplier_name", "supplier_role", "origin", "amount_ils", "amount_usd", "amount_eur", "amount_gbp", "amount_unknown", "invoice_count", "line_count", "supplier_code", "currency", "line_amount", "open_balance", "overdue_balance"],
+    labels: {
+      invoice_count: { label: "חשבוניות", type: "integer", sum: true }, line_count: { label: "שורות", type: "integer", sum: true },
+      amount_ils: { label: "סכום (₪)", type: "money", currency: "ILS", sum: true },
+      amount_usd: { label: "סכום ($)", type: "money", currency: "USD", sum: true },
+      amount_eur: { label: "סכום (€)", type: "money", currency: "EUR", sum: true },
+      amount_gbp: { label: "סכום (£)", type: "money", currency: "GBP", sum: true },
+      amount_unknown: { label: "סכום (ללא מטבע)", type: "decimal", sum: false },
+      origin: { label: "מקור" },
+    },
     followups: () => ["ספקים שהמחיר שלהם עלה ברבעון", "רק ספקי חומר גלם"],
   },
   jobs: {
@@ -232,9 +242,34 @@ const KINDS: Record<TableKind, KindDef> = {
   },
   open_debts: {
     title: (args) => (args.view === "aging" ? (args.party_type === "supplier" ? "חוב לספקים לפי גיל חוב" : "חוב לקוחות לפי גיל חוב") : args.overdue_only === true && args.party_type === "customer" ? "רשימה לגבייה" : args.overdue_only === true ? "חשבוניות שעברו פירעון" : args.party_type === "supplier" ? "חובות לספקים" : args.party_type === "customer" ? "חשבוניות לקוח פתוחות" : "חשבוניות פתוחות") + searchPart(args),
-    // Sorted by party, then the oldest due first: a collection list reads customer by customer.
-    rows: (data) => pick()(data).sort((a, b) => String(a.party_name ?? "").localeCompare(String(b.party_name ?? ""), "he") || String(a.due_at ?? "").localeCompare(String(b.due_at ?? ""))),
-    columns: ["party_name", "kind", "document_no", "document_at", "due_at", "overdue_days", "aging_bucket", "total_amount", "open_amount", "currency", "paid_status", "salesperson", "related_work_order_id"],
+    // Who to collect from first: customers by their oldest due date (most days late), then by what they owe; each
+    // customer's invoices stay together, oldest due first. Buckets as the screen writes them ("1–30", en dash).
+    rows: (data) => {
+      const rows = pick()(data).map((row) => (typeof row.aging_bucket === "string" && AGING_LABEL[row.aging_bucket] ? { ...row, aging_bucket: AGING_LABEL[row.aging_bucket] } : row));
+      const party = (row: Row) => String(row.party_name ?? "");
+      const bucketRank = (row: Row) => AGING_ORDER.indexOf(String(row.aging_bucket ?? "").replace("–", "-"));
+      const late = new Map<string, { days: number; bucket: number; due: string; owed: number }>();
+      for (const row of rows) {
+        const current = late.get(party(row)) ?? { days: -1, bucket: -1, due: "9999", owed: 0 };
+        const due = String(row.due_at ?? "9999");
+        late.set(party(row), {
+          days: Math.max(current.days, Number(row.overdue_days) || 0),
+          bucket: Math.max(current.bucket, bucketRank(row)),
+          due: due < current.due ? due : current.due,
+          owed: current.owed + (Number(row.open_amount) || 0),
+        });
+      }
+      const of = (row: Row) => late.get(party(row))!;
+      return rows.sort((a, b) =>
+        of(b).days - of(a).days
+        || of(b).bucket - of(a).bucket
+        || of(a).due.localeCompare(of(b).due)
+        || of(b).owed - of(a).owed
+        || party(a).localeCompare(party(b), "he")
+        || String(a.due_at ?? "").localeCompare(String(b.due_at ?? "")));
+    },
+    // What a collection call needs first: who, how much is open, how late; the invoice's own total comes last.
+    columns: ["party_name", "open_amount", "overdue_days", "due_at", "document_no", "kind", "document_at", "aging_bucket", "currency", "paid_status", "salesperson", "related_work_order_id", "total_amount"],
     labels: { party_name: { label: "לקוח / ספק" }, due_at: { label: "תאריך פירעון" } },
     labelsFor: (args, rows): Record<string, Partial<AiTableColumn>> => {
       const kinds = new Set(rows.map((row) => row.kind));
@@ -251,7 +286,7 @@ const KINDS: Record<TableKind, KindDef> = {
       const party = columns.find((column) => column.key === "party_name")?.label ?? "לקוח / ספק";
       return [
         summarize(rows, [{ key: "party_name", label: party }, { key: "currency", label: "מטבע" }], [{ key: "open_amount", label: "יתרה פתוחה", type: "money" }], party === "ספק" ? "סיכום לפי ספק" : "סיכום לפי לקוח", { count: "חשבוניות" }),
-        summarize(rows, [{ key: "aging_bucket", label: "גיל חוב" }, { key: "currency", label: "מטבע" }], [{ key: "open_amount", label: "יתרה פתוחה", type: "money" }], "סיכום לפי גיל חוב", { count: "חשבוניות", order: AGING_ORDER }),
+        summarize(rows, [{ key: "aging_bucket", label: "גיל חוב" }, { key: "currency", label: "מטבע" }], [{ key: "open_amount", label: "יתרה פתוחה", type: "money" }], "סיכום לפי גיל חוב", { count: "חשבוניות", order: AGING_ORDER.map((key) => AGING_LABEL[key]) }),
       ];
     },
     caveat: (rows) => (rows.some((row) => row.kind === "customer_invoice") ? `חוב לקוחות: ${CUSTOMER_DEBT_CAVEAT_HE}.` : null),
@@ -293,8 +328,19 @@ const KINDS: Record<TableKind, KindDef> = {
   labour_day: {
     title: (args) => `נוכחות ושעות${span(args)}`,
     rows: pick(),
-    columns: ["work_date", "worker_name", "worker_code", "clock_in_at", "clock_out_at", "gross_hours", "net_hours", "setup_hours", "stoppage_hours", "deviation_hours", "flag"],
-    labels: { flag: { label: "לבדיקה" } },
+    columns: ["work_date", "weekday", "worker_name", "worker_code", "clock_in_at", "clock_out_at", "gross_hours", "net_hours", "setup_hours", "stoppage_hours", "deviation_hours", "flag"],
+    labels: { flag: { label: "לבדיקה" }, weekday: { label: "יום", type: "text" } },
+    // The 400px dock: who and which day in one cell (two days of one worker stay apart), the flag, net and gross.
+    // Rows arrive flagged first from the tool. The file keeps every column.
+    display: (_args, rows) => ({
+      columns: [
+        { key: "worker_day", label: "עובד · יום", type: "text" },
+        { key: "flag", label: "לבדיקה", type: "text" },
+        { key: "net_hours", label: "נטו", type: "hours", sum: true },
+        { key: "gross_hours", label: "ברוטו", type: "hours", sum: true },
+      ],
+      rows: rows.map((row) => ({ ...row, worker_day: [row.worker_name, row.weekday].filter(Boolean).join(" · ") })),
+    }),
     followups: () => ["מי חרג השבוע", "שעות נטו לפי עובד החודש"],
     summaries: (rows) => [summarize(rows, [{ key: "worker_name", label: "עובד" }], [{ key: "gross_hours", label: "ברוטו (ש׳)", type: "hours" }, { key: "net_hours", label: "נטו (ש׳)", type: "hours" }], "סיכום לפי עובד", { count: "ימים" })],
   },
@@ -304,6 +350,17 @@ const KINDS: Record<TableKind, KindDef> = {
     columns: ["job_number", "customer_name", "worker_name", "worker_code", "station_name", "workers", "sessions", "gross_hours", "production_hours", "setup_hours", "stoppage_hours", "good", "scrap", "labour_cost", "uncosted_hours", "units_per_hour", "rated_units_per_hour", "pct_of_rated", "flag"],
     labels: { workers: { label: "עובדים", type: "integer" }, uncosted_hours: { label: "ללא תעריף (ש׳)", type: "hours" }, units_per_hour: { label: "יח׳ לשעה", type: "decimal" }, rated_units_per_hour: { label: "תקן לשעה", type: "decimal" }, flag: { label: "הערה" } },
     noTotals: ["good", "scrap"],
+    // תפוקה מול תקן in the dock: the asked column (% of the standard) next to the worker and station, lowest first
+    // (the tool sorts); hours and units stay in the file.
+    display: (args, rows) => (args.view === "worker_rated" ? {
+      columns: [
+        { key: "worker_name", label: "עובד", type: "text" },
+        { key: "station_name", label: "תחנה", type: "text" },
+        { key: "pct_of_rated", label: "% מהתקן", type: "percent" },
+        { key: "flag", label: "הערה", type: "text" },
+      ],
+      rows,
+    } : null),
     followups: () => ["עובדים מתחת ל-80% מהתקן", "עלות עבודה לפי פק״ע מול כמות"],
   },
   analytics: { title: () => "תוצאות", rows: pick(), followups: () => [] },
@@ -491,7 +548,7 @@ const describeArgs = (args: Record<string, unknown>): Array<[string, string]> =>
   const values: Record<string, Record<string, string>> = {
     party_type: { customer: "לקוחות", supplier: "ספקים" },
     mode: { list: "רשימה", by_salesperson: "לפי איש מכירות", by_salesperson_type: "לפי איש מכירות וסוג", by_customer: "לפי לקוח" },
-    view: { jobs: "עבודות", sessions: "משמרות", floor_reports: "דיווחי רצפה", scrap: "פסולים", worker_day: "יום עובד", job_cost: "עלות לפי פק״ע", worker_rated: "תפוקה מול תקן", aging: "לפי גיל חוב", job_time: "זמן לפי עבודה" },
+    view: { list: "רשימה", jobs: "עבודות", sessions: "משמרות", floor_reports: "דיווחי רצפה", scrap: "פסולים", worker_day: "יום עובד", job_cost: "עלות לפי פק״ע", worker_rated: "תפוקה מול תקן", aging: "לפי גיל חוב", job_time: "זמן לפי עבודה" },
     compare: { previous_period: "התקופה הקודמת", previous_year: "אשתקד" },
   };
   // Row caps and paging are mechanics, not filters the reader set.

@@ -38,19 +38,24 @@ describe("sales Excel export (A4)", () => {
     const buffer = await createSalesWorkbook(report(), { scope: "personal", ownerName: "רגב הילת" });
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
-    expect(workbook.worksheets[0].name).toBe("פעילויות");
+    expect(workbook.worksheets[0].name).toBe("פירוט");
     expect(workbook.views?.[0]?.activeTab ?? 0).toBe(0);
-    const sheet = workbook.getWorksheet("פעילויות")!;
-    const headers = (sheet.getRow(4).values as unknown[]).slice(1);
+    const sheet = workbook.getWorksheet("פירוט")!;
+    const headers = (sheet.getRow(1).values as unknown[]).slice(1);
     expect(headers).toEqual(expect.arrayContaining(["רושם", "מנהל לקוח", "הערות", "צעד הבא", "מועד חזרה", "מהות", "סיבה"]));
     const column = (name: string) => headers.indexOf(name) + 1;
-    const row = sheet.getRow(5);
+    const row = sheet.getRow(2);
     expect(row.getCell(column("רושם")).value).toBe("רגב הילת");
     expect(row.getCell(column("מנהל לקוח")).value).toBe("מתי ברגר");
     expect(row.getCell(column("מהות")).value).toBe("שיחה 3");
     expect(row.getCell(column("הערות")).value).toBe(longNote);
     expect(row.getCell(column("הערות")).alignment?.wrapText).toBe(true);
     expect(row.height).toBeGreaterThan(100);
+    // §3.7: header in row 1, a סה״כ row with SUBTOTAL, sheets פירוט → סיכומים → פרטים.
+    expect(sheet.getRow(3).getCell(1).value).toBe("סה״כ (פעילות אחת)");
+    const pipeline = sheet.getRow(3).getCell(column("פייפליין")).value as { formula?: string };
+    expect(pipeline.formula).toMatch(/^SUBTOTAL\(109,/);
+    expect(workbook.worksheets.map((ws) => ws.name)).toEqual(["פירוט", "סיכום שלי", "סיכום לפי לקוח", "פרטים"]);
   });
 
   it("sizes rows to the wrapped text", () => {

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 /**
  * hr-people round-2: the ✦ labour table says what the pages say.
  *  - worker_day: net = time at stations (setup + production + stoppage), the attendance page's definition; the flag
- *    is the page's exception word (a net-over-gross day is "לבדיקה", not blank).
+ *    is flagged as on the page and says why ("נטו מעל ברוטו", "סטייה 38%"), as the week grid's לבדיקה column does.
  *  - worker_rated: under 5% is "בדוק יחידות" (the page's word), the threshold comes from the HR settings, and the
  *    percent keeps one decimal (5.8%, not 6%). Its sources are labour, not attendance.
  */
@@ -46,7 +46,10 @@ describe("get_labour_table matches the HR pages", () => {
     const row = (result.data as { rows: Record<string, unknown>[] }).rows[0];
     expect(row.net_hours).toBe(4.83);
     expect(row.gross_hours).toBe(3.48);
-    expect(row.flag).toBe("לבדיקה");
+    // Flagged like the page (it counts in flaggedCount), worded as the week grid's לבדיקה column says why.
+    expect(row.flag).toBe("נטו מעל ברוטו");
+    expect((result.data as { flaggedCount: number }).flaggedCount).toBe(1);
+    expect(row.weekday).toMatch(/^[א-ש]׳ \d+\.12$/);
     expect(result.sources).toEqual(["labor_worker_days", "attendance"]);
   });
 

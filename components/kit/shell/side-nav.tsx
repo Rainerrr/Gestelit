@@ -29,7 +29,7 @@ export type SideNavItem = {
   href: string;
   icon: LucideIcon;
   badge?: number;
-  badgeTone?: "late" | "neutral";
+  badgeTone?: "late" | "due" | "neutral";
   /** Below the divider, muted (sales flat mode). */
   secondary?: boolean;
 };
@@ -85,7 +85,7 @@ const writeOpen = (groups: string[]) => {
   window.dispatchEvent(new Event(OPEN_EVENT));
 };
 
-function BadgeCount({ value, tone, compact }: { value?: number; tone?: "late" | "neutral"; compact?: boolean }) {
+function BadgeCount({ value, tone, compact }: { value?: number; tone?: "late" | "due" | "neutral"; compact?: boolean }) {
   const text = badgeCount(value);
   if (!text) return null;
   return (
@@ -93,7 +93,7 @@ function BadgeCount({ value, tone, compact }: { value?: number; tone?: "late" | 
       className={cn(
         "min-w-5 text-center text-[12px] font-medium num",
         compact ? "absolute -top-0.5 end-1 rounded-full bg-card px-1 text-[10px] leading-4" : "",
-        tone === "late" ? "text-late" : "text-muted-foreground",
+        tone === "late" ? "text-late" : tone === "due" ? "text-due" : "text-muted-foreground",
       )}
       aria-label={`${value} לטיפול`}
     >
@@ -219,7 +219,10 @@ export function SideNav({
                   );
                 }
                 const isOpen = openGroups.includes(group.group);
-                const groupBadge = group.items.reduce((sum, item) => sum + (item.badgeTone === "late" ? item.badge ?? 0 : 0), 0);
+                // A collapsed group sums its exception badges; it is red only when one of them is red (late), amber
+                // when they are all amber (due: BINA 2–6h behind).
+                const groupBadge = group.items.reduce((sum, item) => sum + (item.badgeTone === "late" || item.badgeTone === "due" ? item.badge ?? 0 : 0), 0);
+                const groupTone = group.items.some((item) => item.badgeTone === "late" && (item.badge ?? 0) > 0) ? "late" : "due";
                 return (
                   <div key={group.group} className={cn(group.group === "settings" && "mt-2 border-t pt-2")}>
                     <button
@@ -229,7 +232,7 @@ export function SideNav({
                       className={cn("flex h-7 w-full items-center gap-1.5 rounded-md px-2.5 text-start text-[12px] font-semibold text-ink-3 hover:text-foreground", tokens.focusRing)}
                     >
                       <span className="flex-1">{group.label}</span>
-                      {!isOpen && groupBadge > 0 ? <BadgeCount value={groupBadge} tone="late" /> : null}
+                      {!isOpen && groupBadge > 0 ? <BadgeCount value={groupBadge} tone={groupTone} /> : null}
                       {isOpen ? <ChevronDown className="h-3.5 w-3.5" aria-hidden /> : <ChevronLeft className="h-3.5 w-3.5" aria-hidden />}
                     </button>
                     {isOpen ? <ul className="space-y-px pb-1">{group.items.map(renderPortalItem)}</ul> : null}

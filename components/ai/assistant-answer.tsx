@@ -45,8 +45,15 @@ const normalize = (text: string) => text.replace(/[\s.,:;!?"'״׳·›✦()-]+/g
  */
 const FILLER_NOTE = /(הטבלה|הקובץ|כפתור|האקסל).{0,40}(למעלה|מוצג|מצורף|זמין)|ניתן להוריד|אפשר להוריד|הטבלה למעלה|(הנתונים|המידע)\s+(עודכנו|עודכן|מעודכנים|מעודכן)|עודכנו לאחרונה/;
 
-/** Money is always "n ₪" (never "n ש״ח" / "ש"ח" / "שקלים"). */
-export const shekelSign = (text: string) => text.replace(/(\d[\d,.]*)\s*(?:ש״ח|ש"ח|ש׳׳ח|שקלים|שקל)(?![\u0590-\u05FF])/g, "$1 ₪");
+/**
+ * Money in model prose reads like the tables (display.ts): "n ₪" (never "n ש״ח" / "שקלים"), "n $" (never "n דולר"),
+ * and two decimals when it has any ("68,127.5 ₪" → "68,127.50 ₪"). A count of one is "שורה אחת", never "1 שורות".
+ */
+export const shekelSign = (text: string) => text
+  .replace(/(\d[\d,.]*)\s*(?:ש״ח|ש"ח|ש׳׳ח|שקלים|שקל)(?![\u0590-\u05FF])/g, "$1 ₪")
+  .replace(/(\d[\d,.]*)\s*(?:דולר|דולרים)(?![\u0590-\u05FF])/g, "$1 $")
+  .replace(/(\d[\d,]*\.\d)(?!\d)(\s*[₪$€])/g, (_match, amount: string, sign: string) => `${amount}0${sign}`)
+  .replace(/(^|[^\d.,])1 שורות/g, "$1שורה אחת");
 
 const words = (text: string) => normalize(text).split(" ").filter((word) => word.length >= 3);
 
@@ -99,17 +106,31 @@ export function AssistantAnswerView({ answer, stages, question, onAsk, disabled,
   question?: string;
   onAsk?: (input: AskInput) => void;
   disabled?: boolean;
-  onSaveReport?: (tableId: string) => void;
+  /** Saves the table as a report; resolves true when saved. */
+  onSaveReport?: (tableId: string) => Promise<boolean> | void;
   className?: string;
 }) {
   const [expanded, setExpanded] = useState(false);
+  // Per table: saving → saved (the button turns into "★ נשמר", so a second click never makes a duplicate) or failed.
+  const [saveState, setSaveState] = useState<Record<string, "saving" | "saved" | "failed">>({});
+  const handleSave = async (tableId: string) => {
+    if (!onSaveReport || saveState[tableId] === "saving" || saveState[tableId] === "saved") return;
+    setSaveState((prev) => ({ ...prev, [tableId]: "saving" }));
+    const result = await onSaveReport(tableId);
+    setSaveState((prev) => ({ ...prev, [tableId]: result === false ? "failed" : "saved" }));
+  };
   const hasTable = Boolean(answer.tables?.length);
   const { caveat, notes, followups } = tidyAnswer(answer, question);
   const legacyText = answer.headline ? null : answer.answer;
   const lines = legacyText ? legacyText.split("\n").filter((line) => line.trim()).length : 0;
   const fold = Boolean(legacyText && !hasTable && lines > FOLD_LINES && !expanded);
   const shownText = fold && legacyText ? legacyText.split("\n").filter((line) => line.trim()).slice(0, FOLD_LINES).join("\n") : legacyText;
-  const sources = [...(answer.evidence ?? []).map((item) => item.label), ...(answer.sources ?? []).map((source) => aiSourceLabel(source))];
+  // The collapsed line names data sources ("BINA · חשבוניות פתוחות"), never the rows' own names (customer names
+  // are evidence labels): an evidence item counts by its source; one without a source stays in the expanded list.
+  const sources = Array.from(new Set([
+    ...(answer.evidence ?? []).flatMap((item) => (item.source ? [aiSourceLabel(item.source)] : [])),
+    ...(answer.sources ?? []).map((source) => aiSourceLabel(source)),
+  ]));
   const freshness = hebrewTimestamp(answer.freshness);
 
   return (
@@ -117,7 +138,7 @@ export function AssistantAnswerView({ answer, stages, question, onAsk, disabled,
       <StagesSummary stages={stages} />
       {answer.headline ? <p className="text-[15px] font-semibold leading-6 num"><BidiText text={shekelSign(answer.headline)} /></p> : null}
       {/* Rows first: the table renders before any prose (A3). */}
-      <AiTableArtifacts tables={answer.tables} />
+      <AiTableArtifacts tables={answer.tables} question={question} />
       {shownText ? (
         <div>
           <AnswerText text={shownText} />
@@ -144,9 +165,20 @@ export function AssistantAnswerView({ answer, stages, question, onAsk, disabled,
         <div className="flex flex-wrap gap-2">
           {answer.actions.map((action, index) => {
             if (action.kind === "save_report") {
-              return onSaveReport ? (
-                <button key={index} type="button" onClick={() => onSaveReport(action.tableId)} className={cn("inline-flex h-8 items-center rounded-md border px-2.5 text-[13px] hover:bg-sunken", tokens.focusRing)}>☆ שמירה</button>
-              ) : null;
+              if (!onSaveReport) return null;
+              const state = saveState[action.tableId];
+              return (
+                <button
+                  key={index}
+                  type="button"
+                  onClick={() => void handleSave(action.tableId)}
+                  disabled={state === "saving" || state === "saved"}
+                  aria-live="polite"
+                  className={cn("inline-flex h-8 items-center rounded-md border px-2.5 text-[13px] hover:bg-sunken disabled:hover:bg-transparent", state === "saved" && "border-primary/40 text-primary", state === "failed" && "text-late", tokens.focusRing)}
+                >
+                  {state === "saved" ? "★ נשמר בשמורים" : state === "saving" ? "שומר…" : state === "failed" ? "לא נשמר · נסו שוב" : "☆ שמירה"}
+                </button>
+              );
             }
             const href = action.kind === "open" ? entityHref(action) : filterHref(action);
             if (!href) return null;

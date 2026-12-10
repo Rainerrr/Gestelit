@@ -123,6 +123,8 @@ export function SalesChrome({ children, portalNav }: { children: ReactNode; port
             canReport={session.canWrite || session.loading}
             // The customer page's header "דווח" is that screen's one filled button.
             reportVariant={customerRef ? "outline" : "default"}
+            // /account and /account/memory have no nav item: the footer account row is their highlighted home.
+            accountActive={pathname === "/account" || pathname.startsWith("/account/")}
           />
         )}
         <div className="flex min-w-0 flex-1 flex-col">

@@ -5,7 +5,7 @@ import { StationPosters } from "./_components/station-posters";
 export const dynamic = "force-dynamic";
 
 // R12: the bare print page has no PageHeader, so the screen name goes in the metadata title.
-export const metadata = { title: "פוסטרים · Gestelit" };
+export const metadata = { title: "פוסטרים עם QR לתחנות · Gestelit" };
 
 // Printable A4 station posters (B8, admin spec §5.9). Each QR opens the worker login with ?station=CODE, so posters
 // printed from the old /admin/manage/stations/posters stay valid. Access: canOpenPage (nav config: תחנות).

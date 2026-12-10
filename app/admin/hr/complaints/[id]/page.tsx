@@ -178,7 +178,9 @@ function CaseView({ id }: { id: string }) {
   };
 
   const header = (title: string, extra?: Partial<Parameters<typeof PageHeader>[0]>) => (
-    <PageHeader title={title} showTitleOnPhone back={{ href: "/admin/hr/complaints", label: "תלונות עובדים" }} {...extra} />
+    // Phone: the top bar shows the back link ("תלונות עובדים"), so the case's own name is repeated here (the h1 is
+    // visually hidden on phone by the kit).
+    <PageHeader title={title} showTitleOnPhone back={{ href: "/admin/hr/complaints", label: "תלונות עובדים" }} titleAddon={<span className="truncate text-[17px] font-semibold lg:hidden">{title}</span>} {...extra} />
   );
 
   if (loading && !detail)

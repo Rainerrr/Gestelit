@@ -17,18 +17,23 @@ import { tokens } from "@/components/kit/tokens";
 export type DrawerFact = { label: string; value: ReactNode };
 
 const wideQuery = "(min-width: 1280px)";
+/** The least page width kept beside a pushed drawer; below it the drawer overlays. */
+const MIN_PUSHED_CONTENT = 560;
 const subscribeWide = (listener: () => void) => {
   const media = window.matchMedia(wideQuery);
   media.addEventListener("change", listener);
   return () => media.removeEventListener("change", listener);
 };
 
-/** The page width the shell gives its content (sidebar and dock excluded), before any drawer push. */
+/**
+ * The page width the shell gives its content (sidebar and dock excluded), before any drawer push. The shell content is
+ * a flex-1 column and the push is its padding-left, so its border-box width is the same pushed or not: never subtract
+ * the push here (that made pushed → too narrow → overlay → wide enough → pushed, a loop on every frame at 1280–1700).
+ */
 const shellContentWidth = () => {
   const node = document.querySelector<HTMLElement>("[data-shell-content]");
   if (!node) return window.innerWidth;
-  const push = Number.parseFloat(getComputedStyle(node).paddingLeft) || 0;
-  return node.getBoundingClientRect().width - push;
+  return node.getBoundingClientRect().width;
 };
 
 export function DetailDrawer({ open, onClose, title, headline, warning, facts, children, actions, minContentWidth = 0, className }: {
@@ -51,19 +56,27 @@ export function DetailDrawer({ open, onClose, title, headline, warning, facts, c
   const titleId = useId();
   const panelRef = useRef<HTMLElement>(null);
   const wideViewport = useSyncExternalStore(subscribeWide, () => window.matchMedia(wideQuery).matches, () => false);
-  // Measured once per open (and on viewport class changes): does the page still fit beside a pushed drawer?
+  // Does the page still fit beside a pushed drawer? Re-measured when the shell content resizes (the ✦ dock opening
+  // or closing, the window): with the dock and the drawer both open at 1440 the page would be squeezed to ~300px, so
+  // the drawer overlays instead (beside the dock, see below).
   const [fits, setFits] = useState(true);
+  const needed = Math.max(minContentWidth, MIN_PUSHED_CONTENT);
   useEffect(() => {
-    if (!open || !wideViewport || minContentWidth <= 0) return;
-    const measure = () => setFits(shellContentWidth() - 480 >= minContentWidth);
+    if (!open || !wideViewport) return;
+    const measure = () => setFits(shellContentWidth() - 480 >= needed);
     const frame = requestAnimationFrame(measure);
+    const node = document.querySelector<HTMLElement>("[data-shell-content]");
+    const observer = node && typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    // border-box: the push (padding) does not change it, so pushing never re-triggers the measurement.
+    if (node) observer?.observe(node, { box: "border-box" });
     window.addEventListener("resize", measure);
     return () => {
       cancelAnimationFrame(frame);
+      observer?.disconnect();
       window.removeEventListener("resize", measure);
     };
-  }, [open, wideViewport, minContentWidth]);
-  const wide = wideViewport && (minContentWidth <= 0 || fits);
+  }, [open, wideViewport, needed]);
+  const wide = wideViewport && fits;
 
   useEffect(() => {
     if (!open) return;
@@ -101,15 +114,19 @@ export function DetailDrawer({ open, onClose, title, headline, warning, facts, c
 
   return (
     <>
-      {!wide ? <div aria-hidden className="fixed inset-0 z-40 bg-foreground/10" onClick={onClose} /> : null}
+      {/* Below 1280 the drawer overlays the page but never the ✦ dock: it and its backdrop start at the dock's edge, so
+          "✦ שאלו על זה" from the drawer opens the dock beside it, both readable. */}
+      {!wide ? <div aria-hidden className="fixed inset-y-0 right-0 z-40 !m-0 bg-foreground/10" style={{ left: "var(--dock-width, 0px)" }} onClick={onClose} /> : null}
       <aside
         ref={panelRef}
         role="dialog"
         aria-modal={!wide || undefined}
         aria-labelledby={titleId}
         dir="rtl"
-        style={{ left: wide ? "var(--dock-width, 0px)" : 0 }}
-        className={cn("fixed inset-y-0 z-50 flex w-full max-w-[480px] flex-col border-s bg-card shadow-float", wide && "top-14 shadow-none", className)}
+        style={{ left: "var(--dock-width, 0px)" }}
+        // Full height in both modes: when it pushes, the top bar moves with the content, so there is no band above it.
+        // !m-0: a page that renders the drawer inside a space-y stack must not give it a margin (a band above it).
+        className={cn("fixed bottom-0 top-0 z-50 !m-0 flex w-full max-w-[480px] flex-col border-s bg-card shadow-float", wide && "shadow-none", className)}
       >
         <header className="flex items-start justify-between gap-3 border-b px-5 py-4">
           <div className="min-w-0 space-y-1">

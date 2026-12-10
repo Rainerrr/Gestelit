@@ -15,7 +15,7 @@ import { activityHref, sortValue, splitInvoiced, type MetricKey, type TeamData, 
 /**
  * Rep table (spec §4.8). Desktop ≥1024: one row per rep, every number its own filtered link into the team activity
  * table (aria "{n} שיחות של {rep}"), sticky total row, sortable headers (default פעילויות desc). Below 1200px the
- * channel columns (שיחות · פגישות · מיילים) collapse into one "פילוח" cell "41 · 5 · 6". Columns whose source is
+ * channel columns (שיחות · פגישות · מיילים) collapse into one cell "41 · 5 · 6" headed "שיחות · פגישות · מיילים". Columns whose source is
  * unavailable (null) are not rendered. Phone (<1024): RepMobileRow list.
  */
 
@@ -44,7 +44,7 @@ function buildColumns(data: TeamData): Column[] {
     { key: "call", header: "שיחות", noun: "שיחות", width: 64, visibility: CHANNEL },
     { key: "meeting", header: "פגישות", noun: "פגישות", width: 64, visibility: CHANNEL },
     { key: "email", header: "מיילים", noun: "מיילים", width: 64, visibility: CHANNEL },
-    { key: "breakdown", header: "פילוח", width: 104, visibility: COLLAPSED },
+    { key: "breakdown", header: "שיחות · פגישות · מיילים", width: 132, visibility: COLLAPSED },
     columns.outcomes && { key: "meeting_set", header: "פגישות שנקבעו", noun: "פגישות שנקבעו", width: 76 },
     columns.outcomes && { key: "quote_sent", header: "הצעות", noun: "הצעות שנשלחו", width: 64 },
     columns.outcomes && { key: "won", header: "נסגרו", noun: "נסגרו", width: 60 },
@@ -129,7 +129,8 @@ function OverdueValue({ rep, period }: { rep: TeamRep; period: TeamPeriod }) {
 function InvoicedValue({ rep }: { rep: TeamRep }) {
   const split = splitInvoiced(rep.invoiced);
   if (!rep.invoiced) return <UnavailableValue />;
-  if (!split) return <span className="tabular-nums">{money(0)}</span>;
+  // No invoices in the period: a dash, never a bold "0 ₪" (§1.9).
+  if (!split) return <span className="text-muted-foreground" title="אין חשבוניות בתקופה">—</span>;
   const others = split.others.map((row) => money(row.amount, row.currency)).join(" · ");
   return (
     <span className="tabular-nums" title={others || undefined}>
@@ -244,7 +245,8 @@ export function RepTable({ data, period, loading, error, onRetry, emptyAction }:
                       title={column.hint}
                       className={cn("inline-flex items-center gap-1 rounded text-balance hover:text-foreground", active && "text-foreground", tokens.focusRing)}
                     >
-                      {column.header}
+                      {/* One line, in the cell's order (the three numbers below read שיחות · פגישות · מיילים). */}
+                      {column.key === "breakdown" ? <span className="whitespace-nowrap text-[11px]">{column.header}</span> : column.header}
                       {active ? (sort.dir === "asc" ? <ArrowUp className="h-3 w-3 shrink-0" aria-hidden /> : <ArrowDown className="h-3 w-3 shrink-0" aria-hidden />) : null}
                     </button>
                   </th>

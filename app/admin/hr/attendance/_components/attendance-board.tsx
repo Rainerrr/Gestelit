@@ -18,7 +18,7 @@ import { ExportButton } from "@/components/kit/data/export-button";
 import { AskChip } from "@/components/ai/ask-chip";
 import { useToast } from "@/components/kit/feedback/toast";
 import { cn } from "@/lib/utils";
-import { date, hm, time, weekdayDate } from "@/lib/format/display";
+import { date, hm, pct, time, weekdayDate } from "@/lib/format/display";
 import { xlsxFilename } from "@/lib/export/xlsx-filename";
 import type { JobLaborSummary } from "@/lib/data/labor-report";
 import {
@@ -32,6 +32,35 @@ import { AttendanceDrawer } from "./attendance-drawer";
 import { AttendanceSettingsSheet } from "./attendance-settings";
 
 type Tab = "week" | "log";
+
+/** One flagged day in words: "נטו מעל ברוטו", "סטייה 38%", "חסרה יציאה"… (never just the header word "לבדיקה"). */
+const dayWord = (row: DecoratedRow) => {
+  const exception = row.exception;
+  if (!exception) return "";
+  if (exception.key === "netOverGross") return "נטו מעל ברוטו";
+  if (exception.key === "toCheck") return deviationOf(row) === null ? exception.text : `סטייה ${pct(deviationOf(row))}`;
+  return exception.text;
+};
+
+/**
+ * The words behind a worker's tinted cells this week (§1.9: no colour without a word). One flagged day: "ג׳ 8.12 ·
+ * סטייה 38%"; more: "3 ימים לבדיקה" (each day in the tooltip). Net over gross for the week, "במשמרת".
+ */
+function weekWords(week: WorkerWeek): Array<{ text: string; tone: "late" | "due" | "neutral"; title?: string }> {
+  const flagged = Object.values(week.days).filter((row) => row.exception?.flagged).sort((a, b) => a.work_date.localeCompare(b.work_date));
+  const words: Array<{ text: string; tone: "late" | "due" | "neutral"; title?: string }> = [];
+  if (flagged.length) {
+    const late = flagged.some((row) => row.exception?.tone === "late");
+    words.push({
+      text: flagged.length === 1 ? `${weekdayDate(flagged[0].work_date)} · ${dayWord(flagged[0])}` : `${flagged.length} ימים לבדיקה`,
+      tone: late ? "late" : "due",
+      title: flagged.map((row) => `${weekdayDate(row.work_date)}: ${dayWord(row)}`).join("\n"),
+    });
+  }
+  if (netOverGross(week.gross, week.net) && !flagged.some((row) => row.exception?.key === "netOverGross")) words.push({ text: "נטו מעל ברוטו", tone: "due", title: NET_OVER_GROSS_TITLE });
+  if (week.onShift) words.push({ text: "במשמרת", tone: "neutral" });
+  return words;
+}
 type StatusFilter = "all" | "flagged" | "on_shift";
 
 const TONE_CELL: Record<string, string> = {
@@ -170,6 +199,23 @@ export function AttendanceBoard() {
     { key: "share", header: "% נטו", width: 64, numeric: true, value: (week) => netShare(week.gross, week.net), cell: (week) => (netOverGross(week.gross, week.net)
       ? <span className="rounded bg-due-tint px-1 text-due" title={NET_OVER_GROSS_TITLE}><Pct value={netShare(week.gross, week.net)} /></span>
       : <Pct value={netShare(week.gross, week.net)} reason="אין נוכחות רשומה" />), hideBelow: "lg" },
+    // The tinted day cells and % cells say why in words here (§1.9: no colour without a word): "2 ימים לבדיקה",
+    // "נטו מעל ברוטו", "במשמרת". A normal week renders nothing.
+    {
+      key: "why",
+      header: "לבדיקה",
+      width: 170,
+      exportValue: (week) => weekWords(week).map((word) => word.text).join(" · "),
+      cell: (week) => {
+        const words = weekWords(week);
+        if (!words.length) return null;
+        return (
+          <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2">
+            {words.map((word) => <StatusMark key={word.text} text={word.text} tone={word.tone} title={word.title} />)}
+          </span>
+        );
+      },
+    },
   ];
 
   /* ---------- Daily log ---------- */

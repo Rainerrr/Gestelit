@@ -23,10 +23,12 @@ const SCREEN_LABELS: Array<[RegExp, string]> = [
   [/^\/sales\/?$/, "היום"],
 ];
 
-/** "צוות · הצוות": the screen and the scope the questions run in. */
+/** "לקוחות · שלי": the screen and the scope the questions run in ("צוות" alone on the team screen). */
 export function askContextLine(pathname: string | null, scope: string | null | undefined) {
   const screen = SCREEN_LABELS.find(([pattern]) => pattern.test(pathname ?? ""))?.[1] ?? null;
   const scopeLabel = scope === "personal" || scope === "mine" ? "שלי" : scope === "team" ? "הצוות" : null;
+  // On צוות the scope is the screen itself: "צוות", not "צוות · הצוות".
+  if (screen === "צוות" && scope === "team") return screen;
   return [screen, scopeLabel].filter(Boolean).join(" · ");
 }
 

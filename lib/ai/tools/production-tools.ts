@@ -12,6 +12,7 @@ import {
 import { buildOverview, israelDate } from "@/lib/manufacturing/overview";
 import { filterHebrew } from "@/lib/search/hebrew";
 import { sanitizeToolText } from "@/lib/ai/safety";
+import { hm } from "@/lib/format/display";
 import type { ReportWithDetails } from "@/lib/types";
 
 /**
@@ -19,6 +20,8 @@ import type { ReportWithDetails } from "@/lib/types";
  *  - jobs: open jobs with current/next station, x/y, good/target, last report, open malfunction, due state;
  *  - sessions: gross / net / setup / stoppage hours per shift, auto-closed flag, good/scrap;
  *  - floor_reports: malfunctions, general reports and scrap reports with station, reason, open minutes, downtime;
+ *    with `downtime_by_station: true` instead the stoppage hours per station from the closed shifts of the period
+ *    (the /admin/reports "השבתה לפי תחנה" table: session stoppage time, not malfunction reports);
  *  - scrap: good/scrap totals from sessions grouped by station, reason-free (the same numbers as the session pages);
  *  - job_time: gross vs net (production) time per job from the shifts in the period (§6.6, P6).
  * Rows go to the browser as a table (lib/ai/tables/registry.ts); the model sees a summary and a sample.
@@ -28,6 +31,7 @@ export const PRODUCTION_VIEWS = ["jobs", "sessions", "job_time", "floor_reports"
 export type ProductionView = (typeof PRODUCTION_VIEWS)[number];
 const DAY = 86_400_000;
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+const DOWNTIME_VIEW = "downtime_by_station";
 const hours = (seconds: number | null | undefined) => (typeof seconds === "number" && Number.isFinite(seconds) ? Math.round((seconds / 3600) * 100) / 100 : null);
 
 function range(args: Record<string, unknown>, now: Date, defaultDays: number) {
@@ -130,6 +134,25 @@ export function scrapByStation(rows: JobRow[]): JobRow[] {
     .sort((a, b) => b.scrap - a.scrap);
 }
 
+/**
+ * Stoppage (downtime) per station from the period's closed shifts: the same sum as the /admin/reports
+ * "השבתה לפי תחנה" table (sessions.stoppageTimeSeconds), most first. Stations whose shifts never stopped are kept
+ * (0), so the shift count is the period's.
+ */
+export function downtimeByStationRows(sessions: Array<{ stationName: string | null; stoppageTimeSeconds: number | null }>): JobRow[] {
+  const groups = new Map<string, { station_name: string; sessions: number; seconds: number }>();
+  for (const session of sessions) {
+    const key = session.stationName || "—";
+    const group = groups.get(key) ?? { station_name: key, sessions: 0, seconds: 0 };
+    group.sessions += 1;
+    group.seconds += session.stoppageTimeSeconds ?? 0;
+    groups.set(key, group);
+  }
+  return [...groups.values()]
+    .sort((a, b) => b.seconds - a.seconds || a.station_name.localeCompare(b.station_name, "he"))
+    .map((group) => ({ station_name: group.station_name, stoppage_hours: hours(group.seconds), sessions: group.sessions }));
+}
+
 /** Gross vs net per job (§6.6): the shifts of the period summed per job, net share of gross, newest work first. */
 export function jobTimeRows(rows: JobRow[]): JobRow[] {
   const groups = new Map<string, { job_number: string; stations: Set<string>; sessions: number; gross: number; net: number; setup: number; stoppage: number; good: number; scrap: number; last: string }>();
@@ -179,7 +202,8 @@ export async function runProductionTable(args: Record<string, unknown>, options:
     const all = jobRows(buildOverview(await fetchActiveJobsWithProgress({ includeWaiting: true }), today), today);
     let rows = filterHebrew(all, search, (row) => [String(row.job_number ?? ""), String(row.customer_name ?? "")]);
     if (station) rows = filterHebrew(rows, station, (row) => [String(row.current_station ?? "")]);
-    if (args.only_late === true) rows = rows.filter((row) => row.days_late !== null);
+    // The latest first (the floor board's urgency order): a late list reads "3 days, 1 day, 6 days" otherwise.
+    if (args.only_late === true) rows = rows.filter((row) => row.days_late !== null).sort((a, b) => Number(b.days_late ?? 0) - Number(a.days_late ?? 0));
     const selected = rows.slice(0, limit);
     return {
       name,
@@ -202,6 +226,35 @@ export async function runProductionTable(args: Record<string, unknown>, options:
       name,
       data: sanitizeToolText({ view, range: { from: span.from, to: span.to }, rows: output, totalMatching: grouped ? grouped.length : rows.length, truncated: (grouped ?? rows).length > output.length, definitions: { gross_hours: "session wall time", net_hours: "production machine-state time", closed_note: "נסגרה אוטומטית = closed by the system, not by the worker" } }),
       rowCount: output.length,
+      sources: ["sessions", "status_events"],
+      freshness: now.toISOString(),
+    };
+  }
+
+  if (args.downtime_by_station === true) {
+    const sessions = await fetchRecentSessions({ since: span.since, until: span.until, limit: 2000 });
+    const filtered = station ? sessions.filter((session) => filterHebrew([session], station, (item) => [item.stationName ?? ""]).length > 0) : sessions;
+    const rows = downtimeByStationRows(filtered);
+    return {
+      name,
+      // The screen writes durations as h:mm ("5:25"), never decimal hours: hand the model the exact strings to quote.
+      data: sanitizeToolText({
+        // The view name is not a cited source (sources below are the shifts and their statuses).
+        view: DOWNTIME_VIEW,
+        range: { from: span.from, to: span.to },
+        rows,
+        totalMatching: rows.length,
+        truncated: false,
+        closedSessions: filtered.length,
+        total_stoppage_hm: hm(Math.round(filtered.reduce((sum, session) => sum + (session.stoppageTimeSeconds ?? 0), 0) / 60)),
+        stoppage_hm_by_station: Object.fromEntries(rows.map((row) => [String(row.station_name), hm(Math.round(filtered.filter((session) => (session.stationName || "—") === row.station_name).reduce((sum, session) => sum + (session.stoppageTimeSeconds ?? 0), 0) / 60))])),
+        definitions: {
+          stoppage_hours: "time in a stoppage machine state during closed shifts; the table shows it as h:mm",
+          prose_format: "In the answer write every duration as h:mm exactly as total_stoppage_hm / stoppage_hm_by_station give it (e.g. 'סה״כ 5:25 ש׳'), never as decimal hours like 5.41",
+          source: "the same sum as the 'השבתה לפי תחנה' table on /admin/reports; malfunction reports are not needed",
+        },
+      }),
+      rowCount: rows.length,
       sources: ["sessions", "status_events"],
       freshness: now.toISOString(),
     };
@@ -240,6 +293,7 @@ export const productionTableTool: AiToolExtension = {
       "sessions = shifts in the period with gross/net/setup/stoppage hours, good/scrap and the auto-closed flag (search = job number or worker);",
       "job_time = gross vs net (production) hours PER JOB over the shifts in the period, with setup, stoppage, net share and good/scrap (use it for ברוטו מול נטו לפי עבודה);",
       "floor_reports = malfunctions, general and scrap reports with station, reason, status, open minutes and downtime minutes (report_type malfunction|general|scrap);",
+      "floor_reports with downtime_by_station=true = DOWNTIME (stoppage hours) PER STATION from the closed shifts of the period, the same numbers as the 'השבתה לפי תחנה' table on the floor-reports screen (use it for זמן השבתה לפי תחנה, even when no malfunction was reported);",
       "scrap = good/scrap totals per station from sessions (the same numbers as the session pages).",
       "Dates YYYY-MM-DD; default last 30 days. The user sees the rows; describe the conclusion, never list rows.",
     ].join(" "),
@@ -253,6 +307,7 @@ export const productionTableTool: AiToolExtension = {
         station: { type: "string", description: "Station name" },
         report_type: { type: "string", enum: ["malfunction", "general", "scrap"] },
         only_late: { type: "boolean" },
+        downtime_by_station: { type: "boolean", description: "With view floor_reports: stoppage hours per station from closed shifts instead of report rows" },
         limit: { type: "integer", minimum: 1, maximum: 500 },
       },
       required: ["view"],

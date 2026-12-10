@@ -272,7 +272,7 @@ export async function downloadTeamExport(period: TeamPeriod) {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download = filename ?? `gestelit-team-${new Date().toISOString().slice(0, 10)}.xlsx`;
+  anchor.download = filename ?? "פעילות הצוות.xlsx";
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();

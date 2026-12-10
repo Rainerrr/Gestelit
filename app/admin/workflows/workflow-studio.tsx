@@ -34,7 +34,7 @@ import {
   fetchPipelinePresetsAdminApi,
   fetchAvailableStationsForPresetAdminApi,
 } from "@/lib/api/admin-management";
-import type { PipelinePresetWithSteps, Station } from "@/lib/types";
+import type { LiveJobProgress, PipelinePresetWithSteps, Station } from "@/lib/types";
 import { int } from "@/lib/format/display";
 import { xlsxFilename } from "@/lib/export/xlsx-filename";
 import { filterHebrew } from "@/lib/search/hebrew";
@@ -64,6 +64,32 @@ const useIsWide = () => useSyncExternalStore(subscribeWide, () => window.matchMe
 
 const orderedSteps = (preset: PipelinePresetWithSteps) => [...preset.steps].sort((a, b) => a.position - b.position);
 
+/**
+ * Open jobs per route (spec §5.8 "used by"): read from the floor overview (GET, the same feed as עבודות), counting
+ * each open job once per route its items were built from. null = not loaded (the column shows "—").
+ */
+async function fetchRouteUsage(): Promise<Map<string, Set<string>> | null> {
+  try {
+    const response = await fetch("/api/admin/dashboard/overview", { credentials: "include", cache: "no-store" });
+    if (!response.ok) return null;
+    const payload = (await response.json()) as { jobs?: LiveJobProgress[] };
+    const usage = new Map<string, Set<string>>();
+    for (const progress of payload.jobs ?? []) {
+      if (progress.job.is_test) continue;
+      for (const assignment of progress.jobItems ?? []) {
+        const presetId = assignment.jobItem?.pipeline_preset_id;
+        if (!presetId) continue;
+        const jobs = usage.get(presetId) ?? new Set<string>();
+        jobs.add(progress.job.job_number ?? progress.job.id);
+        usage.set(presetId, jobs);
+      }
+    }
+    return usage;
+  } catch {
+    return null;
+  }
+}
+
 export const WorkflowStudio = ({ binaId }: { binaId?: string }) => {
   const router = useRouter();
   const { hasAccess } = useAdminGuard();
@@ -81,6 +107,7 @@ export const WorkflowStudio = ({ binaId }: { binaId?: string }) => {
   const [sourceError, setSourceError] = useState(false);
   const [presets, setPresets] = useState<PipelinePresetWithSteps[]>([]);
   const [catalog, setCatalog] = useState<Station[]>([]);
+  const [usage, setUsage] = useState<Map<string, Set<string>> | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState(false);
@@ -106,9 +133,10 @@ export const WorkflowStudio = ({ binaId }: { binaId?: string }) => {
     setLoading(true);
     setLoadError(false);
     try {
-      const [p, s] = await Promise.all([fetchPipelinePresetsAdminApi(), fetchAvailableStationsForPresetAdminApi()]);
+      const [p, s, u] = await Promise.all([fetchPipelinePresetsAdminApi(), fetchAvailableStationsForPresetAdminApi(), fetchRouteUsage()]);
       setPresets([...p.presets].sort((a, b) => a.name.localeCompare(b.name, "he")));
       setCatalog(s.stations);
+      setUsage(u);
     } catch {
       setLoadError(true);
     } finally {
@@ -253,6 +281,9 @@ export const WorkflowStudio = ({ binaId }: { binaId?: string }) => {
     [presets, q],
   );
 
+  const usedBy = (row: PipelinePresetWithSteps) => (usage ? usage.get(row.id) ?? new Set<string>() : null);
+  const selectedUsage = selectedId && usage ? [...(usage.get(selectedId) ?? [])].sort() : null;
+
   const columns: DataColumn<PipelinePresetWithSteps>[] = [
     {
       key: "name",
@@ -263,6 +294,18 @@ export const WorkflowStudio = ({ binaId }: { binaId?: string }) => {
     },
     { key: "route", header: "תחנות במסלול", noExport: false, hideBelow: "xl", width: 0, cell: () => null, exportValue: (row) => orderedSteps(row).map((s) => s.station?.name).filter(Boolean).join(" ← ") },
     { key: "stations", header: "תחנות", numeric: true, width: 64, value: (row) => row.steps.length, cell: (row) => <Num value={row.steps.length} />, exportType: "integer" },
+    {
+      key: "jobs",
+      header: <span title="עבודות פתוחות שהמסלול שלהן נבנה מהתבנית הזו">עבודות</span>,
+      numeric: true,
+      width: 72,
+      value: (row) => usedBy(row)?.size ?? null,
+      // 0 open jobs is a real answer (safe to edit), shown as "—" like every other zero in the portal.
+      cell: (row) => (usedBy(row)?.size ? <Num value={usedBy(row)!.size} /> : null),
+      exportLabel: "עבודות פתוחות",
+      exportType: "integer",
+      exportValue: (row) => (usage ? usedBy(row)?.size ?? 0 : null),
+    },
     {
       key: "approvals",
       header: "אישורים",
@@ -282,7 +325,7 @@ export const WorkflowStudio = ({ binaId }: { binaId?: string }) => {
       cell: (row) => <RowMenu items={[{ label: "עריכה", onSelect: () => choose(row) }, { label: "מחיקה…", danger: true, onSelect: () => setDeleting(row) }]} />,
     },
   ];
-  // The 280px library shows name · stations · ⋯; the route text and approvals stay in the Excel.
+  // The 344px library shows name · stations · open jobs · ⋯; the route text and approvals stay in the Excel.
   const tableColumns = columns.filter((column) => column.key !== "route" && column.key !== "approvals");
 
   if (hasAccess === false) return null;
@@ -317,7 +360,7 @@ export const WorkflowStudio = ({ binaId }: { binaId?: string }) => {
           <div className="min-w-0">
             <div className="flex items-baseline justify-between gap-3 text-[15px]">
               <span className="min-w-0 truncate">{row.name}</span>
-              <span className="num shrink-0 text-[13px] text-muted-foreground">{int(row.steps.length)} תחנות</span>
+              <span className="num shrink-0 text-[13px] text-muted-foreground">{int(row.steps.length)} תחנות{usedBy(row)?.size ? ` · ${int(usedBy(row)!.size)} עבודות` : ""}</span>
             </div>
             <div className="mt-0.5 truncate text-[13px] text-muted-foreground">{orderedSteps(row).map((s) => s.station?.name).filter(Boolean).join(" ← ")}</div>
           </div>
@@ -329,9 +372,18 @@ export const WorkflowStudio = ({ binaId }: { binaId?: string }) => {
   const editor = (
     <section aria-label="עריכת מסלול" className="min-w-0 space-y-4">
       <div className="flex min-h-9 flex-wrap items-center justify-between gap-3 border-b pb-2">
-        <h2 className="text-[15px] font-semibold">{selectedId ? "עריכת מסלול" : "מסלול חדש"}</h2>
+        {/* One hint under the editor (the editor's own drag hint); the scope note moves to the title tooltip. */}
+        <h2 className="text-[15px] font-semibold" title="המסלול משמש עבודות חדשות. שינוי בו לא משנה מסלולים של עבודות שכבר שוחררו.">
+          {selectedId ? "עריכת מסלול" : "מסלול חדש"} <span aria-hidden className="text-[12px] font-normal text-ink-3">ⓘ</span>
+        </h2>
         <div className="flex items-center gap-3">
           <span className="text-[12px] text-muted-foreground" role="status">{saving ? "שומר…" : dirty ? "שינויים שלא נשמרו" : ""}</span>
+          {/* The impact before editing: which open jobs were built from this route (their own routes stay as they are). */}
+          {selectedUsage?.length ? (
+            <span className="text-[12px] text-muted-foreground" title={`עבודות פתוחות מהמסלול: ${selectedUsage.join(", ")}. שינוי כאן לא משנה אותן, רק עבודות חדשות.`}>
+              משמש <span className="num">{int(selectedUsage.length)}</span> עבודות פתוחות
+            </span>
+          ) : null}
           {selectedId ? <RowMenu items={[{ label: "מחיקת המסלול…", danger: true, onSelect: () => { const p = presets.find((x) => x.id === selectedId); if (p) setDeleting(p); } }]} /> : null}
           <Button type="button" variant={dirty ? "default" : "outline"} size="sm" onClick={() => void handleSave()} disabled={saving || loading || !dirty || !name.trim() || !steps.length}>
             שמירה
@@ -360,8 +412,10 @@ export const WorkflowStudio = ({ binaId }: { binaId?: string }) => {
             showPresetLoader={false}
             disabled={saving}
             aiContext={name}
+            // Phone: the chain stacks one station per row (numbered 1, 2, 3), so the "←" between stations would float
+            // at the row end pointing at nothing; it is hidden there and the numbers carry the order.
+            className="max-sm:[&_li>span[aria-hidden=true]:last-child]:hidden"
           />
-          <p className="text-[12px] text-ink-3">המסלול משמש עבודות חדשות. שינוי בו לא משנה מסלולים של עבודות שכבר שוחררו.</p>
         </>
       )}
     </section>
@@ -419,7 +473,7 @@ export const WorkflowStudio = ({ binaId }: { binaId?: string }) => {
         />
       ) : null}
 
-      <div className="grid min-w-0 gap-6 xl:grid-cols-[280px_minmax(0,1fr)]">
+      <div className="grid min-w-0 gap-6 xl:grid-cols-[344px_minmax(0,1fr)]">
         {showLibrary ? <div className="min-w-0">{library}</div> : null}
         {showEditor ? editor : null}
       </div>

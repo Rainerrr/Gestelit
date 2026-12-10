@@ -15,7 +15,7 @@ import { tokens } from "@/components/kit/tokens";
 
 /**
  * יומן מכירות filters (admin spec §5.22, restyled to the kit): one 44px toolbar row, start → end: search · איש מכירות ·
- * סוג · מצב · תקופה (select + "טווח" calendar chip) · "סינון (n)" (לקוח, מנהל לקוח, קבוצה, ללא קשר) · "מרענן…".
+ * תקופה (select + "טווח" calendar chip) · "סינון (n)" (מצב, סוג, לקוח, מנהל לקוח, קבוצה, ללא קשר) · "מרענן…".
  * On phone the selects and the period move into the "סינון" sheet, so only search + סינון stay above the list.
  * Every value lives in the URL (R13, owned by the dashboard); this module renders and labels them.
  */
@@ -133,26 +133,38 @@ export type SalesLogFiltersProps = {
   clients: string[];
   groups: string[];
   refreshing?: boolean;
+  /** false = the page renders <SalesLogActiveChips> itself (the toolbar shares the tab row). */
+  showChips?: boolean;
+  className?: string;
 };
 
-export function SalesLogFilters({
-  value, advanced, search, onSearch, onChange, onAdvancedChange, onClearAll, salespeople, clients, groups, refreshing,
-}: SalesLogFiltersProps) {
-  const [moreOpen, setMoreOpen] = useState(false);
-  const isDesktop = useIsDesktop();
-  // סוג פעילות lives in the sheet (the toolbar keeps search · איש מכירות · מצב · תקופה on one row at 1093).
-  const moreCount = [value.client, value.eventType, advanced.owner, advanced.group, advanced.dormancy].filter(Boolean).length;
-
+/** The active-filter chips under the toolbar (everything but the period, which the toolbar shows). */
+export function SalesLogActiveChips({ value, advanced, onChange, onAdvancedChange, onClearAll }: Pick<SalesLogFiltersProps, "value" | "advanced" | "onChange" | "onAdvancedChange" | "onClearAll">) {
   const chips: ActiveChip[] = getAppliedFilterChips(value)
     .filter((chip) => chip.key !== "period")
-    .map((chip) => ({ ...chip, label: chip.key === "client" ? `לקוח: ${chip.label}` : chip.label, onRemove: () => onChange({ [chip.key]: "" }) }));
+    .map((chip) => ({
+      ...chip,
+      label: chip.key === "client" ? `לקוח: ${chip.label}` : chip.key === "status" ? `מצב: ${chip.label}` : chip.label,
+      onRemove: () => onChange({ [chip.key]: "" }),
+    }));
   if (advanced.owner) chips.push({ key: "owner", label: `מנהל לקוח: ${advanced.owner}`, onRemove: () => onAdvancedChange({ owner: "" }) });
   if (advanced.group) chips.push({ key: "group", label: `קבוצה: ${advanced.group}`, onRemove: () => onAdvancedChange({ group: "" }) });
   if (advanced.dormancy) chips.push({ key: "dormancy", label: DORMANCY_LABELS[advanced.dormancy], onRemove: () => onAdvancedChange({ dormancy: "" }) });
+  return <ActiveFilterChips chips={chips} onClearAll={onClearAll} />;
+}
+
+export function SalesLogFilters({
+  value, advanced, search, onSearch, onChange, onAdvancedChange, onClearAll, salespeople, clients, groups, refreshing, showChips = true, className,
+}: SalesLogFiltersProps) {
+  const [moreOpen, setMoreOpen] = useState(false);
+  const isDesktop = useIsDesktop();
+  // מצב and סוג פעילות live in the sheet: the toolbar keeps search · איש מכירות · תקופה · טווח · סינון, short enough
+  // to share the tab row at 1093 (R11). An active status still shows as a chip under the toolbar.
+  const moreCount = [value.client, value.eventType, value.status, advanced.owner, advanced.group, advanced.dormancy].filter(Boolean).length;
 
   const people = salespeople.map((person) => ({ value: person, label: person }));
   // Phone: the selects live in the sheet, so they count towards "סינון (n)" there.
-  const phoneMoreCount = moreCount + [value.salesperson, value.status].filter(Boolean).length + (value.period !== DEFAULT_SALES_DASHBOARD_FILTERS.period ? 1 : 0);
+  const phoneMoreCount = moreCount + (value.salesperson ? 1 : 0) + (value.period !== DEFAULT_SALES_DASHBOARD_FILTERS.period ? 1 : 0);
   const typeSelect = <NativeSelect label="סוג פעילות" value={value.eventType} onChange={(eventType) => onChange({ eventType })} options={EVENT_TYPE_OPTIONS} emptyLabel="כל הסוגים" className={toolbarItem} />;
 
   const periodSelect = (
@@ -178,24 +190,22 @@ export function SalesLogFilters({
       onChange={(change) => onChange({ period: change.period, dateFrom: change.from ?? "", dateTo: change.to ?? "" })}
     />
   );
-  const selects = (
-    <>
-      <NativeSelect label="איש מכירות" value={value.salesperson} onChange={(salesperson) => onChange({ salesperson })} options={people} emptyLabel="כל אנשי המכירות" className={toolbarItem} />
-      <NativeSelect
-        label="מצב"
-        value={value.status}
-        onChange={(status) => onChange({ status })}
-        options={Object.entries(STATUS_LABELS).map(([key, label]) => ({ value: key, label }))}
-        emptyLabel="כל המצבים"
-        className={toolbarItem}
-      />
-    </>
+  const repSelect = <NativeSelect label="איש מכירות" value={value.salesperson} onChange={(salesperson) => onChange({ salesperson })} options={people} emptyLabel="כל אנשי המכירות" className={toolbarItem} />;
+  const statusSelect = (
+    <NativeSelect
+      label="מצב"
+      value={value.status}
+      onChange={(status) => onChange({ status })}
+      options={Object.entries(STATUS_LABELS).map(([key, label]) => ({ value: key, label }))}
+      emptyLabel="כל המצבים"
+      className={toolbarItem}
+    />
   );
 
   return (
-    <div className="space-y-2">
+    <div className={cn("space-y-2", className)}>
       <div className="flex flex-wrap items-center gap-2 lg:min-h-9">
-        <label className="relative min-w-0 flex-1 basis-56 lg:max-w-[260px]">
+        <label className="relative min-w-0 flex-1 basis-48 lg:max-w-[220px]">
           <span className="sr-only">חיפוש בתוכן הדיווחים</span>
           <Search className="pointer-events-none absolute start-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-3" aria-hidden />
           <input
@@ -212,7 +222,7 @@ export function SalesLogFilters({
           ) : null}
         </label>
         <div className="contents max-lg:hidden">
-          {selects}
+          {repSelect}
           {periodSelect}
           {rangeChip}
         </div>
@@ -229,13 +239,17 @@ export function SalesLogFilters({
           {/* Phone: the toolbar selects and the period live here (desktop shows them in the toolbar row). */}
           <div className="space-y-4 lg:hidden">
             <div className="space-y-1.5">
-              <span aria-hidden className="block text-[13px] text-muted-foreground">איש מכירות ומצב</span>
-              <div className="space-y-2">{selects}</div>
+              <span aria-hidden className="block text-[13px] text-muted-foreground">איש מכירות</span>
+              {repSelect}
             </div>
             <div className="space-y-1.5">
               <span aria-hidden className="block text-[13px] text-muted-foreground">תקופה</span>
               <div className="flex items-center gap-2"><div className="min-w-0 flex-1">{periodSelect}</div>{rangeChip}</div>
             </div>
+          </div>
+          <div className="space-y-1.5">
+            <span aria-hidden className="block text-[13px] text-muted-foreground">מצב</span>
+            {statusSelect}
           </div>
           <div className="space-y-1.5">
             <span aria-hidden className="block text-[13px] text-muted-foreground">סוג פעילות</span>
@@ -268,7 +282,7 @@ export function SalesLogFilters({
         </FilterSheet>
         {refreshing ? <RefreshingHint /> : null}
       </div>
-      <ActiveFilterChips chips={chips} onClearAll={onClearAll} />
+      {showChips ? <SalesLogActiveChips value={value} advanced={advanced} onChange={onChange} onAdvancedChange={onAdvancedChange} onClearAll={onClearAll} /> : null}
     </div>
   );
 }
