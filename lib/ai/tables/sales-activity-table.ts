@@ -2,6 +2,10 @@ import type { XlsxColumn, XlsxSheet } from "@/lib/export/xlsx";
 import { validateSalesAnalyticsPlan, type SalesAnalyticsPlan } from "@/lib/ai/query/plan";
 import { runSalesAnalyticsQuery, type SalesQueryResult } from "@/lib/ai/query/sales-execute";
 import { AI_TABLE_PREVIEW_ROWS, type AiTableArtifact, type AiTableCell, type AiTableColumn } from "@/lib/ai/tables/types";
+import { fetchSalesTeamSummary, type SalesTeamRepSummary } from "@/lib/data/sales-team-summary";
+import { resolveSalesActivityPeriod } from "@/lib/sales/activity-period";
+import { addDays, israelDate } from "@/lib/sales/dates";
+import { date as displayDate } from "@/lib/format/display";
 
 /**
  * Sales activity table (A5): when the sales chat lists recorded activity rows
@@ -10,7 +14,85 @@ import { AI_TABLE_PREVIEW_ROWS, type AiTableArtifact, type AiTableCell, type AiT
  * and the scope the user holds NOW (a demoted manager falls back to personal).
  */
 export const SALES_TABLE_ROW_LIMIT = 200; // the RPC's own maximum
-export type SalesActivityTableSpec = { v: 1; plan: SalesAnalyticsPlan; scope: "personal" | "team" };
+/**
+ * v1 = a validated plan (a row listing, or a grouped count); v2 = the team board per rep for a period (§6.10, A4:
+ * the same rows and columns as /sales/team, so the file replaces the board export and its totals equal the board's).
+ */
+export type SalesActivityTableSpec =
+  | { v: 1; plan: SalesAnalyticsPlan; scope: "personal" | "team" }
+  | { v: 2; board: { from: string; to: string }; scope: "team" };
+
+/* ---------- Team board per rep (§6.10) ---------- */
+
+/** "ב-30 הימים האחרונים" / "חודש" = the board's month: the last 30 Israel days, today included. */
+export function lastDays(days: number, now: Date = new Date()) {
+  const to = israelDate(now);
+  return { from: addDays(to, -(days - 1)), to };
+}
+
+export type SalesBoardRow = Record<string, string | number | null>;
+
+/** One board row (the same fields as the /sales/team rep row): counts, outcomes, win %, ILS invoiced, overdue. */
+export function boardRow(rep: SalesTeamRepSummary): SalesBoardRow {
+  const won = rep.by_outcome?.won ?? 0;
+  const lost = rep.by_outcome?.lost ?? 0;
+  const ils = (rep.invoiced ?? []).find((item) => !item.currency || /^(ILS|NIS)$/i.test(item.currency) || item.currency === "UNKNOWN");
+  return {
+    salesperson: rep.name,
+    activities: rep.activities,
+    call: rep.by_type?.call ?? 0,
+    meeting: rep.by_type?.meeting ?? 0,
+    email: rep.by_type?.email ?? 0,
+    meeting_set: rep.by_outcome?.meeting_set ?? 0,
+    quote_sent: rep.by_outcome?.quote_sent ?? 0,
+    won,
+    lost,
+    win_rate: won + lost > 0 ? Math.round((won / (won + lost)) * 1000) / 1000 : null,
+    invoiced_amount: rep.invoiced === null ? null : ils?.total_amount ?? 0,
+    invoice_count: rep.invoiced === null ? null : ils?.invoice_count ?? 0,
+    overdue: rep.overdue_follow_ups ?? 0,
+  };
+}
+
+/**
+ * The team board for a period, per rep. The caller must hold the team view: the admin tool (portal admin) and the
+ * sales chat / download only with sales_team_view. fetchSalesTeamSummary re-checks it for the owner counts.
+ */
+export async function fetchSalesBoardRows(viewerId: string, range: { from: string; to: string }) {
+  const period = resolveSalesActivityPeriod({ period: "custom", dateFrom: range.from, dateTo: range.to })!;
+  const summary = await fetchSalesTeamSummary(viewerId, period);
+  const rows = summary.reps.map(boardRow);
+  return { rows, total: summary.totals.activities, complete: summary.complete, range: { from: period.fromDate, to: period.toDate } };
+}
+
+const BOARD_COLUMNS: AiTableColumn[] = [
+  { key: "salesperson", label: "נציג" },
+  { key: "activities", label: "פעילויות", type: "integer", sum: true },
+  { key: "call", label: "שיחות", type: "integer", sum: true },
+  { key: "meeting", label: "פגישות", type: "integer", sum: true },
+  { key: "email", label: "מיילים", type: "integer", sum: true },
+  { key: "meeting_set", label: "פגישות שנקבעו", type: "integer", sum: true },
+  { key: "quote_sent", label: "הצעות", type: "integer", sum: true },
+  { key: "won", label: "נסגרו", type: "integer", sum: true },
+  { key: "lost", label: "לא נסגרו", type: "integer", sum: true },
+  { key: "win_rate", label: "אחוז זכייה", type: "percent" },
+  { key: "invoiced_amount", label: "חשבוניות (₪)", type: "money", sum: true },
+  { key: "invoice_count", label: "מס׳ חשבוניות", type: "integer", sum: true },
+  { key: "overdue", label: "חזרות באיחור", type: "integer", sum: true },
+];
+
+/** A grouped team plan per salesperson over a date range only (no other filter): the board answers it. */
+export function boardRangeFromPlan(plan: unknown, scope: "personal" | "team", now: Date = new Date()): { from: string; to: string } | null {
+  if (scope !== "team" || !plan || typeof plan !== "object") return null;
+  const value = plan as Partial<SalesAnalyticsPlan>;
+  if (value.dataset !== "sales_activity" || !value.measures || !Array.isArray(value.groupBy) || value.groupBy.length !== 1 || value.groupBy[0] !== "salesperson") return null;
+  const filters = value.filters ?? [];
+  if (filters.some((filter) => filter.column !== "event_at")) return null;
+  const day = (filter: { value?: unknown } | undefined) => (typeof filter?.value === "string" && /^\d{4}-\d{2}-\d{2}/.test(filter.value) ? filter.value.slice(0, 10) : null);
+  const from = day(filters.find((filter) => filter.op === "gte" || filter.op === "gt"));
+  const to = day(filters.find((filter) => filter.op === "lte" || filter.op === "lt")) ?? israelDate(now);
+  return from && from <= to ? { from, to } : null;
+}
 
 const LABELS: Record<string, { label: string; type?: "number" | "date"; width?: number }> = {
   event_at: { label: "תאריך", type: "date" },
@@ -38,32 +120,55 @@ const LABELS: Record<string, { label: string; type?: "number" | "date"; width?: 
 const EVENT_LABELS: Record<string, string> = { meeting: "פגישה", call: "שיחה", lead: "ליד", sale: "מכירה", follow_up: "פולואפ", email: "מייל" };
 const STATUS_LABELS: Record<string, string> = { new: "חדש", open: "פתוח", follow_up: "צריך לחזור", won: "נסגר", lost: "לא נסגר", done: "בוצע" };
 
-/** A row listing (columns, no measures/grouping) is the only plan shape that becomes a table. */
+/** A row listing (columns, no measures/grouping) becomes a table. */
 export function isSalesListingPlan(plan: unknown): plan is SalesAnalyticsPlan {
   if (!plan || typeof plan !== "object") return false;
   const value = plan as Partial<SalesAnalyticsPlan>;
   return value.dataset === "sales_activity" && Array.isArray(value.columns) && value.columns.length > 0 && !value.measures && !value.groupBy;
 }
 
-export function buildSalesActivitySpec(plan: unknown, scope: "personal" | "team"): SalesActivityTableSpec | null {
-  if (!isSalesListingPlan(plan)) return null;
+/** A grouped count ("per salesperson", "per customer", "per type"): also a table (rows = groups, a count column). */
+export function isSalesGroupedPlan(plan: unknown): plan is SalesAnalyticsPlan {
+  if (!plan || typeof plan !== "object") return false;
+  const value = plan as Partial<SalesAnalyticsPlan>;
+  return value.dataset === "sales_activity" && Array.isArray(value.groupBy) && value.groupBy.length > 0 && Array.isArray(value.measures) && value.measures.length > 0 && !value.columns;
+}
+
+export type SalesPlanTableSpec = Extract<SalesActivityTableSpec, { v: 1 }>;
+
+export function buildSalesActivitySpec(plan: unknown, scope: "personal" | "team"): SalesPlanTableSpec | null {
+  if (!isSalesListingPlan(plan) && !isSalesGroupedPlan(plan)) return null;
   const validated = validateSalesAnalyticsPlan(plan);
   return { v: 1, plan: { ...validated, limit: SALES_TABLE_ROW_LIMIT }, scope };
 }
 
 export function parseStoredSalesSpec(value: Record<string, unknown>): SalesActivityTableSpec {
-  if (value.v !== 1 || (value.scope !== "personal" && value.scope !== "team") || !isSalesListingPlan(value.plan)) throw new Error("AI_TABLE_SPEC_INVALID");
+  if (value.v === 2) {
+    const board = value.board as { from?: unknown; to?: unknown } | null;
+    const iso = /^\d{4}-\d{2}-\d{2}$/;
+    if (value.scope !== "team" || !board || typeof board.from !== "string" || typeof board.to !== "string" || !iso.test(board.from) || !iso.test(board.to) || board.from > board.to) throw new Error("AI_TABLE_SPEC_INVALID");
+    return { v: 2, board: { from: board.from, to: board.to }, scope: "team" };
+  }
+  if (value.v !== 1 || (value.scope !== "personal" && value.scope !== "team") || !(isSalesListingPlan(value.plan) || isSalesGroupedPlan(value.plan))) throw new Error("AI_TABLE_SPEC_INVALID");
   return { v: 1, plan: { ...validateSalesAnalyticsPlan(value.plan), limit: SALES_TABLE_ROW_LIMIT }, scope: value.scope };
 }
 
 export type SalesActivityTableResult = { spec: SalesActivityTableSpec; scope: "personal" | "team"; rows: Array<Record<string, unknown>>; truncated: boolean };
 
-/** Re-runs the spec for this viewer. Team scope only while the viewer still holds team access. */
+/**
+ * Re-runs the spec for this viewer. Team scope only while the viewer still holds team access; a board spec (team
+ * only) is refused without it (AI_TABLE_FORBIDDEN), never downgraded to another person's numbers.
+ */
 export async function runSalesActivityTable(
   spec: SalesActivityTableSpec,
   viewer: { id: string; canViewTeam: boolean },
   signal?: AbortSignal,
 ): Promise<SalesActivityTableResult> {
+  if (spec.v === 2) {
+    if (!viewer.canViewTeam) throw new Error("AI_TABLE_FORBIDDEN");
+    const board = await fetchSalesBoardRows(viewer.id, spec.board);
+    return { spec, scope: "team", rows: board.rows, truncated: !board.complete };
+  }
   const scope = spec.scope === "team" && viewer.canViewTeam ? "team" : "personal";
   const result = await runSalesAnalyticsQuery(spec.plan, { id: viewer.id, scope }, signal);
   return fromQueryResult(spec, scope, result);
@@ -75,8 +180,23 @@ export function fromQueryResult(spec: SalesActivityTableSpec, scope: "personal" 
 }
 
 export function salesActivityColumns(spec: SalesActivityTableSpec): AiTableColumn[] {
-  return (spec.plan.columns ?? []).map((key) => {
-    const config = LABELS[key] ?? { label: key };
+  if (spec.v === 2) return BOARD_COLUMNS;
+  const ops: Record<string, string> = { count: "פעילויות", sum: "סה״כ", avg: "ממוצע", min: "מינימום", max: "מקסימום" };
+  // A field without a Hebrew label is not shown (never an English header).
+  const known = (key: string) => Boolean(LABELS[key]);
+  if (spec.plan.measures?.length) {
+    return [
+      ...(spec.plan.groupBy ?? []).filter(known).map((key) => ({ key, label: key === "salesperson" ? "נציג" : LABELS[key].label })),
+      ...spec.plan.measures.map((measure, index) => ({
+        key: `m${index}`,
+        label: measure.column && LABELS[measure.column] ? `${ops[measure.op] ?? ""} ${LABELS[measure.column].label}`.trim() : ops[measure.op] ?? "מספר",
+        type: measure.op === "count" ? ("integer" as const) : ("decimal" as const),
+        ...(measure.op === "count" || measure.op === "sum" ? { sum: true } : {}),
+      })),
+    ];
+  }
+  return (spec.plan.columns ?? []).filter(known).map((key) => {
+    const config = LABELS[key];
     return { key, label: config.label, ...(config.type ? { type: config.type } : {}) };
   });
 }
@@ -91,8 +211,18 @@ function cell(key: string, value: unknown): AiTableCell {
 }
 
 function tableRows(result: SalesActivityTableResult) {
-  const keys = result.spec.plan.columns ?? [];
+  const keys = salesActivityColumns(result.spec).map((column) => column.key);
   return result.rows.map((row) => Object.fromEntries(keys.map((key) => [key, cell(key, row[key])])));
+}
+
+/** Totals over all rows for the sum columns (the board's סה״כ row). */
+function tableTotals(columns: AiTableColumn[], rows: Array<Record<string, AiTableCell>>) {
+  const totals: Record<string, AiTableCell> = {};
+  for (const column of columns) {
+    if (!column.sum) continue;
+    totals[column.key] = Math.round(rows.reduce((sum, row) => sum + (typeof row[column.key] === "number" ? (row[column.key] as number) : 0), 0) * 100) / 100;
+  }
+  return Object.keys(totals).length ? totals : null;
 }
 
 function describeFilters(plan: SalesAnalyticsPlan) {
@@ -105,29 +235,48 @@ function describeFilters(plan: SalesAnalyticsPlan) {
 }
 
 export function salesActivitySheets(result: SalesActivityTableResult): XlsxSheet[] {
+  if (result.spec.v === 2) {
+    const { from, to } = result.spec.board;
+    return [{
+      // §3.7: row 1 is the header (no note row); the period is in the sheet name and the filename.
+      name: `לפי נציג ${displayDate(from)}–${displayDate(to)}`.slice(0, 31),
+      columns: BOARD_COLUMNS.map((column): XlsxColumn => ({ key: column.key, label: column.label, ...(column.type ? { type: column.type } : {}), ...(column.sum ? { sum: true } : {}) })),
+      rows: tableRows(result),
+    }];
+  }
   const filters = describeFilters(result.spec.plan);
+  const grouped = Boolean(result.spec.plan.measures?.length);
   return [{
-    name: "פעילויות",
+    name: grouped ? "סיכום פעילויות" : "פעילויות",
     note: [
       `פעילויות מכירה שנרשמו בגסטליט (${result.scope === "team" ? "כל הצוות לפי ההרשאה" : "הפעילויות שלך"}).`,
       filters ? `סינון: ${filters}.` : "",
       "היסטוריית קשר מ-BINA אינה מחוברת; היעדר רישום אינו הוכחה שלא היה קשר.",
       result.truncated ? `הרשימה מוגבלת ל-${SALES_TABLE_ROW_LIMIT} שורות; צמצמו לקוח או תקופה לקבלת הכול.` : "",
     ].filter(Boolean).join(" "),
-    columns: salesActivityColumns(result.spec).map((column): XlsxColumn => ({ key: column.key, label: column.label, ...(column.type ? { type: column.type } : {}), ...(LABELS[column.key]?.width ? { width: LABELS[column.key].width } : {}) })),
+    columns: salesActivityColumns(result.spec).map((column): XlsxColumn => ({ key: column.key, label: column.label, ...(column.type ? { type: column.type } : {}), ...(column.sum ? { sum: true } : {}), ...(LABELS[column.key]?.width ? { width: LABELS[column.key].width } : {}) })),
     rows: tableRows(result),
   }];
 }
 
 export function salesActivityArtifact(result: SalesActivityTableResult, saved: { id: string; expiresAt?: string }, downloadBase = "/api/sales/ai/tables"): AiTableArtifact {
   const rows = tableRows(result);
-  const customer = (result.spec.plan.filters ?? []).find((filter) => filter.column === "customer_name" && filter.op !== "is_null")?.value;
+  const columns = salesActivityColumns(result.spec);
+  const spec = result.spec;
+  const title = spec.v === 2
+    ? `פעילות לפי נציג · ${displayDate(spec.board.from)}–${displayDate(spec.board.to)}`
+    : (() => {
+        const customer = (spec.plan.filters ?? []).find((filter) => filter.column === "customer_name" && filter.op !== "is_null")?.value;
+        return `${spec.plan.measures?.length ? "סיכום פעילויות" : "פעילויות שנרשמו"}${customer ? ` · ${String(customer).slice(0, 60)}` : ""}`;
+      })();
   return {
     id: saved.id,
-    title: `פעילויות שנרשמו${customer ? ` · ${String(customer).slice(0, 60)}` : ""}`,
-    columns: salesActivityColumns(result.spec),
+    kind: "sales_activity",
+    title,
+    columns,
     previewRows: rows.slice(0, AI_TABLE_PREVIEW_ROWS),
     totalRows: rows.length,
+    totals: tableTotals(columns, rows),
     truncated: result.truncated,
     ...(result.truncated ? { note: `מוצגות עד ${SALES_TABLE_ROW_LIMIT} שורות.` } : {}),
     downloadUrl: `${downloadBase}/${saved.id}?format=xlsx`,

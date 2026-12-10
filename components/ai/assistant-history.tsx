@@ -6,11 +6,12 @@ import { relative } from "@/lib/format/display";
 import { tokens } from "@/components/kit/tokens";
 import { EmptyLine, InlineError, SkeletonRows } from "@/components/kit/data/states";
 import { loadHistory, type HistoryRow } from "@/components/ai/assistant-transport";
+import { NAV_ITEMS, PAGE_ENTRIES } from "@/lib/nav/app-nav";
 
 /**
  * ✦ dock › היסטוריה (admin spec §4.9): a search field, the chips עם טבלה · השבוע · במסך הזה, and rows
- * "{label} · {screen} · {relative date} · ⤓" (⤓ marks a conversation that built a table; its file downloads from the
- * conversation, and links no longer expire). Empty "שיחה חדשה" rows are hidden; there is no 8-thread local cap:
+ * "{label} · מסך {screen} · {relative date} · טבלה" ("טבלה" marks a conversation that built a table; its file
+ * downloads from the conversation, and links no longer expire). Empty "שיחה חדשה" rows are hidden; there is no 8-thread local cap:
  * the list is the server's (last 30 conversations of this user and role).
  */
 export type AssistantHistoryProps = {
@@ -28,17 +29,54 @@ const CHIPS: Array<{ id: Chip; label: string }> = [
 ];
 const WEEK_MS = 7 * 86_400_000;
 
+/** Older rows stored a route slug or a retired screen name: map them to today's nav label (never a slug). */
+const LEGACY_SCREEN_LABELS: Record<string, string> = {
+  "sales-daily-log": "יומן מכירות",
+  "ask-table": "שאלו",
+  alerts: "התראות",
+  account: "החשבון שלי",
+  overview: "עבודות",
+  manufacturing: "עבודות",
+  history: "עבודות",
+  session: "משמרת",
+  bina: "שחרור מ-BINA",
+  operations: "רכש",
+  "ניהול עבודות": "עבודות",
+  "סקירת ייצור": "עבודות",
+  "סקירה": "היום",
+};
+
+/** The screen name for a history row: the nav label for a NavKey or old slug, null for an unknown slug. */
+export function historyScreenLabel(screen: string | null | undefined): string | null {
+  const value = screen?.trim();
+  if (!value) return null;
+  const item = NAV_ITEMS.find((entry) => entry.key === value || entry.label === value);
+  if (item) return item.label;
+  if (LEGACY_SCREEN_LABELS[value]) return LEGACY_SCREEN_LABELS[value];
+  const camel = value.replace(/[-_](\w)/g, (_, letter: string) => letter.toUpperCase());
+  const byCamel = NAV_ITEMS.find((entry) => entry.key === camel);
+  if (byCamel) return byCamel.label;
+  if (PAGE_ENTRIES.some((entry) => entry.label === value)) return value;
+  // An unknown English slug is never shown.
+  return /^[a-z0-9_-]+$/i.test(value) ? null : value;
+}
+
+/** Row titles never carry the chip glyphs ("✦ 3 ימי עבודה…", "⤓ …") or a stray trailing "›". */
+const cleanLabel = (label: string) => label.replace(/^[\s✦⤓]+/, "").replace(/\s*›\s*$/, "").trim();
+
 export function filterHistory(rows: HistoryRow[], options: { q: string; chips: Set<Chip>; screen?: string | null; now?: number }) {
   const q = options.q.trim().toLocaleLowerCase("he");
   const now = options.now ?? Date.now();
-  return rows.filter((row) => {
-    if (!row.label || row.label === "שיחה חדשה") return false;
-    if (q && !`${row.label} ${row.screen ?? ""}`.toLocaleLowerCase("he").includes(q)) return false;
-    if (options.chips.has("table") && !row.hasTable) return false;
-    if (options.chips.has("week") && !(row.startedAt && now - Date.parse(row.startedAt) <= WEEK_MS)) return false;
-    if (options.chips.has("screen") && options.screen && row.screen !== options.screen) return false;
-    return true;
-  });
+  return rows
+    .map((row) => ({ ...row, label: row.label ? cleanLabel(row.label) : row.label, screen: historyScreenLabel(row.screen) }))
+    .filter((row) => {
+      if (!row.label || row.label === "שיחה חדשה") return false;
+      if (q && !`${row.label} ${row.screen ?? ""}`.toLocaleLowerCase("he").includes(q)) return false;
+      if (options.chips.has("table") && !row.hasTable) return false;
+      if (options.chips.has("week") && !(row.startedAt && now - Date.parse(row.startedAt) <= WEEK_MS)) return false;
+      if (options.chips.has("screen") && options.screen && row.screen !== options.screen) return false;
+      return true;
+    });
 }
 
 export function AssistantHistory({ onOpen, screen }: AssistantHistoryProps) {
@@ -110,9 +148,11 @@ export function AssistantHistory({ onOpen, screen }: AssistantHistoryProps) {
                 className={cn("flex min-h-11 w-full items-center gap-2 px-4 py-1.5 text-start text-[13px] hover:bg-sunken", tokens.focusRing)}
               >
                 <span className="min-w-0 flex-1 truncate" title={row.label}>{row.label}</span>
-                {row.screen ? <span className="max-w-[7rem] shrink-0 truncate text-[12px] text-muted-foreground">{row.screen}</span> : null}
+                {/* "מסך היום", so the screen never reads as the relative date "היום 01:30" beside it. */}
+                {row.screen ? <span className="max-w-[8rem] shrink-0 truncate text-[12px] text-muted-foreground">מסך {row.screen}</span> : null}
                 {row.startedAt ? <span className="shrink-0 num text-[12px] text-ink-3">{relative(row.startedAt)}</span> : null}
-                {row.hasTable ? <span className="shrink-0 text-[12px] text-ink-2" title="השיחה כוללת טבלה לאקסל" aria-label="כוללת טבלה">⤓</span> : null}
+                {/* A marker, not a download (the file downloads from the opened conversation): a word, never "⤓". */}
+                {row.hasTable ? <span className="shrink-0 rounded border px-1 text-[11px] text-ink-2" title="השיחה כוללת טבלה לאקסל">טבלה</span> : null}
               </button>
             </li>
           ))}

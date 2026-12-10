@@ -1,8 +1,7 @@
 import { createServiceSupabase } from "@/lib/supabase/client";
 import { loadTableExport } from "@/lib/ai/tables/store";
 import { parseGenericSpec, runGenericSpec } from "@/lib/ai/tables/registry";
-import { parseStoredPurchaseSpec, purchaseLineColumns, runPurchaseTable } from "@/lib/ai/tables/purchase-table";
-import { computeTotals, singleCurrency } from "@/lib/ai/tables/columns";
+import { parseStoredPurchaseSpec, purchaseTableView, runPurchaseTable } from "@/lib/ai/tables/purchase-table";
 import { runAiTool } from "@/lib/ai/tools/bina-tools";
 import { canUseAiTool, type PortalRole } from "@/lib/auth/portal-policy";
 import type { AiTableCell, AiTableColumn } from "@/lib/ai/tables/types";
@@ -80,17 +79,11 @@ export async function loadAiTableView(id: string, viewer: { id: string; role: Po
     }
     if (!canUseAiTool(viewer.role, "build_purchase_table")) return { status: "forbidden" };
     const [result, questionLabel] = await Promise.all([runPurchaseTable(parseStoredPurchaseSpec(loaded.spec), signal), questionFor(id, viewer.id)]);
-    const columns = purchaseLineColumns(result.spec);
-    const rows = result.lines.map((line) => Object.fromEntries(result.spec.columns.map((key) => {
-      const value = key === "supplier" ? line.supplier_name ?? line.supplier_code : key === "quantity" ? (line.unit ? line.quantity : null) : (line as unknown as Record<string, AiTableCell>)[key] ?? null;
-      return [key, value ?? (key === "unit" ? "יחידה חסרה" : null)];
-    })));
-    const currency = singleCurrency(result.lines.map((line) => ({ currency: line.currency })));
-    const unit = singleCurrency(result.lines.map((line) => ({ unit: line.unit ?? "יחידה חסרה" })), "unit");
+    // The same table the answer showed: grouped (family × year, per supplier …) when grouped, else the lines.
+    const table = purchaseTableView(result, { id });
     return {
-      status: "ok", id, kind: "purchase_lines", title: `${result.title} · ${result.range.label}`, columns,
-      rows, totals: computeTotals(rows, [...columns, { key: "quantity", label: "כמות", type: "decimal", sum: true }], { currency, unit }),
-      currency: currency === "mixed" ? null : currency, truncated: result.truncated, generatedAt, questionLabel, downloadUrl,
+      status: "ok", id, kind: table.kind, title: table.title, columns: table.columns, rows: table.rows, totals: table.totals,
+      currency: table.currency === "mixed" ? null : table.currency, truncated: result.truncated, generatedAt, questionLabel, downloadUrl,
     };
   } catch (error) {
     if (error instanceof Error && error.message === "AI_TABLE_FORBIDDEN") return { status: "forbidden" };

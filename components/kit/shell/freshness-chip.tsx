@@ -7,7 +7,7 @@ import { freshness, time } from "@/lib/format/display";
 import { tokens } from "@/components/kit/tokens";
 
 /**
- * FreshnessChip (admin spec §1.7 / §5.1): "BINA · 20:52". Amber "BINA מאחר 3 שע׳" after 2h, red after 6h,
+ * FreshnessChip (admin spec §1.7 / §5.1): "BINA · 20:52". Amber "BINA לפני 3 שע׳" after 2h, red after 6h,
  * linking to סנכרון BINA. Reads GET /api/admin/bina/sync-status (summary.latest) every 5 minutes.
  */
 
@@ -42,7 +42,9 @@ export function FreshnessChip({ latest, href, className }: { latest: string | nu
   if (latest === undefined) return null;
   const result = freshness(latest);
   const hours = result.minutes === null ? null : Math.floor(result.minutes / 60);
-  const text = latest === null ? "BINA לא מסונכרן" : result.tone === "neutral" ? `BINA · ${time(latest)}` : `BINA מאחר ${hours} שע׳`;
+  // Stale: "BINA לפני 4 שע׳" (never "מאחר", which reads as "since"); the exact time is in the title.
+  const ago = hours === null ? "" : hours < 48 ? `לפני ${hours} שע׳` : `לפני ${Math.floor(hours / 24)} ימים`;
+  const text = latest === null ? "BINA לא מסונכרן" : result.tone === "neutral" ? `BINA · ${time(latest)}` : `BINA ${ago}`;
   const cls = cn(
     "inline-flex h-8 shrink-0 items-center rounded-md px-2 text-[12px] num",
     result.tone === "late" ? "text-late" : result.tone === "due" ? "text-due" : "text-muted-foreground",

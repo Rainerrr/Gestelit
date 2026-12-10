@@ -34,6 +34,9 @@ export function memoryGroup(kind: MemoryKind): MemoryGroup {
   return "terms";
 }
 
+/** A table preference written on the "עליי" page ("תמיד להוסיף שורת סיכום בטבלאות"): it belongs under העדפות טבלה. */
+const TABLE_PREF = /טבל[הא]|אקסל|excel|עמוד[הות]|שורת סיכום|סה״כ|מיון|לפי ספק|לפי לקוח/i;
+
 /** One item per non-empty body line. Headings ("# …") are skipped; a page title that is not "עליי" prefixes terms. */
 export function flattenMemoryPage(page: { id: string; title: string; kind: MemoryKind; body: string }): FlatMemoryItem[] {
   const group = memoryGroup(page.kind);
@@ -43,7 +46,8 @@ export function flattenMemoryPage(page: { id: string; title: string; kind: Memor
     const match = BULLET.exec(trimmed);
     const text = plain(match ? match[2] : trimmed);
     if (!text) return [];
-    return [{ key: `${page.id}:${line}`, pageId: page.id, pageTitle: page.title, kind: page.kind, group, text, savedOn: match?.[1] ?? null, line }];
+    const lineGroup = group === "about" && TABLE_PREF.test(text) ? "prefs" : group;
+    return [{ key: `${page.id}:${line}`, pageId: page.id, pageTitle: page.title, kind: page.kind, group: lineGroup, text, savedOn: match?.[1] ?? null, line }];
   });
 }
 

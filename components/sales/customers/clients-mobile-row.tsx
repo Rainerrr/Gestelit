@@ -12,7 +12,7 @@ import { toneText, tokens } from "@/components/sales/ui/tokens";
 import { callbackInfo, clientHref, hidesNext, isLockedRow, isStale, lastContactText } from "./clients-columns";
 
 /**
- * Phone row of the customer list (spec §4.6, 64px): name + owner badge on the first line,
+ * Phone row of the customer list (spec §4.6, 64px): name (+ the owner when it is not the viewer) on the first line,
  * "3 ימים · שיחה 3 · חזרה 12.12 · 2 עבודות · 1 באיחור" under it, and a 44px report button at the end.
  * Job counts never show on locked rows; a rep sees no callback on someone else's customer.
  */
@@ -40,14 +40,13 @@ export function ClientsMobileRow({ row, isManager, canWrite, reportHref }: {
       <div className="min-w-0 flex-1 space-y-0.5">
         <div className="flex min-w-0 items-center gap-2">
           <Link href={clientHref(row)} className={cn("min-w-0 truncate text-[15px] font-medium", tokens.focusRing)}>{row.name}</Link>
-          <span className="flex min-w-0 shrink-0 justify-end">
-            {/* No owner: a bare "—" after the name reads like a stray dash, so say it in words (muted). */}
-            {row.is_mine || row.owner_name ? (
-              <OwnerBadge mine={Boolean(row.is_mine)} name={row.owner_name} />
-            ) : (
-              <span className="text-[12px] text-muted-foreground">{NO_OWNER_LABEL}</span>
-            )}
-          </span>
+          {/* Own rows show nothing (ownership is the normal state, no "שלי" pill); someone else's show the owner in
+              muted text; no owner says so in words, never a bare "—". */}
+          {row.is_mine ? null : (
+            <span className="flex min-w-0 shrink-0 justify-end">
+              {row.owner_name ? <OwnerBadge mine={false} name={row.owner_name} /> : <span className="text-[12px] text-muted-foreground">{NO_OWNER_LABEL}</span>}
+            </span>
+          )}
         </div>
         {/* Every part carries a leading "·"; the wrapper is shifted one separator past the clipped start edge, so
             the separator that opens each (wrapped) line is hidden and no line starts with a stray dot. */}

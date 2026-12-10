@@ -12,7 +12,7 @@ import { EmptyLine, InlineError, RefreshingHint } from "@/components/kit/data/st
 import { useToast } from "@/components/kit/feedback/toast";
 import { formatAiCell } from "@/components/ai/table-artifact";
 import { saveTableReport } from "@/components/ai/assistant-saved";
-import { dateTime, int } from "@/lib/format/display";
+import { dateTime, int, isCurrencyCode } from "@/lib/format/display";
 import { cn } from "@/lib/utils";
 import type { AiTableView } from "@/lib/ai/tables/view";
 import type { AiTableCell, AiTableColumn } from "@/lib/ai/tables/types";
@@ -30,6 +30,19 @@ const isNumeric = (column: AiTableColumn) => NUMERIC.has(column.type ?? "text");
 /** Columns worth grouping by, in preference order (identity-like text columns). */
 const GROUPABLE = ["supplier", "supplier_name", "party_name", "customer_name", "item_name", "station_name", "worker_name", "salesperson", "family", "finish", "aging_bucket", "report_type", "event_type", "currency", "year"];
 const GROUP_LABEL_MAX = 3;
+
+/** A column that holds ISO currency codes ("currency", "מטבע"), as in the dock's table (table-artifact.tsx). */
+const isCurrencyColumn = (column: Pick<AiTableColumn, "key" | "label">) => column.key === "currency" || column.key.endsWith("_currency") || column.label === "מטבע";
+
+/** The row's own currency when it has one (a USD line is "2,689.50 $", never "₪"); else the column's, then the table's. */
+export function rowCurrency(columns: AiTableColumn[], row: Record<string, AiTableCell>, fallback: string) {
+  for (const column of columns) {
+    if (!isCurrencyColumn(column)) continue;
+    const value = row[column.key];
+    if (isCurrencyCode(value)) return value.trim().toUpperCase();
+  }
+  return fallback;
+}
 
 export function groupRows(rows: Array<Record<string, AiTableCell>>, by: AiTableColumn, sums: AiTableColumn[]): Row[] {
   const groups = new Map<string, Row>();
@@ -119,7 +132,7 @@ export function AiTablePage({ id, view }: { id: string; view: AiTableView }) {
           ...(sum ? { sum: true, formatTotal: (total: number) => <bdi dir="ltr">{formatAiCell(column, total, column.currency ?? currency)}</bdi> } : {}),
           value: numeric ? (row) => (typeof row[column.key] === "number" ? (row[column.key] as number) : null) : undefined,
           cell: (row) => {
-            const text = formatAiCell(column, row[column.key], column.currency ?? currency);
+            const text = formatAiCell(column, row[column.key], rowCurrency(ok.columns, row, column.currency ?? currency));
             return numeric ? <bdi dir="ltr">{text}</bdi> : <bdi title={typeof row[column.key] === "string" ? String(row[column.key]) : undefined} className={cn(text === "—" && "text-ink-3")}>{text}</bdi>;
           },
           exportLabel: column.label,

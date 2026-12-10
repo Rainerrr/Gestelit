@@ -97,7 +97,7 @@ export const NAV_ITEMS: NavItem[] = [
   { key: "reports", label: "דיווחי רצפה", href: "/admin/reports", icon: TriangleAlert, group: "production", roles: ADMIN_PROD, badge: "openReports", badgeTone: "late", phoneTab: { production: 2 } },
   { key: "workflows", label: "מסלולים", href: "/admin/workflows", icon: Route, group: "production", roles: ADMIN_PROD },
 
-  { key: "salesTeam", label: "צוות", href: "/sales/team", icon: Users, group: "sales", roles: ADMIN, badge: "staleQuotes", badgeTone: "neutral", match: ["/admin/sales-daily-log"] },
+  { key: "salesTeam", label: "צוות", href: "/sales/team", icon: Users, group: "sales", roles: ADMIN, badge: "staleQuotes", badgeTone: "neutral" },
   { key: "salesActivity", label: "פעילות", href: "/sales/activity", icon: ListChecks, group: "sales", roles: ADMIN },
   { key: "salesClients", label: "לקוחות", href: "/sales/clients", icon: Building2, group: "sales", roles: ADMIN, badge: "unassignedClients", badgeTone: "neutral" },
 
@@ -131,7 +131,8 @@ export const PAGE_ENTRIES: PageEntry[] = [
   { path: "/admin/session", label: "משמרת", roles: ADMIN_PROD, highlight: "jobs" },
   { path: "/admin/stations/posters", label: "תחנות", roles: ADMIN_PROD, highlight: "stations" },
   { path: "/admin/messages", label: "הודעות לרצפה", roles: ADMIN },
-  { path: "/admin/sales-daily-log", label: "יומן מכירות", roles: ADMIN, highlight: "salesTeam" },
+  // Transitional and out of the nav: it lights up no item (R12, its own name is "יומן מכירות").
+  { path: "/admin/sales-daily-log", label: "יומן מכירות", roles: ADMIN },
 ];
 
 /** The link for a nav item (kept as a function so callers need no change if links ever vary per role). */

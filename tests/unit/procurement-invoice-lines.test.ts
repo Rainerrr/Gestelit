@@ -95,9 +95,13 @@ describe("Excel export (B3, xlsx contract §3.7)", () => {
     const book = await buildProcurementWorkbook({ ...data, invoiceLines: { lines: [line, { ...line, currency: "USD", line_amount: 10 }], total_count: 2, truncated: false } });
     const lines = book.getWorksheet("פירוט שורות")!;
     expect(lines.getRow(1).values).toContain("מטבע");
-    // The totals row sums the quantity (one unit) but leaves the mixed-currency amount empty (R7).
+    // One סה״כ row per currency (R7): the quantity (one unit) once, each amount only over its own currency's rows.
+    expect(lines.getRow(4).getCell(1).value).toBe("סה״כ ₪ (שורה אחת)");
+    expect(lines.getRow(5).getCell(1).value).toBe("סה״כ $ (שורה אחת)");
     expect(JSON.stringify(lines.getRow(4).getCell(7).value)).toContain("SUBTOTAL(109");
-    expect(lines.getRow(4).getCell(10).value).toBeNull();
+    expect((lines.getRow(4).getCell(10).value as { formula: string }).formula).toContain('="ש״ח"');
+    expect((lines.getRow(5).getCell(10).value as { formula: string }).formula).toContain('="דולר"');
+    expect(lines.getRow(3).getCell(10).numFmt).toBe('#,##0.00 "$"');
   });
 });
 

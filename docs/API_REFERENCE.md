@@ -1041,6 +1041,32 @@ Or:
 
 ## 9. Cron APIs
 
+All `/api/cron/*` routes except `close-idle-sessions` require `Authorization: Bearer $CRON_SECRET`
+(`lib/auth/cron.ts`; at least 24 characters, fails closed when unset) and accept GET or POST.
+
+### POST /api/cron/admin-notifications
+Admin notification upkeep. The portal shell no longer runs these checks on page view (admin spec R14: no POST
+on view), so a cron job must call this route. It runs, in order, each even if an earlier one fails:
+
+| Step | Database function | Replaces the old page-view call |
+|---|---|---|
+| `cleanup` | `cleanup_old_notifications()` | `POST /api/admin/notifications/cleanup` |
+| `dueJobs` | `check_due_jobs_and_notify()` → `job_due_soon` | `POST /api/admin/notifications/check-due-jobs` |
+| `maintenance` | `check_maintenance_due_and_notify()` → `station_maintenance_due` | `POST /api/admin/maintenance` |
+
+The database functions dedupe, so repeated runs create no duplicates. Suggested schedule: every 15 minutes.
+
+**Production cron command (Render cron job):**
+```bash
+curl -fsS -X POST -H "Authorization: Bearer $CRON_SECRET" "$APP_URL/api/cron/admin-notifications"
+```
+
+**Response (200):** `{ "ok": true, "steps": { "cleanup": "ok", "dueJobs": "ok", "maintenance": "ok" } }`
+**Response (500):** `{ "ok": false, "error": "CRON_FAILED", "steps": { …, "dueJobs": "failed", … } }`
+**Response (401):** `{ "error": "UNAUTHORIZED" }`
+
+The old admin POST routes stay for manual use (admin password); nothing in the UI calls them on view.
+
 ### POST /api/cron/close-idle-sessions
 Auto-close sessions idle > 5 minutes.
 

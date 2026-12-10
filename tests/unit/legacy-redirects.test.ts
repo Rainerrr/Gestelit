@@ -25,16 +25,34 @@ describe("old admin URLs (admin spec §2.4, sweep S)", () => {
     const bina = rules.filter((rule) => rule.source === "/admin/bina");
     expect(bina.at(-1)).toEqual({ source: "/admin/bina", destination: "/admin/release", permanent: false });
     expect(bina.slice(0, -1).every((rule) => rule.has?.[0]?.key === "tab")).toBe(true);
+    // Tab and renamed-param rules finish in the resolver, so no old param leaks into the new URL.
     expect(rules).toContainEqual({
       source: "/admin/reports/malfunctions",
-      has: [{ type: "query", key: "highlight", value: "(?<renamed>.+)" }],
-      destination: "/admin/reports?type=malfunction&id=:renamed",
+      has: [{ type: "query", key: "highlight" }],
+      destination: "/api/nav/legacy?from=/admin/reports/malfunctions",
+      permanent: false,
+    });
+    expect(rules).toContainEqual({
+      source: "/admin/bina",
+      has: [{ type: "query", key: "tab", value: "finance" }],
+      destination: "/api/nav/legacy?from=/admin/bina",
       permanent: false,
     });
     // One plain rule per old path.
     const plainSources = rules.filter((rule) => !rule.has).map((rule) => rule.source);
     expect(new Set(plainSources).size).toBe(plainSources.length);
     expect(new Set(plainSources)).toEqual(new Set(LEGACY_REDIRECTS.map((entry) => entry.from)));
+  });
+
+  it("the resolver drops the old tab and renamed params", async () => {
+    const { GET } = await import("@/app/api/nav/legacy/route");
+    const go = (query: string) => GET(new Request(`http://app.test/api/nav/legacy?${query}`));
+    expect((await go("from=/admin/bina&tab=finance")).headers.get("location")).toBe("/purchasing/finance");
+    expect((await go("from=/admin/bina&tab=ai")).headers.get("location")).toBe("/admin?ask=1");
+    expect((await go("from=/admin/operations&tab=paper&q=x")).headers.get("location")).toBe("/purchasing/paper?q=x");
+    expect((await go("from=/admin/manage&tab=workers")).headers.get("location")).toBe("/admin/workers");
+    expect((await go("from=/admin/reports/malfunctions&highlight=abc")).headers.get("location")).toBe("/admin/reports?id=abc&type=malfunction");
+    expect((await go("from=https://evil.test")).status).toBe(404);
   });
 
   it("points every nav item at its final route", () => {

@@ -4,6 +4,9 @@ import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 import type { StageLine } from "@/components/ai/assistant-types";
 
+/** "· 24 שורות" / "· שורה אחת" after a stage. */
+const rowsSuffix = (rows: number) => (rows === 1 ? " · שורה אחת" : null);
+
 /**
  * Waiting, designed (admin spec §4.8, A9): an elapsed timer "0:24", "עצירה", stage lines from the stream
  * ("✓ קורא חשבוניות פתוחות · 23 שורות"), and at 45 s the reassurance line. Without streaming (before P7) one line
@@ -41,7 +44,7 @@ export function AskProgress({ startedAt, stages, onStop, className }: {
               <span aria-hidden className="w-3 text-center">{stage.failed ? "✕" : stage.done ? "✓" : "·"}</span>
               <span>
                 {stage.failed ? `לא הצלחתי לקרוא ${stage.label.replace(/^קורא\s+/, "")}. שאר התשובה מבוססת על מה שכן נקרא.` : stage.label}
-                {stage.done && typeof stage.rows === "number" ? <> · <bdi dir="ltr" className="num">{stage.rows.toLocaleString("he-IL")}</bdi> שורות</> : null}
+                {stage.done && typeof stage.rows === "number" ? (rowsSuffix(stage.rows) ?? <> · <bdi dir="ltr" className="num">{stage.rows.toLocaleString("he-IL")}</bdi> שורות</>) : null}
               </span>
             </li>
           ))}
@@ -58,15 +61,31 @@ export function AskProgress({ startedAt, stages, onStop, className }: {
   );
 }
 
-/** A finished turn's stages collapse to one line: "✓ קורא חשבוניות · 23 ✓ טבלה · 12". */
+/**
+ * A finished turn's stages collapse to one line: "✓ קורא חשבוניות · 23 שורות ✓ טבלה · 12 שורות". Stages with the
+ * same label merge (their rows add up), a stage that read 0 rows is dropped (noise), failures always show.
+ */
 export function StagesSummary({ stages }: { stages?: StageLine[] }) {
   if (!stages?.length) return null;
+  const merged: Array<{ label: string; rows: number | null; failed: boolean }> = [];
+  for (const stage of stages) {
+    const failed = Boolean(stage.failed);
+    const existing = merged.find((entry) => entry.label === stage.label && entry.failed === failed);
+    const rows = typeof stage.rows === "number" ? stage.rows : null;
+    if (existing) existing.rows = rows === null ? existing.rows : (existing.rows ?? 0) + rows;
+    else merged.push({ label: stage.label, rows, failed });
+  }
+  const shown = merged.filter((entry) => entry.failed || entry.rows !== 0);
+  if (!shown.length) return null;
   return (
-    <p className="text-[12px] text-ink-3">
-      {stages.map((stage, index) => (
-        <span key={`${stage.tool}-${index}`} className={cn("me-3", stage.failed && "text-late")}>
-          {stage.failed ? "✕" : "✓"} {stage.label}
-          {typeof stage.rows === "number" ? <> · <bdi dir="ltr" className="num">{stage.rows}</bdi></> : null}
+    <p className="truncate text-[12px] text-ink-3">
+      {shown.map((entry, index) => (
+        <span key={`${entry.label}-${index}`} className={cn("whitespace-nowrap", entry.failed && "text-late")}>
+          {/* A visible separator between stages (also in the text, so copy and screen readers keep them apart). */}
+          {index > 0 ? <span aria-hidden className="mx-2 text-rule-strong">|</span> : null}
+          {index > 0 ? <span className="sr-only"> · </span> : null}
+          {entry.failed ? "✕" : "✓"} {entry.label}
+          {entry.rows !== null ? (rowsSuffix(entry.rows) ?? <> · <bdi dir="ltr" className="num">{entry.rows.toLocaleString("he-IL")}</bdi> שורות</>) : null}
         </span>
       ))}
     </p>

@@ -39,6 +39,7 @@ import {
   updateStatusDefinitionAdminApi,
 } from "@/lib/api/admin-management";
 import { StatusCard } from "./status-card";
+import { stationTypeLabel } from "@/app/admin/stations/_components/station-labels";
 
 type StationFormDialogProps = {
   mode: "create" | "edit";
@@ -500,6 +501,7 @@ export const StationFormDialog = ({
               inputPlaceholder="שם סוג תחנה חדש"
               helperText="בחרו סוג קיים או הוסיפו סוג חדש"
               inputId="station_type_input"
+              getOptionLabel={stationTypeLabel}
             />
           </div>
 

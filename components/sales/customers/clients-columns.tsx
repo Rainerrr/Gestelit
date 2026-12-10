@@ -108,7 +108,18 @@ export type ClientColumnOptions = {
   /** Whether the invoice order may be requested (reps: not on כל הלקוחות). */
   invoicedSortable: boolean;
   reportHref: (row: ClientListRow) => string;
+  /** "הלקוחות שלי": every row is the viewer's, so the owner column is left out (R4, kill list: no "שלי" pills). */
+  hideOwner?: boolean;
 };
+
+/**
+ * Owner as plain text (R3/R4): the viewer's own rows stay blank (ownership is the normal state, never a purple
+ * "שלי" pill); someone else's show the name; no owner says so in muted words.
+ */
+export function OwnerText({ row }: { row: ClientListRow }) {
+  if (row.is_mine) return null;
+  return <OwnerBadge mine={false} name={row.owner_name} />;
+}
 
 /** Column key → server sort. */
 export const SORT_BY_COLUMN: Record<string, ClientSort> = { customer: "name", last_contact: "last_contact", invoiced: "invoiced" };
@@ -118,7 +129,7 @@ export const COLUMN_BY_SORT: Record<ClientSort, { key: string; dir: "asc" | "des
   invoiced: { key: "invoiced", dir: "desc" },
 };
 
-export function clientColumns({ isManager, canWrite, capabilities, invoicedSortable, reportHref }: ClientColumnOptions): DataColumn<ClientListRow>[] {
+export function clientColumns({ isManager, canWrite, capabilities, invoicedSortable, reportHref, hideOwner }: ClientColumnOptions): DataColumn<ClientListRow>[] {
   const columns: DataColumn<ClientListRow>[] = [
     {
       key: "customer",
@@ -131,12 +142,12 @@ export function clientColumns({ isManager, canWrite, capabilities, invoicedSorta
         </span>
       ),
     },
-    {
+    ...(hideOwner ? [] : [{
       key: "owner",
       header: "מנהל לקוח",
       width: 120,
-      cell: (row) => <OwnerBadge mine={Boolean(row.is_mine)} name={row.owner_name} />,
-    },
+      cell: (row: ClientListRow) => <OwnerText row={row} />,
+    } satisfies DataColumn<ClientListRow>]),
     {
       key: "last_contact",
       header: "קשר אחרון",

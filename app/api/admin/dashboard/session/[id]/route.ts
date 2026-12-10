@@ -11,7 +11,7 @@ import type {
   StatusEventState,
   MalfunctionReportStatus,
 } from "@/lib/types";
-import { computeJobItemDistribution } from "@/lib/data/admin-dashboard";
+import { computeJobItemDistribution, pickSessionTotals } from "@/lib/data/admin-dashboard";
 import type { DistributionEvent } from "@/lib/data/admin-dashboard";
 
 export type SessionMalfunctionReport = {
@@ -555,10 +555,14 @@ export async function GET(
 
     const productionPeriods: ProductionPeriod[] = Array.from(productionMap.values());
 
-    // Derive session totals from status_events (summed in productionPeriods)
-    // This replaces the dropped sessions.total_good/total_scrap columns
-    const totalGood = productionPeriods.reduce((sum, p) => sum + p.quantityGood, 0);
-    const totalScrap = productionPeriods.reduce((sum, p) => sum + p.quantityScrap, 0);
+    // Session totals = SUM of all its status_events (v_session_derived_totals), the same source as
+    // recent-sessions and the floor reports, so the % of output reconciles with the session pages.
+    const { data: derivedRow } = await supabase
+      .from("v_session_derived_totals")
+      .select("total_good, total_scrap")
+      .eq("session_id", sessionId)
+      .maybeSingle();
+    const { totalGood, totalScrap } = pickSessionTotals(derivedRow, productionPeriods);
 
     // Fetch all status events for job item distribution (all types, ordered by time)
     const { data: allEventsData } = await supabase

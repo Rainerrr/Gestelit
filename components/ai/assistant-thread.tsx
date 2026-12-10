@@ -35,12 +35,14 @@ export function AssistantThread({ turns, busy, startedAt, stages, error, onRetry
   const last = turns.at(-1);
   const { toast } = useToast();
 
-  // "☆ שמירה" on an answer (§4.9): saved for the signed-in user only, named after the table (else the headline).
+  // "☆ שמירה" on an answer (§4.9): saved for the signed-in user only, named after the question asked (its label),
+  // else the table title (screen-generic, e.g. "חשבוניות פתוחות"), else the headline.
   const handleSaveReport = async (index: number, tableId: string) => {
     const turn = turns[index];
     const question = turns.slice(0, index).reverse().find((entry) => entry.role === "user");
     const table = turn?.answer?.tables?.find((entry) => entry.id === tableId);
-    const name = table?.title || turn?.answer?.headline || question?.label || question?.content || "טבלה שמורה";
+    const asked = (question?.label || question?.content || "").replace(/^[\s✦⤓]+/, "").trim();
+    const name = (asked.length <= 80 ? asked : "") || table?.title || turn?.answer?.headline || asked.slice(0, 80) || "טבלה שמורה";
     const saved = await saveTableReport({ tableId, name, prompt: question?.label ?? question?.content ?? name }).catch(() => false);
     toast({ text: saved ? "נשמר בשמורים של ✦ שאלו" : "לא הצלחנו לשמור. נסו שוב.", tone: saved ? undefined : "danger" });
   };
@@ -62,7 +64,7 @@ export function AssistantThread({ turns, busy, startedAt, stages, error, onRetry
         ) : (
           <article key={index} ref={index === turns.length - 1 ? lastAnswer : undefined} aria-label="תשובה">
             {turn.answer ? (
-              <AssistantAnswerView answer={turn.answer} stages={turn.stages} onAsk={onAsk} disabled={busy} onSaveReport={(tableId) => void handleSaveReport(index, tableId)} />
+              <AssistantAnswerView answer={turn.answer} stages={turn.stages} question={turns[index - 1]?.role === "user" ? turns[index - 1].label ?? turns[index - 1].content : undefined} onAsk={onAsk} disabled={busy} onSaveReport={(tableId) => void handleSaveReport(index, tableId)} />
             ) : (
               <p className="text-[14px]">{turn.content}</p>
             )}

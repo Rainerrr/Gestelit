@@ -8,7 +8,7 @@ import {
   type ComplaintStatus,
 } from "@/lib/complaints/rules";
 import { STATUS_WORDS } from "@/lib/format/status-words";
-import { daysFromToday } from "@/lib/format/display";
+import { date, dateTime, daysFromToday } from "@/lib/format/display";
 import { StatusMark } from "@/components/kit/data/status-mark";
 import { cn } from "@/lib/utils";
 
@@ -21,6 +21,9 @@ export const neutralButton = "bg-foreground text-background can-hover:hover:bg-f
 export const fieldFocus = "focus-visible:ring-foreground/30";
 export const nativeSelect =
   "h-9 w-full rounded-md border border-input bg-card px-3 text-[16px] lg:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+/** Toolbar select (h-8, content width) for the list's filter row, inline with the period chips. */
+export const toolbarSelect =
+  "h-8 w-auto max-w-[12rem] rounded-md border border-input bg-card ps-2.5 pe-2 text-[16px] lg:text-[13px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 export const OPEN_STATUSES: readonly ComplaintStatus[] = ["new", "received", "in_progress"];
 export const isOpenStatus = (status: string) => (OPEN_STATUSES as readonly string[]).includes(status);
@@ -48,13 +51,20 @@ export function DaysOpen({ createdAt, status, className }: { createdAt: string; 
 }
 
 /**
- * Status word (R4): "חדשה" is the exception (amber); the working states are plain text; "טופלה" is muted;
- * a closed complaint renders nothing.
+ * Status word for the list (R4, exceptions only): "חדשה" (amber) for a new case; an open case (התקבלה, בטיפול) says
+ * how long it has been open, "פתוחה 9 ימים" (amber > 7, red > 14), so it never looks like a closed one. Closed cases
+ * (טופלה, סגורה) render nothing. The case page and the Excel keep the full status.
  */
-export function ComplaintStatusWord({ status, className }: { status: string; className?: string }) {
-  if (status === "closed") return null;
-  if (status === "new") return <StatusMark text={STATUS_WORDS.complaints.isNew.text} tone="due" className={className} />;
-  return <span className={cn("text-[13px]", status === "resolved" && "text-muted-foreground", className)}>{statusLabel(status)}</span>;
+export function ComplaintStatusWord({ status, createdAt, className }: { status: string; createdAt?: string; className?: string }) {
+  const days = createdAt ? daysOpen(createdAt, status) : null;
+  if (status === "new") {
+    const late = days !== null && days > 7;
+    return <StatusMark text={late ? `${STATUS_WORDS.complaints.isNew.text} · ${days} ימים` : STATUS_WORDS.complaints.isNew.text} tone={days !== null && days > 14 ? "late" : "due"} className={className} />;
+  }
+  if (days === null) return null;
+  const word = STATUS_WORDS.complaints.openDays(days);
+  if (word.tone === "neutral") return <span className={cn("whitespace-nowrap text-[13px]", className)}>{days === 0 ? "פתוחה מהיום" : days === 1 ? "פתוחה יום אחד" : word.text}</span>;
+  return <StatusMark text={word.text} tone={word.tone === "late" ? "late" : "due"} className={className} />;
 }
 
 /** Kept for compatibility: a plain status label. */
@@ -62,18 +72,14 @@ export const ComplaintStatusBadge = ({ status, className }: { status: string; cl
   <span className={cn("whitespace-nowrap", className)}>{statusLabel(status)}</span>
 );
 
-/** "9.12.2026 10:42" in Israel time. */
+/** "9.12.2026 10:42" in Israel time (display.ts, the one date format: no zero padding). */
 export const formatComplaintDate = (iso: string | null | undefined, withTime = true) => {
   if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Asia/Jerusalem", day: "numeric", month: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-  }).formatToParts(d);
-  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
-  const day = `${get("day")}.${get("month")}.${get("year")}`;
-  return withTime ? `${day} ${get("hour")}:${get("minute")}` : day;
+  return withTime ? dateTime(iso) : date(iso);
 };
+
+/** The worker's name without the "(code)" suffix the API adds: "מורן דהן (9006)" → "מורן דהן". */
+export const plainWorkerName = (name: string | null | undefined) => (name ?? "").replace(/\s*\([^()]*\)\s*$/, "").trim() || null;
 
 /** Loose name match for the "name ≠ worker code" flag: same words, any order, ignoring punctuation. */
 export const namesDiffer = (a: string | null | undefined, b: string | null | undefined) => {

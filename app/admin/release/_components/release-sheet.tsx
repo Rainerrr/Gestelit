@@ -52,9 +52,16 @@ const asMaterials = (detail: AnyRow | null): Material[] =>
     suppliers: Array.isArray(material.suppliers) ? (material.suppliers as unknown[]).map(String) : [],
   }));
 
-const filesLine = (detail: AnyRow | null) => {
+type FileItem = { name: string; path: string | null };
+
+/** Files of the PKA when BINA links them; until then (Q9) the reason goes in the "—" tooltip. */
+const filesOf = (detail: AnyRow | null): { items: FileItem[]; reason: string } => {
   const files = (detail?.files ?? null) as AnyRow | null;
-  return String(files?.reason ?? "רשימת הקבצים אינה זמינה כרגע. יש לבדוק את הקבצים ב-BINA.");
+  const items = (Array.isArray(files?.items) ? (files.items as AnyRow[]) : []).map((file) => ({
+    name: String(file.name ?? file.path ?? "קובץ"),
+    path: file.path ? String(file.path) : null,
+  }));
+  return { items, reason: String(files?.reason ?? "רשימת הקבצים אינה זמינה כרגע. יש לבדוק את הקבצים ב-BINA.") };
 };
 
 async function readJson(response: Response, fallback: string) {
@@ -240,7 +247,7 @@ export function ReleaseSheet({ rows, open, onOpenChange, initialPresetId, onRele
             {rows.length === 1 ? <>שחרור פק״ע <bdi dir="ltr" className="num">{rows[0]?.work_order_id ?? ""}</bdi></> : `שחרור ${int(rows.length)} פק״עות`}
           </SheetTitle>
           <SheetDescription className="mt-1 text-[13px] text-muted-foreground">
-            הפק״ע קיימת ב-BINA ואינה משתנה; כאן רק בוחרים מסלול תחנות ומשחררים לעובדים. כל התחנות במסלול יראו את העבודה.
+            כל התחנות במסלול יראו את העבודה. ב-BINA לא משתנה דבר.
           </SheetDescription>
         </div>
 
@@ -291,17 +298,24 @@ export function ReleaseSheet({ rows, open, onOpenChange, initialPresetId, onRele
             ) : (
               <p className="text-[13px] text-ink-3">עוד לא נבחרו תחנות.</p>
             )}
+            {availableToAdd.length ? (
+              <ul className="flex flex-wrap items-center gap-1.5" aria-label="הוספת תחנה למסלול">
+                {availableToAdd.map((station) => (
+                  <li key={station.id}>
+                    <button
+                      type="button"
+                      disabled={busy !== null}
+                      onClick={() => handleAdd(station.id)}
+                      aria-label={`הוספת ${station.name}`}
+                      className={cn("inline-flex h-7 items-center gap-1 rounded-md border border-dashed px-2 text-[12px] text-muted-foreground hover:bg-sunken hover:text-foreground disabled:opacity-50", tokens.focusRing)}
+                    >
+                      + {station.name}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
             <div className="flex flex-wrap items-center gap-2">
-              {availableToAdd.length ? (
-                <Select value="" onValueChange={handleAdd} disabled={busy !== null}>
-                  <SelectTrigger className="h-8 w-44 text-[13px]" aria-label="הוספת תחנה">
-                    <SelectValue placeholder="+ הוספת תחנה" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {availableToAdd.map((station) => <SelectItem key={station.id} value={station.id}>{station.name}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-              ) : null}
               <Link href={`/admin/workflows${rows[0] ? `?binaId=${encodeURIComponent(rows[0].bina_id)}` : ""}`} className="text-[13px] text-primary underline-offset-2 hover:underline">בניית מסלול חדש</Link>
             </div>
             {routeEdited ? <p className="text-[12px] text-ink-3">הסדר שונה מהתבנית: העבודה תשוחרר עם הסדר שבחרתם.</p> : null}
@@ -309,7 +323,7 @@ export function ReleaseSheet({ rows, open, onOpenChange, initialPresetId, onRele
 
           {/* 3. Start date */}
           <section className="space-y-2">
-            <h3 className={kit.sectionTitle}>כניסה לייצור</h3>
+            <h3 className={kit.sectionTitle} title="ריק או היום: העובדים רואים מיד. תאריך עתידי: העבודה מוסתרת מהתחנות עד תחילת אותו יום.">כניסה לייצור <span aria-hidden className="text-ink-3">ⓘ</span></h3>
             <div className="w-56 rounded-md border bg-card">
               <DatePicker
                 id="release-date"
@@ -320,7 +334,6 @@ export function ReleaseSheet({ rows, open, onOpenChange, initialPresetId, onRele
                 onChange={(value) => { setReleaseDate(value ? dateKey(value) : ""); invalidate(); }}
               />
             </div>
-            <p className="text-[12px] text-ink-3">ריק או היום: העובדים רואים מיד. תאריך עתידי: העבודה מוסתרת מהתחנות עד תחילת אותו יום.</p>
           </section>
 
           {/* Per PKA: context, title, files, materials, blockers, confirmation */}
@@ -356,7 +369,6 @@ export function ReleaseSheet({ rows, open, onOpenChange, initialPresetId, onRele
               <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={busy !== null}>ביטול</Button>
             </>
           )}
-          <p className="w-full text-[12px] text-ink-3">שחרור לרצפה – העובדים יראו בתחנות. קודם בודקים תצוגה מקדימה ומאשרים כל פק״ע.</p>
         </div>
       </SheetContent>
     </Sheet>
@@ -368,6 +380,7 @@ function ReleaseEntry({ entry, stationName, onConfirm }: { entry: Entry; station
   const workOrder = (preview?.workOrder ?? null) as AnyRow | null;
   const title = String(workOrder?.title ?? row.title ?? "") || null;
   const materials = asMaterials(detail);
+  const files = filesOf(detail);
   const blockers = Array.isArray(preview?.blockers) ? (preview.blockers as unknown[]).map(String) : row.blockers;
   const warnings = Array.isArray(preview?.warnings) ? (preview.warnings as unknown[]).map(String) : [];
   const previewRoute = Array.isArray(preview?.route) ? (preview.route as AnyRow[]) : [];
@@ -399,8 +412,19 @@ function ReleaseEntry({ entry, stationName, onConfirm }: { entry: Entry; station
           {detail ? (
             <div className="space-y-1">
               <p className="text-[12px] font-semibold text-muted-foreground">קבצים</p>
-              <p className="text-muted-foreground">{filesLine(detail)}</p>
-              <p className="pt-1 text-[12px] font-semibold text-muted-foreground">חומרים</p>
+              {files.items.length ? (
+                <ul className="space-y-0.5">
+                  {files.items.map((file) => (
+                    <li key={`${file.name}-${file.path ?? ""}`} className="flex flex-wrap items-baseline gap-x-2">
+                      <span>{file.name}</span>
+                      {file.path ? <bdi dir="ltr" className="truncate text-[12px] text-ink-3">{file.path}</bdi> : null}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-muted-foreground" title={files.reason}>— <span className="text-[12px] text-ink-3">לא מקושר עדיין, בדקו ב-BINA</span></p>
+              )}
+              <p className="pt-1 text-[12px] font-semibold text-muted-foreground" title={materials.length ? "כמויות החומר ביחידות של BINA (לעיתים גליונות), לא ביחידות המוצר המוגמר." : undefined}>חומרים</p>
               {materials.length ? (
                 <ul className="space-y-0.5">
                   {materials.map((material) => (
@@ -415,9 +439,8 @@ function ReleaseEntry({ entry, stationName, onConfirm }: { entry: Entry; station
                   ))}
                 </ul>
               ) : (
-                <p className="text-ink-3">לא נמצאו ב-BINA שורות חומר או בקשות רכש פתוחות לפק״ע הזו.</p>
+                <p className="text-ink-3" title="לא נמצאו ב-BINA שורות חומר או בקשות רכש פתוחות לפק״ע הזו.">—</p>
               )}
-              {materials.length ? <p className="text-[12px] text-ink-3">כמויות החומר ביחידות של BINA (לעיתים גליונות), לא ביחידות המוצר המוגמר.</p> : null}
             </div>
           ) : null}
 

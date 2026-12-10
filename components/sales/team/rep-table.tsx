@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { ArrowDown, ArrowUp, ChevronLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -54,6 +54,43 @@ function buildColumns(data: TeamData): Column[] {
     columns.overdue && { key: "overdue", header: "באיחור", noun: "חזרות באיחור", width: 64 },
   ];
   return list.filter((column): column is Column => Boolean(column));
+}
+
+/** The name column's floor: below it the fixed layout would squeeze the rep names to nothing. */
+const NAME_MIN = 150;
+/** Dropped first when the table is narrower than its columns (the Excel export keeps them all). */
+const DROP_ORDER: ColumnKey[] = ["meeting_set", "winRate", "lost", "quote_sent"];
+const fixedWidth = (columns: Column[]) => columns.reduce((sum, column) => sum + (typeof column.width === "number" ? column.width : 0), 0);
+
+/**
+ * Columns that fit the table's own width (not the viewport): with the ✦ dock open the page is ~400px narrower
+ * than the window, so a viewport breakpoint would keep every column and squeeze the names out. Null width
+ * (first paint) keeps the viewport classes.
+ */
+export function fitColumns(columns: Column[], width: number | null): Column[] {
+  if (width === null) return columns;
+  const plain = columns.map((column) => ({ ...column, visibility: undefined }));
+  const full = plain.filter((column) => column.key !== "breakdown");
+  if (fixedWidth(full) + NAME_MIN <= width) return full;
+  let collapsed = plain.filter((column) => !["call", "meeting", "email"].includes(column.key));
+  for (const key of DROP_ORDER) {
+    if (fixedWidth(collapsed) + NAME_MIN <= width) break;
+    collapsed = collapsed.filter((column) => column.key !== key);
+  }
+  return collapsed;
+}
+
+/** Width of the element passed to `setElement` (a callback ref), tracked with a ResizeObserver. */
+function useElementWidth() {
+  const [element, setElement] = useState<HTMLDivElement | null>(null);
+  const [width, setWidth] = useState<number | null>(null);
+  useEffect(() => {
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => setWidth(Math.round(entries[0]?.contentRect.width ?? element.clientWidth)));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [element]);
+  return [setElement, width] as const;
 }
 
 const linkClass = cn("inline-flex min-h-8 min-w-8 items-center justify-center rounded px-1 tabular-nums hover:bg-accent hover:underline", tokens.focusRing);
@@ -150,6 +187,7 @@ export function RepTable({ data, period, loading, error, onRetry, emptyAction }:
   emptyAction?: ReactNode;
 }) {
   const [sort, setSort] = useState<RepSort>({ key: "activities", dir: "desc" });
+  const [setTableBox, tableWidth] = useElementWidth();
 
   const reps = useMemo(() => {
     if (!data) return [];
@@ -176,7 +214,7 @@ export function RepTable({ data, period, loading, error, onRetry, emptyAction }:
   if (!data) return null;
   if (data.reps.length === 0) return <div className={tokens.surface}><EmptyState text="אין פעילות בתקופה" action={emptyAction} /></div>;
 
-  const columns = buildColumns(data);
+  const columns = fitColumns(buildColumns(data), tableWidth);
   const handleSort = (key: string) =>
     setSort((current) => ({ key, dir: current.key === key && current.dir === "desc" ? "asc" : key === "name" ? "asc" : "desc" }));
 
@@ -185,7 +223,7 @@ export function RepTable({ data, period, loading, error, onRetry, emptyAction }:
       {error ? <InlineError text={error} onRetry={onRetry} /> : null}
 
       {/* Desktop table. No overflow wrapper: the header and total rows stick to the window scroll. */}
-      <div className={cn("max-lg:hidden", tokens.surface)}>
+      <div ref={setTableBox} className={cn("max-lg:hidden", tokens.surface)}>
         <table className="w-full table-fixed border-collapse text-sm">
           <caption className="sr-only">נציגים</caption>
           <thead className="sticky top-14 z-10 bg-card">

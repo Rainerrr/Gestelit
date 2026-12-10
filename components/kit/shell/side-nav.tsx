@@ -44,6 +44,8 @@ export type SideNavProps = {
   /** Sales: the "⊕ דיווח מהיר" button. */
   onReport?: () => void;
   canReport?: boolean;
+  /** "outline" on pages whose header has its own filled primary (the customer page's "דווח"): one filled button (R2). */
+  reportVariant?: "default" | "outline";
   /** Logo target: landingForRole(role), never "/". */
   homeHref?: string;
   /** Account menu links (default: the sales links). */
@@ -54,6 +56,8 @@ export type SideNavProps = {
   onToggleRail?: () => void;
   ariaLabel?: string;
   footerExtra?: ReactNode;
+  /** The current page is an account page (/account, /account/memory): the footer account row is the active item. */
+  accountActive?: boolean;
 };
 
 /* ---------- Remembered open groups (localStorage, wrapped in try/catch) ---------- */
@@ -99,7 +103,7 @@ function BadgeCount({ value, tone, compact }: { value?: number; tone?: "late" | 
 }
 
 export function SideNav({
-  items, groups, activeKey, user, onReport, canReport = true, homeHref = "/sales", accountLinks, showClients, rail, onToggleRail, ariaLabel = "ניווט ראשי", footerExtra,
+  items, groups, activeKey, user, onReport, canReport = true, reportVariant = "default", homeHref = "/sales", accountLinks, showClients, rail, onToggleRail, ariaLabel = "ניווט ראשי", footerExtra, accountActive,
 }: SideNavProps) {
   const stored = useSyncExternalStore(subscribeOpen, readOpen, () => "");
   const activeGroup = groups?.find((group) => group.items.some((item) => item.key === activeKey))?.group ?? null;
@@ -197,7 +201,7 @@ export function SideNav({
         </div>
         {onReport && canReport && !groups ? (
           <div className="px-3 pb-3">
-            <Button type="button" onClick={onReport} className="h-11 w-full gap-2 text-[15px]" aria-label="דיווח מהיר">
+            <Button type="button" variant={reportVariant} onClick={onReport} className="h-11 w-full gap-2 text-[15px]" aria-label="דיווח מהיר">
               <Plus aria-hidden />
               דיווח מהיר
             </Button>
@@ -253,7 +257,8 @@ export function SideNav({
             links={accountLinks}
             showClients={showClients}
             trigger={(
-              <button type="button" aria-label="תפריט חשבון" className={cn("flex min-h-11 w-full items-center gap-2.5 rounded-md text-start hover:bg-sunken", rail ? "justify-center px-0" : "px-2", tokens.focusRing)}>
+              <button type="button" aria-label="תפריט חשבון" aria-current={accountActive ? "page" : undefined} className={cn("relative flex min-h-11 w-full items-center gap-2.5 rounded-md text-start", accountActive ? "bg-primary-tint" : "hover:bg-sunken", rail ? "justify-center px-0" : "px-2", tokens.focusRing)}>
+                {accountActive ? <span aria-hidden className="absolute inset-y-1.5 start-0 w-0.5 rounded-full bg-primary" /> : null}
                 <Avatar name={user?.name ?? ""} />
                 {rail ? null : (
                   <span className="min-w-0 flex-1">

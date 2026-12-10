@@ -5,7 +5,7 @@
  */
 
 import type { WeeklyOrder, WeeklyPurchase, WeeklySnapshot } from "@/lib/bina/weekly";
-import { addIsraelDays } from "./today-data";
+import { addIsraelDays, israelDayOf } from "./today-data";
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -64,14 +64,40 @@ export function weekFigures(snapshot: Pick<WeeklySnapshot, "start" | "orders" | 
 /** Percent change; null when there is no base (the cell then shows the absolute difference). */
 export const pctChange = (current: number, previous: number) => (previous > 0 ? Math.round(((current - previous) / previous) * 100) : null);
 
-/** Incoming orders due within the next 7 days (or already due): what to prepare. */
-export const isDueSoon = (order: Pick<WeeklyOrder, "due">, today: string) => Boolean(order.due && order.due <= addIsraelDays(today, 7));
+/** BINA statuses that mean the order needs no release or preparation ("נשלח", "בוטל"/"מבוטלת", "הושלם", "סגור"). */
+export const isClosedStatus = (status: string | null | undefined) => /(נשלח|בוטל|מבוטל|הושלם|סגור|shipped|sent|complete|cancel)/i.test(status ?? "");
 
-export type WeeklyFilter = "all" | "due_soon" | "not_released";
-export const parseWeeklyFilter = (value: string | null | undefined): WeeklyFilter => (value === "due_soon" || value === "not_released" ? value : "all");
+type DueInput = Pick<WeeklyOrder, "due"> & { status?: string | null };
 
-/** BINA statuses that mean the order needs no release ("נשלח", "בוטל", "הושלם", "סגור"). */
-export const isClosedStatus = (status: string) => /(נשלח|בוטל|הושלם|סגור|shipped|sent|complete|cancel)/i.test(status);
+/**
+ * Delivery state of an incoming order: "late" when its delivery date has passed, "soon" when it falls within the next
+ * 7 days (today included), else null. Closed orders (shipped, cancelled, done) are neither: nothing to prepare.
+ */
+export const dueState = (order: DueInput, today: string): "late" | "soon" | null => {
+  if (!order.due || isClosedStatus(order.status)) return null;
+  if (order.due < today) return "late";
+  return order.due <= addIsraelDays(today, 7) ? "soon" : null;
+};
+
+/** Open incoming orders due within the next 7 days: what to prepare. Past-due orders are late, not "soon". */
+export const isDueSoon = (order: DueInput, today: string) => dueState(order, today) === "soon";
+
+/** Open incoming orders whose delivery date has already passed. */
+export const isPastDue = (order: DueInput, today: string) => dueState(order, today) === "late";
+
+export type WeeklyFilter = "all" | "late" | "due_soon" | "not_released";
+export const parseWeeklyFilter = (value: string | null | undefined): WeeklyFilter => (value === "late" || value === "due_soon" || value === "not_released" ? value : "all");
+
+/** Jobs released to the floor (created in Gestelit) in the first `days` days of the week starting `start`. */
+export const releasesInWeek = (releasedAt: Iterable<string | null | undefined>, start: string, days: number) => {
+  const end = addIsraelDays(start, days);
+  let count = 0;
+  for (const at of releasedAt) {
+    const day = israelDayOf(at);
+    if (day && day >= start && day < end) count += 1;
+  }
+  return count;
+};
 
 /** The busiest intake day of the week ("ג׳", 5), for the nudge. */
 export const peakDay = (daily: WeeklySnapshot["daily"]) =>
@@ -113,4 +139,33 @@ export function stationsFromSessions(sessions: SessionLite[]): StationWeek[] {
       downtimeMin: Math.round(entry.stoppage / 60),
     }))
     .sort((a, b) => b.good - a.good || b.shifts - a.shifts || a.station.localeCompare(b.station, "he"));
+}
+
+/* ---------- Customer invoices issued in the week (§5.3 "invoiced ₪ ▼%") ---------- */
+
+export type InvoiceLite = {
+  document_at: string | null;
+  total_amount: number | string | null;
+  currency_group?: string | null;
+  date_quality?: string | null;
+};
+
+/**
+ * ₪ invoiced to customers in the first `days` days of the week starting `start` (Israel days, by document date).
+ * Shekel invoices with a trustworthy date only, like חשבוניות פתוחות; other currencies and suspicious dates are left out.
+ */
+export function invoicedInWeek(docs: InvoiceLite[], start: string, days: number): { amount: number; count: number } {
+  const end = addIsraelDays(start, days);
+  let amount = 0;
+  let count = 0;
+  for (const doc of docs) {
+    if ((doc.currency_group || "ILS") !== "ILS" || (doc.date_quality && doc.date_quality !== "valid")) continue;
+    const day = israelDayOf(doc.document_at);
+    if (!day || day < start || day >= end) continue;
+    const value = Number(doc.total_amount);
+    if (!Number.isFinite(value)) continue;
+    amount += value;
+    count += 1;
+  }
+  return { amount: Math.round(amount), count };
 }

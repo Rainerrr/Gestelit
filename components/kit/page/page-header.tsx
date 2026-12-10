@@ -140,13 +140,16 @@ export function PageHeader({ title, context, back, primary, actions = [], overfl
           {back.label}
         </Link>
       ) : null}
-      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-        <div className={cn("min-w-0", !showTitleOnPhone && "max-lg:sr-only")}>
-          <div className="flex min-w-0 items-center gap-2">
-            <h1 className={cn(tokens.h1, "truncate")}>{title}</h1>
+      {/* Desktop: one 56px row (§3.5): h1 · context · nudge on one line, actions at the end; nothing wraps under
+          the h1. Phone: the phone header already shows the title, so the h1 is visually hidden (R12, no repeat). */}
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 lg:min-h-9 lg:flex-nowrap lg:items-center">
+        <div className={cn("min-w-0 lg:flex lg:flex-1 lg:items-baseline lg:gap-3", !showTitleOnPhone && "max-lg:sr-only")}>
+          <div className="flex min-w-0 shrink-0 items-center gap-2 lg:max-w-[60%]">
+            <h1 className={cn(tokens.h1, "truncate max-lg:sr-only")}>{title}</h1>
             {titleAddon}
           </div>
-          {context ? <div className={cn(tokens.meta, "mt-0.5")}>{context}</div> : null}
+          {context ? <div className={cn(tokens.meta, "mt-0.5 min-w-0 lg:mt-0 lg:truncate")}>{context}</div> : null}
+          {nudge ? <div className="hidden min-w-0 shrink truncate text-[13px] text-muted-foreground lg:block">{nudge}</div> : null}
         </div>
         {hasActions ? (
           // RTL: the first child sits nearest the title. Primary, then actions (Excel last = far end), then ⋯.
@@ -161,7 +164,7 @@ export function PageHeader({ title, context, back, primary, actions = [], overfl
           </div>
         ) : null}
       </div>
-      {nudge ? <div className="pt-1 text-[13px] text-muted-foreground">{nudge}</div> : null}
+      {nudge ? <div className="pt-1 text-[13px] text-muted-foreground lg:hidden">{nudge}</div> : null}
       {tabs ? <div className="pt-2"><Suspense fallback={<div className="h-10 border-b" />}><PageTabs {...tabs} /></Suspense></div> : null}
     </header>
   );

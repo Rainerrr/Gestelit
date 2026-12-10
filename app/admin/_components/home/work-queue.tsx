@@ -83,7 +83,7 @@ export function WorkQueue({ rows, loading, refreshing, error, onRetry, exportSlo
         />
       )}
       {total !== null && total > QUEUE_LIMIT ? (
-        <Footnote>{`מוצגות ${QUEUE_LIMIT} מתוך ${int(total)}, לפי דחיפות: באיחור, להיום, חסרה הגדרה, ואז לפי תאריך אספקה.`}</Footnote>
+        <Footnote>{`מוצגות ${QUEUE_LIMIT} מתוך ${int(total)}, לפי דחיפות כמו בעבודות: באיחור (הוותיקות קודם), להיום, ואז לפי תאריך אספקה.`}</Footnote>
       ) : null}
     </section>
   );

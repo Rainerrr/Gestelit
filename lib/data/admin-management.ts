@@ -200,6 +200,11 @@ const ensureStationExists = async (id: string) => {
   };
 };
 
+/** Read one station (reasons merged with the default set). Throws STATION_NOT_FOUND (404). */
+export async function fetchStationById(id: string): Promise<Station> {
+  return ensureStationExists(id);
+}
+
 export async function fetchAllWorkers(options?: {
   department?: string | null;
   search?: string;

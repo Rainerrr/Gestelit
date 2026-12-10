@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { AdminActionError, deleteStation, updateStation } from "@/lib/data/admin-management";
+import { AdminActionError, deleteStation, fetchStationById, updateStation } from "@/lib/data/admin-management";
 import { invalidateStationsCache } from "@/lib/cache/static-cache";
 import type { StationChecklistItem, StationReason, StationType } from "@/lib/types";
 import {
@@ -31,6 +31,26 @@ const respondWithError = (error: unknown) => {
   console.error("[admin-station-id] unexpected", error);
   return NextResponse.json({ error: "UNKNOWN_ERROR" }, { status: 500 });
 };
+
+/** Read-only: one station (reasons, rated speed) for the shift page. */
+export async function GET(
+  request: NextRequest,
+  context: { params: Promise<{ id: string }> },
+) {
+  try {
+    await requireAdminPassword(request);
+  } catch (error) {
+    return createErrorResponse(error);
+  }
+
+  try {
+    const { id } = await context.params;
+    const station = await fetchStationById(id);
+    return NextResponse.json({ station });
+  } catch (error) {
+    return respondWithError(error);
+  }
+}
 
 export async function PUT(
   request: NextRequest,

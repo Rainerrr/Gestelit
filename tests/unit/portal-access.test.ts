@@ -94,6 +94,13 @@ describe("module access boundaries", () => {
       ),
     ).toBe(false);
   });
+  it("lets purchasing read supplier capabilities (spec §5.15), never write them or read the operations workspace", () => {
+    expect(canUseAdminApi("purchasing", new Request("https://x.test/api/admin/operations?view=capabilities"))).toBe(true);
+    expect(canUseAdminApi("purchasing", new Request("https://x.test/api/admin/operations?view=capabilities", { method: "POST" }))).toBe(false);
+    expect(canUseAdminApi("purchasing", new Request("https://x.test/api/admin/operations", { method: "POST" }))).toBe(false);
+    expect(canUseAdminApi("purchasing", new Request("https://x.test/api/admin/operations"))).toBe(false);
+    expect(canUseAdminApi("sales", new Request("https://x.test/api/admin/operations?view=capabilities"))).toBe(false);
+  });
   it("rejects tool and query-plan escalation independently of prompt", () => {
     expect(
       canUseAiTool("purchasing", "query_analytics", { dataset: "finance" }),

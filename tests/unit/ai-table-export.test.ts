@@ -161,6 +161,9 @@ describe("purchase table run, sheets and model summary", () => {
 
     const summary = purchaseTableSummary(result);
     expect(summary).toMatchObject({ rowCount: 6, truncated: false, range: { from: "2025-01-01", to: "2026-12-09" } });
+    // 6 lines of one supplier across 2 items: one supplier, not one per supplier × item row.
+    expect(result.bySupplier.length).toBeGreaterThan(1);
+    expect(summary.suppliers).toBe(1);
     expect(summary.quantityByUnit).toEqual(expect.arrayContaining([
       { unit: "מטר", quantity: 1900, lines: 4, linesWithoutQuantity: 0 },
       { unit: "יחידה חסרה", quantity: null, lines: 1, linesWithoutQuantity: 1 },
@@ -172,9 +175,10 @@ describe("purchase table run, sheets and model summary", () => {
     expect(sheets.map((sheet) => sheet.name)).toEqual(["פירוט שורות", "צריכה שנתית לפי משפחה", "סיכום לפי ספק"]);
     expect(sheets.every((sheet) => !sheet.note)).toBe(true); // row 1 is the header; caveats go to פרטים
     expect(sheets[0].columns.find((column) => column.key === "finish")?.label).toBe("גימור *");
-    // R7: two currencies → the amount column is not summed and carries no ₪ format.
-    expect(sheets[0].columns.find((column) => column.key === "line_amount")).toMatchObject({ type: "decimal" });
-    expect(sheets[0].columns.find((column) => column.key === "line_amount")?.sum).toBeUndefined();
+    // R7: two currencies → each amount takes its row's currency and the totals come one row per currency
+    // (xlsx currencyKey), never shekels plus euros.
+    expect(sheets[0].columns.find((column) => column.key === "line_amount")).toMatchObject({ type: "money", currencyKey: "currency", sum: true });
+    expect(sheets[0].columns.find((column) => column.key === "line_amount")?.currency).toBeUndefined();
     expect(sheets[0].rows[4]).toMatchObject({ unit: "יחידה חסרה", quantity: null });
     expect(purchaseTableWorkbook(result).details?.caveats?.join(" ")).toContain("נגזרו מתיאור הפריט");
   });
@@ -245,7 +249,7 @@ describe("table download re-runs the stored spec", () => {
     expect(sheet.getRow(1).values).toContain("סכום"); // header in row 1
     expect(sheet.getCell("L2").value).toBe(500); // סכום, a number
     expect(sheet.getColumn(12).numFmt).toContain("₪");
-    expect(sheet.getCell("M2").value).toBe("ILS");
+    expect(sheet.getCell("M2").value).toBe("ש״ח"); // currency codes read in Hebrew (§3.7 enums)
   });
   it("re-runs a sales activity list under the scope the user holds now", async () => {
     const spec = buildSalesActivitySpec({ dataset: "sales_activity", columns: ["event_at", "event_type", "customer_name", "raw_note"], filters: [{ column: "customer_name", op: "contains", value: "תג" }], limit: 20 }, "team")!;

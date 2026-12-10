@@ -5,7 +5,7 @@ import Link from "next/link";
 import { AppPage } from "@/components/kit/page/app-page";
 import { PageHeader } from "@/components/kit/page/page-header";
 import { PeriodChips, PORTAL_PERIODS, portalPeriodRange, type PortalPeriod } from "@/components/kit/page/period-chips";
-import { ScopeSwitch } from "@/components/kit/page/scope-switch";
+import { ActiveFilterChips, type ActiveChip } from "@/components/kit/page/active-filter-chips";
 import { Section } from "@/components/kit/page/section";
 import { DataTable, type DataColumn, type SortState } from "@/components/kit/data/data-table";
 import { FigureStrip, type FigureItem } from "@/components/kit/data/figure-strip";
@@ -30,6 +30,8 @@ type CompareResponse = { lowOutputPct: number; rows: WorkerComparisonRow[]; reas
 const LABOUR_PRESETS: readonly PortalPeriod[] = ["today", "7d", "month", "quarter", "custom"];
 const MACHINE_STATE = { setup: "הכנה", stoppage: "עצירה" } as const;
 const CHECK_UNITS_PCT = 5;
+/** "טווח" instead of "טווח תאריכים" so the five chips fit the header row at 1093. */
+const LABOUR_PERIOD_LABELS: Record<PortalPeriod, string> = { ...PORTAL_PERIODS, custom: "טווח" };
 
 const minutes = (seconds: number | null | undefined) => (seconds === null || seconds === undefined ? null : seconds / 60);
 const hours2 = (seconds: number | null | undefined) => (seconds === null || seconds === undefined ? null : Math.round(seconds / 36) / 100);
@@ -99,7 +101,7 @@ export function LaborBoard() {
     { key: "production", header: "ייצור (ש:ד)", width: 84, numeric: true, hideBelow: "lg", sum: true, value: (job) => job.productionSeconds / 60, formatTotal: (total) => hm(total), exportLabel: "שעות ייצור", exportType: "hours", exportValue: (job) => hours2(job.productionSeconds), cell: (job) => <Duration minutes={job.productionSeconds / 60} /> },
     ...(includeCost ? [{
       key: "cost",
-      header: "עלות עבודה (₪)",
+      header: "עלות עבודה",
       width: 112,
       numeric: true,
       sortable: true,
@@ -116,14 +118,15 @@ export function LaborBoard() {
       ),
     } satisfies DataColumn<JobLaborSummary>] : []),
     { key: "units", header: "יח׳ טובות", width: 84, numeric: true, sortable: true, exportType: "integer", value: (job) => job.goodUnits, cell: (job) => <Num value={job.goodUnits || null} reason="לא דווחו יחידות" /> },
-    ...(includeCost ? [{ key: "unit", header: "₪ ליחידה", width: 84, numeric: true, sortable: true, exportType: "unit_price", value: unitCost, cell: (job: JobLaborSummary) => <Money value={unitCost(job)} precision="unit" reason="אין יחידות או תעריף" /> } satisfies DataColumn<JobLaborSummary>] : []),
+    ...(includeCost ? [{ key: "unit", header: "עלות ליחידה", width: 92, numeric: true, sortable: true, exportType: "unit_price", value: unitCost, cell: (job: JobLaborSummary) => <Money value={unitCost(job)} precision="line" reason="אין יחידות או תעריף" /> } satisfies DataColumn<JobLaborSummary>] : []),
     { key: "perHour", header: "יח׳ לשעת ייצור", width: 96, numeric: true, hideBelow: "xl", exportType: "decimal", value: perProductionHour, cell: (job) => <Num value={perProductionHour(job)} /> },
   ];
 
   const jobFigures: FigureItem[] = [
-    { key: "hours", label: "שעות בפק״עות (ש:ד)", value: hm(jobTotals.seconds / 60) },
-    ...(includeCost ? [{ key: "cost", label: "עלות עבודה", value: <Money value={jobTotals.cost} /> } satisfies FigureItem] : []),
-    { key: "jobs", label: "פק״עות", value: int(jobRows.length) },
+    // Every figure is a link (§3.1): hours and cost re-sort the table by that figure; the count jumps to the table.
+    { key: "hours", label: "שעות בפק״עות (ש:ד)", value: hm(jobTotals.seconds / 60), href: url.hrefWith({ sort: "hours" }), active: sortParam === "hours" },
+    ...(includeCost ? [{ key: "cost", label: "עלות עבודה", value: <Money value={jobTotals.cost} />, href: url.hrefWith({ sort: null }) } satisfies FigureItem] : []),
+    { key: "jobs", label: "פק״עות", value: int(jobRows.length), href: "#labor-jobs" },
     ...(includeCost && jobTotals.uncosted > 0 ? [{ key: "uncosted", label: "שעות בלי תעריף (ש:ד)", value: hm(jobTotals.uncosted / 60), tone: "due", href: "/admin/hr/attendance?settings=1", title: "עובדים בלי תעריף שעה: השעות שלהם לא מתומחרות. הגדרת תעריף ›" } satisfies FigureItem] : []),
   ];
 
@@ -180,8 +183,8 @@ export function LaborBoard() {
         );
       },
     },
-    { key: "setup", header: "הכנה (ש:ד)", width: 80, numeric: true, hideBelow: "xl", sum: true, value: (row) => row.setupSeconds / 60, formatTotal: (total) => hm(total), exportType: "hours", exportValue: (row) => hours2(row.setupSeconds), cell: (row) => <Duration minutes={row.setupSeconds / 60} /> },
-    { key: "stoppage", header: "עצירה (ש:ד)", width: 80, numeric: true, hideBelow: "xl", sum: true, value: (row) => row.stoppageSeconds / 60, formatTotal: (total) => hm(total), exportType: "hours", exportValue: (row) => hours2(row.stoppageSeconds), cell: (row) => <Duration minutes={row.stoppageSeconds / 60} /> },
+    { key: "setup", header: "הכנה (ש:ד)", width: 80, numeric: true, hideBelow: "xl", sum: true, value: (row) => row.setupSeconds / 60, formatTotal: (total) => hm(total), exportLabel: "שעות הכנה", exportType: "hours", exportValue: (row) => hours2(row.setupSeconds), cell: (row) => <Duration minutes={row.setupSeconds / 60} /> },
+    { key: "stoppage", header: "עצירה (ש:ד)", width: 80, numeric: true, hideBelow: "xl", sum: true, value: (row) => row.stoppageSeconds / 60, formatTotal: (total) => hm(total), exportLabel: "שעות עצירה", exportType: "hours", exportValue: (row) => hours2(row.stoppageSeconds), cell: (row) => <Duration minutes={row.stoppageSeconds / 60} /> },
   ];
 
   const paretoColumns: DataColumn<Pareto>[] = [
@@ -194,7 +197,7 @@ export function LaborBoard() {
   ];
 
   const workerFigures: FigureItem[] = [
-    { key: "workers", label: "עובד ותחנה", value: int(workerAll.length), href: url.hrefWith({ below: null }), active: !below },
+    { key: "workers", label: "עובד ותחנה", value: int(workerAll.length), href: url.hrefWith({ below: null }) },
     { key: "below", label: `מתחת ל-${lowPct}% מהתקן`, value: int(lowCount), tone: lowCount ? "due" : "neutral", href: url.hrefWith({ below: "1" }), active: below },
     { key: "production", label: "שעות ייצור (ש:ד)", value: hm(workerSeconds / 60) },
     { key: "lost", label: "הכנה ועצירה (ש:ד)", value: hm(lostSeconds / 60), href: "#reasons" },
@@ -231,12 +234,18 @@ export function LaborBoard() {
   const setPeriod = (change: { period: PortalPeriod; from?: string | null; to?: string | null }) =>
     url.set({ period: change.period === "month" ? null : change.period, from: change.period === "custom" ? change.from ?? null : null, to: change.period === "custom" ? change.to ?? null : null });
 
+  const periodControl = (
+    <PeriodChips value={period} presets={LABOUR_PRESETS} labels={LABOUR_PERIOD_LABELS} from={range.from} to={range.to} onChange={setPeriod} size="compact" />
+  );
+  const chips: ActiveChip[] = below ? [{ key: "below", label: `מתחת ל-${lowPct}% מהתקן`, onRemove: () => url.set({ below: null }) }] : [];
+
   return (
-    <AppPage variant="fluid">
+    <AppPage variant="fluid" className="space-y-2 lg:pt-2">
       <PageHeader
         title="עלות עבודה"
         showTitleOnPhone
-        context={<span className="num">{period === "custom" ? "טווח" : PORTAL_PERIODS[period]} · {periodText}</span>}
+        context={<span className="num whitespace-nowrap">{periodText}</span>}
+        actions={[<span key="period" className="contents max-lg:hidden">{periodControl}</span>]}
         exportSlot={
           <ExportButton
             filename={xlsxFilename(tab === "jobs" ? "עלות עבודה לפי פקע" : "תפוקה לפי עובד", { from: range.from, to: range.to })}
@@ -259,7 +268,7 @@ export function LaborBoard() {
         ]}
         nudge={
           tab === "workers" && lowCount > 0 ? (
-            <AskChip variant="nudge" requires="get_labour_table" label={`✦ ${lowCount} עובדים מתחת ל-${lowPct}% מהתקן. למה? ›`} prompt={`טבלה של עובדים מתחת ל-${lowPct}% מהתקן בתקופה ${periodText}: עובד, תחנה, שעות ייצור, יחידות, אחוז מהתקן וסיבות ההכנה והעצירה המובילות.`} />
+            <AskChip variant="nudge" requires="get_labour_table" label={`${lowCount} מתחת ל-${lowPct}% · למה? ›`} prompt={`טבלה של עובדים מתחת ל-${lowPct}% מהתקן בתקופה ${periodText}: עובד, תחנה, שעות ייצור, יחידות, אחוז מהתקן וסיבות ההכנה והעצירה המובילות.`} />
           ) : undefined
         }
         tabs={{ tabs: [{ id: "jobs", label: "לפי פק״ע" }, { id: "workers", label: "לפי עובד" }], ariaLabel: "תצוגת עלות עבודה" }}
@@ -273,17 +282,20 @@ export function LaborBoard() {
 
       {tooLong ? null : <FigureStrip items={tab === "jobs" ? jobFigures : workerFigures} loading={active.loading} note={tab === "jobs" ? "מחיר מכירה מ-BINA: לא מסונכרן" : noStandard ? "לתחנות אין קצב מדורג" : undefined} ariaLabel="סיכום התקופה" />}
 
-      <div className="flex flex-wrap items-center gap-2">
-        <PeriodChips value={period} presets={LABOUR_PRESETS} labels={PORTAL_PERIODS} from={range.from} to={range.to} onChange={setPeriod} />
-        {tab === "workers" ? (
-          <ScopeSwitch size="sm" ariaLabel="סינון עובדים" options={[{ value: "all", label: "כולם" }, { value: "below", label: `מתחת ל-${lowPct}%` }]} value={below ? "below" : "all"} onChange={(value) => url.set({ below: value === "below" ? "1" : null })} />
-        ) : null}
-        {active.refreshing ? <RefreshingHint /> : null}
-      </div>
+      {/* Desktop: the period sits in the header and "מתחת ל-80%" is the figure above (a filter), so no toolbar row
+          is spent unless a filter is on (its chip) or a refresh is running. Phone: the chips scroll under the strip. */}
+      <div className="lg:hidden">{periodControl}</div>
+      {chips.length || active.refreshing ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <ActiveFilterChips chips={chips} onClearAll={() => url.set({ below: null })} />
+          {active.refreshing ? <RefreshingHint /> : null}
+        </div>
+      ) : null}
 
       {tooLong ? (
         <InlineError text={`אפשר להציג עד ${MAX_RANGE_DAYS} ימים. בחרו טווח קצר יותר.`} />
       ) : tab === "jobs" ? (
+        <div id="labor-jobs" className="scroll-mt-20">
         <DataTable
           density="compact"
           scrollX
@@ -348,6 +360,7 @@ export function LaborBoard() {
           )}
           empty={<EmptyLine text={`לא דווחה עבודה על פק״עות ב${periodText}. שעות נספרות רק ממשמרות בתחנות.`} />}
         />
+        </div>
       ) : (
         <>
           <DataTable

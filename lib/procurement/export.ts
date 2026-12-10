@@ -32,14 +32,28 @@ import { originRegionLabels } from "@/lib/procurement/supplier-roles";
 const ROLE_LABELS: Record<string, string> = { ...SUPPLIER_TYPE_LABELS };
 const ORIGIN_LABELS: Record<string, string> = { ...originRegionLabels };
 
-/** Money columns: typed in the one currency all rows share; otherwise a plain decimal next to a currency column. */
+/** The currency a money cell is formatted and totalled in: its ISO code, or "—" when BINA sent none. */
+const NO_CURRENCY = "—";
+const rowCurrency = (currency: string | null | undefined) => (isKnownCurrency(currency) ? String(currency) : NO_CURRENCY);
+const CURRENCY_CELL_WORDS: Record<string, string> = { ...CURRENCY_WORDS, [NO_CURRENCY]: "ללא מטבע" };
+
+/**
+ * Money columns: typed money / unit_price whose cells take their row's currency (kit `currencyKey`). A `sum` column
+ * gets one סה״כ row per currency when the rows mix currencies (never ₪ + $), and keeps #,##0.00## on unit prices.
+ */
 function moneyColumn(key: string, label: string, currency: string | null, options: { unitPrice?: boolean; sum?: boolean } = {}): XlsxColumn {
-  if (currency && isKnownCurrency(currency))
-    return { key, label, type: options.unitPrice ? "unit_price" : "money", currency, sum: options.sum };
-  return { key, label, type: "decimal", sum: false };
+  return {
+    key, label,
+    type: options.unitPrice ? "unit_price" : "money",
+    currency: currency && isKnownCurrency(currency) ? currency : "ILS",
+    currencyKey: "currency",
+    sum: options.sum,
+  };
 }
 
-const currencyColumn: XlsxColumn = { key: "currency", label: "מטבע", type: "text", labels: CURRENCY_WORDS };
+/** The currency column: shown when the rows are not all in one known currency (the per-currency totals key on it). */
+const currencyColumn: XlsxColumn = { key: "currency", label: "מטבע", type: "text", labels: CURRENCY_CELL_WORDS };
+const needsCurrencyColumn = (currency: string | null) => !(currency && isKnownCurrency(currency));
 
 /** פירוט שורות: exactly the lines given (the page passes its filtered rows). */
 export function procurementLinesSheet(lines: Array<ProcurementLine | MatchedLine>): XlsxSheet {
@@ -57,7 +71,7 @@ export function procurementLinesSheet(lines: Array<ProcurementLine | MatchedLine
     { key: "unit", label: "יחידה", type: "text" },
     moneyColumn("unit_price", "מחיר ליחידה", currency, { unitPrice: true }),
     moneyColumn("line_amount", "סכום שורה", currency, { sum: true }),
-    ...(currency && isKnownCurrency(currency) ? [] : [currencyColumn]),
+    ...(needsCurrencyColumn(currency) ? [currencyColumn] : []),
     { key: "note", label: "הערה", type: "text" },
   ];
   const rows = lines.map((line) => {
@@ -77,16 +91,32 @@ export function procurementLinesSheet(lines: Array<ProcurementLine | MatchedLine
       unit: line.unit,
       unit_price: line.unit_price,
       line_amount: line.line_amount,
-      currency: line.currency,
+      currency: rowCurrency(line.currency),
       note: notes.join(" · ") || null,
     } satisfies Record<string, XlsxCellValue>;
   });
-  return { name: "פירוט שורות", columns, rows };
+  return { name: "פירוט שורות", columns, rows, totals: true };
 }
 
-/** סיכום לפי ספק: ILS amounts (other currencies in their own text column, never added). */
+/**
+ * The other currencies of supplier rows as numeric columns, one per currency ("סכום $"), each in its own format
+ * with its own SUBTOTAL (§3.7: never text in a money column, never ₪ + $). Shared by the suppliers page export.
+ */
+export function otherCurrencyColumns(rows: Array<Pick<SupplierAgg, "other">>, label = "סכום"): XlsxColumn[] {
+  const codes = Array.from(new Set(rows.flatMap((row) => row.other.map((total) => total.currency))));
+  codes.sort((a, b) => (isKnownCurrency(a) ? 0 : 1) - (isKnownCurrency(b) ? 0 : 1) || a.localeCompare(b));
+  return codes.map((code) => isKnownCurrency(code)
+    ? { key: `other:${code}`, label: `${label} (${CURRENCY_WORDS[code] ?? code})`, type: "money", currency: code, sum: true }
+    : { key: `other:${code}`, label: `${label} (ללא מטבע)`, type: "decimal", sum: true });
+}
+
+/** The values for otherCurrencyColumns: { "other:USD": 2689.5 }. */
+export function otherCurrencyValues(row: Pick<SupplierAgg, "other">): Record<string, number> {
+  return Object.fromEntries(row.other.map((total) => [`other:${total.currency}`, total.amount]));
+}
+
+/** סיכום לפי ספק: ILS amounts, other currencies each in its own numeric column (never added). */
 export function supplierSummarySheet(rows: SupplierAgg[]): XlsxSheet {
-  const hasOther = rows.some((row) => row.other.length > 0);
   return {
     name: "סיכום לפי ספק",
     columns: [
@@ -96,10 +126,10 @@ export function supplierSummarySheet(rows: SupplierAgg[]): XlsxSheet {
       { key: "origin", label: "מקור", type: "text", labels: ORIGIN_LABELS },
       { key: "invoices", label: "חשבוניות", type: "integer", sum: true },
       { key: "lines", label: "שורות", type: "integer", sum: true },
-      { key: "amount", label: "סכום", type: "money", currency: "ILS", sum: true },
+      { key: "amount", label: "סכום (ש״ח)", type: "money", currency: "ILS", sum: true },
+      ...otherCurrencyColumns(rows),
       { key: "share", label: "% מהרכש", type: "percent" },
       { key: "lastInvoice", label: "חשבונית אחרונה", type: "date" },
-      ...(hasOther ? [{ key: "other", label: "במטבע אחר", type: "text" } as XlsxColumn] : []),
     ],
     rows: rows.map((row) => ({
       supplier_name: row.supplier_name,
@@ -109,9 +139,9 @@ export function supplierSummarySheet(rows: SupplierAgg[]): XlsxSheet {
       invoices: row.invoices,
       lines: row.lines,
       amount: row.amount,
+      ...otherCurrencyValues(row),
       share: row.share === null ? null : row.share / 100,
       lastInvoice: row.lastInvoice,
-      other: row.other.map((total) => `${total.amount.toFixed(2)} ${CURRENCY_WORDS[total.currency] ?? total.currency}`).join(" · ") || null,
     })),
   };
 }
@@ -132,12 +162,13 @@ export function itemSummarySheet(rows: ItemAgg[]): XlsxSheet {
       moneyColumn("lastPrice", "מחיר אחרון", currency, { unitPrice: true }),
       { key: "lastDate", label: "תאריך המחיר האחרון", type: "date" },
       moneyColumn("amount", "סכום", currency, { sum: true }),
-      ...(currency && isKnownCurrency(currency) ? [] : [currencyColumn]),
+      ...(needsCurrencyColumn(currency) ? [currencyColumn] : []),
     ],
     rows: rows.map((row) => ({
       item_code: row.item_code, item_name: row.item_name, unit: row.unit, lines: row.lines, suppliers: row.suppliers,
-      quantity: row.quantity, avgPrice: row.avgPrice, lastPrice: row.lastPrice, lastDate: row.lastDate, amount: row.amount, currency: row.currency,
+      quantity: row.quantity, avgPrice: row.avgPrice, lastPrice: row.lastPrice, lastDate: row.lastDate, amount: row.amount, currency: rowCurrency(row.currency),
     })),
+    totals: true,
   };
 }
 
@@ -158,12 +189,13 @@ export function quarterSummarySheet(rows: QuarterPivotRow[], quarters: string[])
       ...perQuarter,
       { key: "priceDelta", label: "שינוי מחיר (רבעון אחרון)", type: "percent" },
       { key: "quarterlyRate", label: "קצב רבעוני (כמות)", type: "decimal" },
-      ...(currency && isKnownCurrency(currency) ? [] : [currencyColumn]),
+      ...(needsCurrencyColumn(currency) ? [currencyColumn] : []),
     ],
+    totals: true,
     rows: rows.map((row) => {
       const out: Record<string, XlsxCellValue> = {
         item_code: row.item_code, item_name: row.item_name, supplier_name: row.supplier_name, unit: row.unit,
-        priceDelta: row.priceDelta === null ? null : row.priceDelta / 100, quarterlyRate: row.quarterlyRate, currency: row.currency,
+        priceDelta: row.priceDelta === null ? null : row.priceDelta / 100, quarterlyRate: row.quarterlyRate, currency: rowCurrency(row.currency),
       };
       for (const quarter of quarters) {
         out[`a:${quarter}`] = row.cells[quarter]?.amount ?? null;
@@ -197,6 +229,8 @@ export type ProcurementExportData = {
   to: string;
   sourceRows: number;
   latestSync?: string | null;
+  /** What the API returns in place of latestSync (newest synced_at among the matched rows). */
+  latestRecordTimestamp?: string | null;
   coverage: { excludedNonFinancialLines?: number };
   quarters: ServerQuarterRow[];
   suppliers: ServerSupplierRow[];
@@ -212,6 +246,15 @@ const dayLabel = (iso: string) => {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
   return match ? `${Number(match[3])}.${Number(match[2])}.${match[1]}` : iso;
 };
+
+/** "9.12.2026 20:52" (Israel time) for the פרטים sheet's "עדכניות BINA" row; null when unknown. */
+export function procurementFreshnessText(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return null;
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Jerusalem", year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(at).map((part) => [part.type, part.value]));
+  return `${Number(parts.day)}.${Number(parts.month)}.${parts.year} ${parts.hour}:${parts.minute}`;
+}
 
 /** Every caveat the server workbook must carry (truncation, currencies, excluded annotation lines). */
 export function procurementCaveats(data: Pick<ProcurementExportData, "invoiceLines" | "coverage" | "quartersTruncated" | "suppliersTruncated" | "itemsTruncated">, shownLines: number) {
@@ -233,7 +276,7 @@ export async function buildProcurementWorkbook(data: ProcurementExportData): Pro
   const search = data.appliedFilters?.keyboardLayoutSearch || data.appliedFilters?.search || "";
   const spec = procurementWorkbookSpec({
     lines,
-    suppliers: suppliersFromServer(data.suppliers ?? [], lines),
+    suppliers: suppliersFromServer(data.suppliers ?? [], lines, { linesComplete: Boolean(data.invoiceLines) && !data.invoiceLines?.truncated }),
     items: itemsFromServer(data.items ?? [], data.quarters ?? [], lines),
     pivot: { rows: quarterPivot(data.quarters ?? [], quarters, data), quarters },
     details: {
@@ -241,7 +284,7 @@ export async function buildProcurementWorkbook(data: ProcurementExportData): Pro
       range: `${dayLabel(data.from)}–${dayLabel(data.to)}`,
       filters: search ? { "חיפוש": search } : {},
       source: "BINA · חשבוניות ספק",
-      freshness: data.latestSync ? new Date(data.latestSync).toLocaleString("he-IL", { timeZone: "Asia/Jerusalem" }) : null,
+      freshness: procurementFreshnessText(data.latestSync ?? data.latestRecordTimestamp ?? null),
       rowCount: lines.length,
       caveats: procurementCaveats(data, lines.length),
     },

@@ -34,6 +34,8 @@ export type TaskRowProps = (FollowUpProps | QuoteProps) & {
   onReport?: (item: FollowUpItem) => void;
   /** Called after the row was resolved (done / snoozed / quote decided). */
   onResolved?: (id: string) => void;
+  /** Quotes: "menu" = one visible action + ⋯ (admin H4, manager lists); default = the three one-taps. */
+  quoteActions?: "buttons" | "menu";
   className?: string;
 };
 
@@ -127,7 +129,7 @@ function FollowUpRow({ item, showRep, onReport, onResolved, className }: FollowU
   );
 }
 
-function QuoteRow({ item, showRep, onResolved, className }: QuoteProps & Omit<TaskRowProps, "kind" | "item">) {
+function QuoteRow({ item, showRep, onResolved, quoteActions, className }: QuoteProps & Omit<TaskRowProps, "kind" | "item">) {
   const [hidden, setHidden] = useState(false);
   if (hidden) return null;
   const ref = item.client_ref || clientRefOf(item as unknown as { customer_code: number | null });
@@ -155,6 +157,7 @@ function QuoteRow({ item, showRep, onResolved, className }: QuoteProps & Omit<Ta
         }}
         onRestore={() => setHidden(false)}
         since={item.status_changed_at}
+        layout={quoteActions}
         className="relative z-[1] shrink-0"
       />
     </div>

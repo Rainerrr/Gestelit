@@ -25,7 +25,7 @@ import {
   addDays, isDayKey, israelToday, rangeLabel, sendJson, useJson, useUrlParams, weekNumber, weekStartOf,
 } from "@/app/admin/hr/labor/_components/hr-data";
 import {
-  byWorker, decorate, isOnShift, minutesOf, netShare, payrollSheets, SOURCE_LABELS, totalsOf,
+  byWorker, decorate, deviationOf, isOnShift, minutesOf, NET_OVER_GROSS_TITLE, netOverGross, netShare, payrollSheets, SOURCE_LABELS, totalsOf,
   type AttendanceResponse, type DecoratedRow, type WorkerWeek,
 } from "./attendance-model";
 import { AttendanceDrawer } from "./attendance-drawer";
@@ -115,7 +115,7 @@ export function AttendanceBoard() {
     { key: "toCheck", label: "לבדיקה", value: totals.flagged, tone: totals.flagged ? "due" : "neutral", href: url.hrefWith({ tab: "log", status: "flagged", day: null }), active: tab === "log" && status === "flagged" },
     ...(isCurrentWeek ? [{ key: "onShift", label: "במשמרת עכשיו", value: totals.onShift, href: url.hrefWith({ tab: "log", status: "on_shift", date: today, day: null }), active: tab === "log" && status === "on_shift" } satisfies FigureItem] : []),
     { key: "gross", label: "ברוטו (ש:ד)", value: hm(minutesOf(totals.gross)), title: "זמן נוכחות לפי השעון או הכניסה באפליקציה. משמרות פתוחות לא נספרות." },
-    { key: "net", label: "נטו (ש:ד)", value: hm(minutesOf(totals.net)), sub: netShare(totals.gross, totals.net) === null ? undefined : `${Math.round(netShare(totals.gross, totals.net) ?? 0)}% מהברוטו`, title: "זמן עבודה בתחנות: הכנה, ייצור ועצירה" },
+    { key: "net", label: netShare(totals.gross, totals.net) === null ? "נטו (ש:ד)" : `נטו (ש:ד) · ${Math.round(netShare(totals.gross, totals.net) ?? 0)}% מהברוטו`, value: hm(minutesOf(totals.net)), title: "זמן עבודה בתחנות: הכנה, ייצור ועצירה" },
     ...(labourCost !== null ? [{ key: "cost", label: "עלות עבודה", value: <Money value={labourCost} />, href: `/admin/hr/labor?period=custom&from=${from}&to=${to}`, title: uncosted ? `שעות ללא תעריף לא מתומחרות (${hm(uncosted / 60)})` : undefined } satisfies FigureItem] : []),
   ];
 
@@ -124,7 +124,7 @@ export function AttendanceBoard() {
     key: day,
     header: <span className={cn(day === today && "text-foreground")}>{weekdayDate(day)}</span>,
     exportLabel: date(day),
-    width: 76,
+    width: 72,
     numeric: true,
     value: (week) => minutesOf(week.days[day]?.station_seconds),
     cell: (week) => {
@@ -136,10 +136,10 @@ export function AttendanceBoard() {
         <button
           type="button"
           onClick={() => openDay(row.key)}
-          title={exception?.text ?? `נטו ${hm(minutesOf(row.station_seconds))} · ברוטו ${hm(minutesOf(row.gross_seconds))}`}
+          title={exception?.title ?? exception?.text ?? `נטו ${hm(minutesOf(row.station_seconds))} · ברוטו ${hm(minutesOf(row.gross_seconds))}`}
           aria-label={`${week.name}, ${weekdayDate(day)}: ${open ? "במשמרת" : `נטו ${hm(minutesOf(row.station_seconds))}`}${exception?.flagged ? `, ${exception.text}` : ""}`}
           className={cn(
-            "-mx-1.5 inline-flex h-7 min-w-14 items-center justify-end gap-1 rounded px-1.5 num hover:ring-1 hover:ring-rule-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "-mx-1.5 inline-flex h-6 min-w-12 items-center justify-end gap-1 rounded px-1.5 num hover:ring-1 hover:ring-rule-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             exception?.flagged && TONE_CELL[exception.tone],
             openKey === row.key && "ring-2 ring-primary",
           )}
@@ -154,7 +154,7 @@ export function AttendanceBoard() {
     {
       key: "worker",
       header: "עובד",
-      width: 168,
+      width: 160,
       exportLabel: "עובד",
       exportValue: (week) => week.name,
       cell: (week) => (
@@ -166,8 +166,10 @@ export function AttendanceBoard() {
     },
     ...dayColumns,
     { key: "net", header: "נטו (ש:ד)", width: 80, numeric: true, sum: true, value: (week) => week.net / 60, formatTotal: (total) => hm(total), exportType: "hours", exportValue: (week) => Math.round(week.net / 36) / 100, cell: (week) => <Duration minutes={week.net / 60} className="font-medium" /> },
-    { key: "gross", header: "ברוטו (ש:ד)", width: 84, numeric: true, sum: true, value: (week) => week.gross / 60, formatTotal: (total) => hm(total), exportType: "hours", exportValue: (week) => Math.round(week.gross / 36) / 100, cell: (week) => (week.gross ? <Duration minutes={week.gross / 60} /> : <Dash reason="אין נוכחות רשומה" />) },
-    { key: "share", header: "% נטו", width: 64, numeric: true, value: (week) => netShare(week.gross, week.net), cell: (week) => <Pct value={netShare(week.gross, week.net)} reason="אין נוכחות רשומה" />, hideBelow: "lg" },
+    { key: "gross", header: "ברוטו (ש:ד)", width: 80, numeric: true, sum: true, value: (week) => week.gross / 60, formatTotal: (total) => hm(total), exportType: "hours", exportValue: (week) => Math.round(week.gross / 36) / 100, cell: (week) => (week.gross ? <Duration minutes={week.gross / 60} /> : <Dash reason="אין נוכחות רשומה" />) },
+    { key: "share", header: "% נטו", width: 64, numeric: true, value: (week) => netShare(week.gross, week.net), cell: (week) => (netOverGross(week.gross, week.net)
+      ? <span className="rounded bg-due-tint px-1 text-due" title={NET_OVER_GROSS_TITLE}><Pct value={netShare(week.gross, week.net)} /></span>
+      : <Pct value={netShare(week.gross, week.net)} reason="אין נוכחות רשומה" />), hideBelow: "lg" },
   ];
 
   /* ---------- Daily log ---------- */
@@ -195,8 +197,21 @@ export function AttendanceBoard() {
     },
     { key: "gross", header: "ברוטו (ש:ד)", width: 84, numeric: true, sum: true, value: (row) => (isOnShift(row.exception) ? null : minutesOf(row.gross_seconds)), formatTotal: (total) => hm(total), exportType: "hours", exportValue: (row) => (isOnShift(row.exception) || row.gross_seconds === null ? null : Math.round(row.gross_seconds / 36) / 100), cell: (row) => (isOnShift(row.exception) ? <Dash reason="המשמרת עדיין פתוחה" /> : <Duration minutes={minutesOf(row.gross_seconds)} reason="אין נוכחות רשומה" />) },
     { key: "net", header: "נטו (ש:ד)", width: 80, numeric: true, sum: true, value: (row) => minutesOf(row.station_seconds), formatTotal: (total) => hm(total), exportType: "hours", exportValue: (row) => Math.round(row.station_seconds / 36) / 100, cell: (row) => <Duration minutes={minutesOf(row.station_seconds)} className="font-medium" /> },
-    { key: "deviation", header: "סטייה", width: 64, numeric: true, hideBelow: "lg", value: (row) => row.deviation_pct, exportType: "percent", exportValue: (row) => (row.deviation_pct === null ? null : row.deviation_pct / 100), cell: (row) => <Pct value={row.deviation_pct} /> },
-    { key: "status", header: "מצב", width: 104, exportValue: (row) => row.exception?.text ?? "", cell: (row) => <StatusMark text={row.exception?.text} tone={row.exception?.tone ?? "neutral"} /> },
+    {
+      key: "deviation",
+      header: "סטייה",
+      width: 64,
+      numeric: true,
+      hideBelow: "lg",
+      value: (row) => deviationOf(row),
+      exportType: "percent",
+      exportValue: (row) => (deviationOf(row) === null ? null : (deviationOf(row) as number) / 100),
+      // Net above gross: a deviation of "0%" next to "לבדיקה" contradicts itself, so the cell says why instead.
+      cell: (row) => (netOverGross(row.gross_seconds, row.station_seconds)
+        ? <span className="text-due" title={NET_OVER_GROSS_TITLE}>—</span>
+        : <Pct value={deviationOf(row)} />),
+    },
+    { key: "status", header: "מצב", width: 104, exportValue: (row) => row.exception?.text ?? "", cell: (row) => <StatusMark text={row.exception?.text} tone={row.exception?.tone ?? "neutral"} title={row.exception?.title} /> },
     ...(showSource ? [{ key: "source", header: "מקור", width: 88, hideBelow: "xl", exportValue: (row: DecoratedRow) => (row.gross_source ? SOURCE_LABELS[row.gross_source] : ""), cell: (row: DecoratedRow) => (row.gross_source && row.gross_source !== "app" ? SOURCE_LABELS[row.gross_source] : null) } satisfies DataColumn<DecoratedRow>] : []),
     {
       key: "action",
@@ -204,7 +219,7 @@ export function AttendanceBoard() {
       width: 64,
       noExport: true,
       cell: (row) => (
-        <Button variant="ghost" size="sm" className="h-7 px-2 text-[13px]" onClick={() => openDay(row.key)}>
+        <Button variant="ghost" size="sm" className="h-6 px-2 text-[13px]" onClick={() => openDay(row.key)}>
           {row.gross_source === "app" || row.gross_source === null ? "תיקון" : "פירוט"}
         </Button>
       ),
@@ -216,17 +231,16 @@ export function AttendanceBoard() {
     ...(dayFilter ? [{ key: "date", label: `יום ${weekdayDate(dayFilter)}`, onRemove: () => url.set({ date: null }) }] : []),
     ...(q ? [{ key: "q", label: `חיפוש: ${q}`, onRemove: () => { setQDraft(""); url.set({ q: null }); } }] : []),
   ];
-  const context = (
-    <span className="inline-flex flex-wrap items-center gap-x-2">
-      <span className="num">שבוע {weekNumber(week)} · {rangeLabel(from, to)}</span>
-      {thresholds ? <span>· לבדיקה מעל {Math.round(thresholds.ignorePct)}%, התראה מ-{Math.round(thresholds.alertPct)}%</span> : null}
-    </span>
-  );
+  const thresholdText = thresholds ? `לבדיקה מעל ${Math.round(thresholds.ignorePct)}% סטייה, התראה מ-${Math.round(thresholds.alertPct)}%.` : null;
+  // One line (R1): the thresholds live in the tooltip and the ⓘ footnote, not in the header.
+  // Short range ("6.12–12.12", the year is in the tooltip) so the line survives a pushed page (drawer open).
+  const shortDay = (key: string) => key.slice(8).replace(/^0/, "") + "." + key.slice(5, 7).replace(/^0/, "");
+  const context = <span className="num whitespace-nowrap" title={[rangeLabel(from, to), thresholdText].filter(Boolean).join(" · ")}>שבוע {weekNumber(week)} · {shortDay(from)}–{shortDay(to)}</span>;
   const exportRows = tab === "log" ? logRows : searched;
   const statusLabel = STATUS_OPTIONS.find((option) => option.value === status)?.label;
 
   const weekNav = (
-    <span className="inline-flex items-center gap-1" key="week-nav">
+    <span className="inline-flex shrink-0 items-center gap-1" key="week-nav">
       <Button asChild variant="outline" size="icon" className="h-9 w-9" aria-label="שבוע קודם">
         <Link href={url.hrefWith({ week: addDays(week, -7), date: null, day: null })} scroll={false}><ChevronRight /></Link>
       </Button>
@@ -242,12 +256,12 @@ export function AttendanceBoard() {
   );
 
   return (
-    <AppPage variant="fluid">
+    <AppPage variant="fluid" className="space-y-2 lg:pt-2">
       <PageHeader
         title="נוכחות ושעות"
         context={context}
         showTitleOnPhone
-        actions={[weekNav]}
+        actions={[<span key="week-nav" className="contents max-lg:hidden">{weekNav}</span>]}
         exportSlot={
           <ExportButton
             label="ייצוא לשכר"
@@ -281,7 +295,9 @@ export function AttendanceBoard() {
             <AskChip
               variant="nudge"
               requires="get_labour_table"
-              label={`✦ ${totals.flagged} ימי עבודה לבדיקה בשבוע הזה. מי חרג ולמה? ›`}
+              label={`${totals.flagged} ימים לבדיקה · מי חרג ולמה? ›`}
+              // Phone: the ✦ tab is one tap away; the nudge line would push the first row below the fold.
+              className="max-lg:hidden"
               prompt={`טבלה של ימי העבודה שחרגו בשבוע ${rangeLabel(from, to)}: עובד, תאריך, ברוטו, נטו וסטייה, ממוינת לפי הסטייה.`}
             />
           ) : undefined
@@ -309,7 +325,7 @@ export function AttendanceBoard() {
         {tab === "log" ? <ScopeSwitch size="sm" ariaLabel="מצב" options={STATUS_OPTIONS} value={status} onChange={(value) => url.set({ status: value === "all" ? null : value, day: null })} /> : null}
         <form
           role="search"
-          className="w-full sm:w-[260px]"
+          className="min-w-0 flex-1 basis-40 sm:max-w-[260px]"
           onSubmit={(event) => {
             event.preventDefault();
             url.set({ q: qDraft.trim() || null });
@@ -325,9 +341,10 @@ export function AttendanceBoard() {
               if (!event.target.value) url.set({ q: null });
             }}
             onBlur={() => qDraft.trim() !== q && url.set({ q: qDraft.trim() || null })}
-            className="h-8"
+            className="md:h-8"
           />
         </form>
+        <span className="contents lg:hidden">{weekNav}</span>
         <ActiveFilterChips chips={chips} onClearAll={() => { setQDraft(""); url.set({ q: null, date: null, status: null }); }} />
         {attendance.refreshing ? <RefreshingHint /> : null}
       </div>
@@ -394,8 +411,8 @@ export function AttendanceBoard() {
         />
       )}
 
-      <Footnote info="ברוטו מגיע משעון הנוכחות (קונקטים או קובץ), ואם אין, מהכניסה הראשונה באפליקציה ועד הפעולה האחרונה. נטו הוא סכום הזמן במשמרות בתחנות. סטייה = החלק מהברוטו שלא היה עבודה בתחנה.">
-        נטו = זמן עבודה בתחנות. ההתראות נשלחות רק על ימים שהסתיימו.
+      <Footnote info={`ברוטו מגיע משעון הנוכחות (קונקטים או קובץ), ואם אין, מהכניסה הראשונה באפליקציה ועד היציאה או הפעולה האחרונה. נטו הוא סכום הזמן במשמרות בתחנות. סטייה = החלק מהברוטו שלא היה עבודה בתחנה.${thresholdText ? ` ${thresholdText}` : ""}`}>
+        נטו = זמן עבודה בתחנות.{thresholdText ? ` ${thresholdText}` : ""} ההתראות נשלחות רק על ימים שהסתיימו.
       </Footnote>
 
       <AttendanceDrawer key={openRow?.key ?? "none"} row={openRow} onClose={() => url.set({ day: null })} onSaved={handleSaved} />

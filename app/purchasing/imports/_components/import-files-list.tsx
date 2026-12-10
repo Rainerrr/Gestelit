@@ -9,12 +9,12 @@ import { ActiveFilterChips } from "@/components/kit/page/active-filter-chips";
 import { DataTable, type DataColumn } from "@/components/kit/data/data-table";
 import { FigureStrip, type FigureItem } from "@/components/kit/data/figure-strip";
 import { ExportButton } from "@/components/kit/data/export-button";
-import { Dash, Delta, Money, Pct, Qty } from "@/components/kit/data/cells";
+import { Dash, Delta, Money, Qty } from "@/components/kit/data/cells";
 import { StatusMark } from "@/components/kit/data/status-mark";
 import { EmptyLine, Footnote, RefreshingHint } from "@/components/kit/data/states";
 import { AskChip } from "@/components/ai/ask-chip";
 import { useUrlFilters } from "@/lib/sales/url-state";
-import { date, int, money, qty } from "@/lib/format/display";
+import { date, int, money, pct, qty } from "@/lib/format/display";
 import { xlsxFilename } from "@/lib/export/xlsx-filename";
 import type { XlsxSheet } from "@/lib/export/xlsx";
 import { defaultPaperRange, type PaperAnalysis } from "@/lib/paper/summary";
@@ -24,6 +24,7 @@ import { useJson } from "../../_components/use-json";
 import { usePurchasingTabs } from "../../_components/purchasing-tabs";
 import { registerPurchasingBadges } from "../../_components/nav-badges";
 import { SearchBox, Toolbar } from "../../_components/toolbar";
+import { idColumnWidth } from "../../_components/ledger-tables";
 import { STATE_LABELS, currentStage, localPriceFor, localPriceIndex, upliftPct, type ImportFileRow, type ImportsPayload } from "./import-data";
 
 /**
@@ -85,15 +86,22 @@ export function ImportFilesList() {
     { key: "open", label: "תיקים פתוחים", value: int(open), href: filters.hrefFor({ state: state === "estimated" ? null : "estimated" }), active: state === "estimated" },
   ] : [];
 
+  // Fits the 836px surface at 1093 without a sideways scroll (8 columns, ≤ 830px): the estimate and the uplift join
+  // from xl, where "₪ לטון" then reads as the actual next to its estimate. IDs never truncate.
+  const refWidth = idColumnWidth(rows.map((row) => row.reference), 100);
   const columns: DataColumn<Row>[] = [
-    { key: "ref", header: "אסמכתא", width: 100, cell: (row) => <bdi dir="ltr" className="num font-medium">{row.reference}</bdi> },
-    { key: "supplier", header: "ספק", width: 150, cell: (row) => <span className="block truncate" title={row.supplier_name}>{row.supplier_name || <Dash />}</span> },
+    { key: "ref", header: "אסמכתא", width: refWidth, truncate: false, cell: (row) => <bdi dir="ltr" className="num font-medium">{row.reference}</bdi> },
+    { key: "supplier", header: "ספק", width: 124, cell: (row) => <span className="block truncate" title={row.supplier_name}>{row.supplier_name || <Dash />}</span> },
     { key: "family", header: "משפחה", width: 112, hideBelow: "xl", cell: (row) => row.paper_type ?? <Dash /> },
     { key: "date", header: "תאריך", width: 88, cell: (row) => (row.order_date ? <span className="num">{date(row.order_date)}</span> : <Dash />) },
     { key: "tons", header: "טון", width: 64, numeric: true, cell: (row) => <Qty value={row.total_tons} reason="חסרה כמות בטון" />, value: (row) => row.total_tons, sum: true },
-    { key: "est", header: "₪ לטון הערכה", width: 104, numeric: true, cell: (row) => <Money value={row.estimated.per_ton_ils} reason={row.lines_missing_fx ? "חסר שער" : "חסר נתון"} />, value: (row) => row.estimated.per_ton_ils },
-    { key: "actual", header: "₪ לטון בפועל", width: 104, numeric: true, cell: (row) => (row.status === "final" ? <Money value={row.final.per_ton_ils} reason={row.lines_missing_fx ? "חסר שער" : "חסר נתון"} /> : <Dash reason="התיק עדיין בהערכה" />), value: (row) => (row.status === "final" ? row.final.per_ton_ils : null) },
-    { key: "uplift", header: <span title="עלות מועמסת מעל ערך הסחורה">על הסחורה</span>, width: 84, numeric: true, hideBelow: "lg", cell: (row) => (row.uplift == null ? <Dash /> : <span className="num">+<Pct value={row.uplift} /></span>), value: (row) => row.uplift },
+    { key: "est", header: "₪ לטון הערכה", width: 104, numeric: true, hideBelow: "xl", cell: (row) => <Money value={row.estimated.per_ton_ils} reason={row.lines_missing_fx ? "חסר שער" : "חסר נתון"} />, value: (row) => row.estimated.per_ton_ils },
+    {
+      key: "perTon", header: <span title="תיק סופי: עלות בפועל. תיק בהערכה: ההערכה (ראו עמודת מצב).">₪ לטון</span>, width: 104, numeric: true,
+      cell: (row) => <Money value={row.perTon} reason={row.lines_missing_fx ? "חסר שער" : "חסר נתון"} title={row.status === "final" ? "בפועל" : "הערכה: התיק עדיין פתוח"} />,
+      value: (row) => row.perTon, exportLabel: "₪ לטון (בפועל או הערכה)",
+    },
+    { key: "uplift", header: <span title="עלות מועמסת מעל ערך הסחורה">על הסחורה</span>, width: 84, numeric: true, hideBelow: "xl", cell: (row) => <SignedPct value={row.uplift} />, value: (row) => row.uplift },
     {
       key: "vslocal", header: <span title="₪ לטון של התיק פחות ₪ לטון של אותה משפחה ברכש מקומי באותה שנה">מול מקומי</span>, width: 96, numeric: true,
       cell: (row) => (row.vsLocal == null ? <Dash reason={row.paper_type ? "אין רכש מקומי של המשפחה בשנה זו" : "חסרה משפחת נייר בתיק"} /> : <span title={row.local != null ? `מקומי ${money(row.local)} לטון (${row.localYear})` : undefined}><Delta value={row.vsLocal} kind="abs" good="down" /></span>),
@@ -180,4 +188,10 @@ export function ImportFilesList() {
       </Footnote>
     </AppPage>
   );
+}
+
+/** "+11%" / "-3%" as one left-to-right run (a bare "+" before a bidi-isolated number renders "11%+"). */
+function SignedPct({ value }: { value: number | null }) {
+  if (value == null) return <Dash />;
+  return <bdi dir="ltr" className="num whitespace-nowrap">{value > 0 ? "+" : ""}{pct(value)}</bdi>;
 }

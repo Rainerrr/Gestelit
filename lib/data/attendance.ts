@@ -6,6 +6,7 @@ import {
   type ExternalClockEntry,
 } from "@/lib/integrations/connecteam";
 import type { HourlyRate } from "@/lib/labor/labor-math";
+import { clockOutError, jerusalemLocalIso } from "@/lib/labor/clock-in-correction";
 
 /**
  * HR-sensitive data access (attendance, rates, thresholds). Server only.
@@ -70,6 +71,41 @@ export async function correctAppClockIn(
     throw new Error(known ? known[1] : "CLOCK_IN_CORRECTION_FAILED");
   }
   return data as string;
+}
+
+/**
+ * HR correction of an in-app clock-out (admin spec §5.18). Sets the day's app clock-out, which the labour functions
+ * already prefer over the last action (COALESCE(app.clock_out_at, last activity)). Needs the day's app clock-in.
+ * Audit: corrected_by / corrected_at, and the reason (with the replaced stored time, if any) appended to the note.
+ */
+export async function correctAppClockOut(
+  input: { workerId: string; workDate: string; time: string; note: string },
+  actorId: string,
+  now: Date = new Date(),
+): Promise<string> {
+  const supabase = createServiceSupabase();
+  const { data: row, error: readError } = await supabase
+    .from("worker_attendance")
+    .select("id,clock_in_at,clock_out_at,note")
+    .eq("worker_id", input.workerId)
+    .eq("work_date", input.workDate)
+    .eq("source", "app")
+    .maybeSingle();
+  if (readError) throw new Error("CLOCK_OUT_CORRECTION_FAILED");
+  const clockOutAt = jerusalemLocalIso(input.workDate, input.time);
+  const invalid = clockOutError(clockOutAt, row?.clock_in_at ?? null, now);
+  if (invalid || !row) throw new Error(invalid ?? "CLOCK_OUT_NO_CLOCK_IN");
+  const previous = row.clock_out_at
+    ? new Intl.DateTimeFormat("he-IL", { timeZone: "Asia/Jerusalem", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(row.clock_out_at))
+    : null;
+  const entry = `יציאה ${input.time}${previous ? ` (היה ${previous})` : ""}: ${input.note}`;
+  const note = (row.note ? `${row.note} · ${entry}` : entry).slice(-500);
+  const { error } = await supabase
+    .from("worker_attendance")
+    .update({ clock_out_at: clockOutAt, corrected_by: actorId, corrected_at: now.toISOString(), note, updated_at: now.toISOString() })
+    .eq("id", row.id);
+  if (error) throw new Error("CLOCK_OUT_CORRECTION_FAILED");
+  return clockOutAt;
 }
 
 export async function fetchHrSettings(): Promise<HrSettings> {

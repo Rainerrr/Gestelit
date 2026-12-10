@@ -34,7 +34,8 @@ export function UnavailableValue({ className }: { className?: string }) {
 export function MoneyCell({ value, currency = "ILS", locked, className }: { value: number | string | null | undefined; currency?: string; locked?: boolean; className?: string }) {
   if (locked) return <LockedValue className={className} />;
   if (value === null || value === undefined || value === "") return <UnavailableValue className={className} />;
-  return <span className={cn("tabular-nums", className)}>{fmt.money(value, currency)}</span>;
+  // Isolated LTR, so "1,404 ₪" never flips to "₪ 1,404" inside an RTL row (₪ is a bidi terminator).
+  return <bdi dir="ltr" className={cn("tabular-nums whitespace-nowrap", className)}>{fmt.money(value, currency)}</bdi>;
 }
 
 export function DateCell({ value, relative, withTime, className }: { value: string | null | undefined; relative?: boolean; withTime?: boolean; className?: string }) {

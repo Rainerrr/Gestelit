@@ -29,18 +29,19 @@ export function AgingStrip({ buckets, currency = "ILS", className }: { buckets: 
           <span key={bucket.key} className={cn("h-full", RAMP[Math.min(index, RAMP.length - 1)])} style={{ width: `${(Math.max(0, bucket.amount) / total) * 100}%` }} />
         ))}
       </div>
-      <div className="flex w-full">
+      {/* Label, amount and share stack start-aligned in one column per bucket, in bucket order. Phone: 3 + 2. */}
+      <div className="grid w-full grid-cols-3 gap-x-2 gap-y-2 sm:grid-cols-5">
         {buckets.map((bucket) => {
           const share = (Math.max(0, bucket.amount) / total) * 100;
           const body = (
             <>
               <span className="block text-[12px] text-muted-foreground">{bucket.label}</span>
-              <bdi dir="ltr" className="block num text-[13px] font-medium">{money(bucket.amount, currency)}</bdi>
-              <span className="block num text-[11px] text-ink-3">{pct(share)}</span>
+              <span className="block whitespace-nowrap text-start num text-[13px] font-medium"><bdi dir="ltr">{money(bucket.amount, currency)}</bdi></span>
+              <span className="block text-start num text-[11px] text-ink-3"><bdi dir="ltr">{pct(share)}</bdi></span>
             </>
           );
           return (
-            <div key={bucket.key} className="min-w-[72px] flex-1 pe-2">
+            <div key={bucket.key} className="min-w-0 text-start">
               {bucket.href ? <a href={bucket.href} className="block rounded hover:bg-sunken">{body}</a> : body}
             </div>
           );

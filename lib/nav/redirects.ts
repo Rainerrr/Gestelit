@@ -76,16 +76,25 @@ type NextRedirect = {
 
 const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/** The route that finishes a tab / renamed-param redirect with legacyTarget() (app/api/nav/legacy/route.ts). */
+export const LEGACY_RESOLVER = "/api/nav/legacy";
+
+/** Is `from` an old path this list knows (the resolver only redirects those)? */
+export const isLegacyPath = (from: string) => LEGACY_REDIRECTS.some((entry) => entry.from === from);
+
 /**
- * The same list as next.config.ts redirects(): tab-specific rules first, then param renames, then the plain move.
- * Next keeps the old query string and lets the destination's own query win, so `query` overrides and the rest passes
- * through. A renamed param is captured with `has` and written under its new name (the old name rides along unused).
+ * The same list as next.config.ts redirects(): tab rules and param renames first, then the plain move.
+ * Next always passes the old query string through to a redirect's destination, so a rule that matched on ?tab= or
+ * on a renamed param would leak it into the new URL (/purchasing/finance?tab=finance). Those rules therefore go
+ * through LEGACY_RESOLVER, which computes the clean target with legacyTarget() (tab dropped, params renamed).
+ * Plain moves go straight to their target (their params are the user's filters and are kept).
  */
 export function nextRedirects(): NextRedirect[] {
   const withQuery = (to: string, query: Record<string, string>) => {
     const entries = Object.entries(query);
     return entries.length ? `${to}?${entries.map(([key, value]) => `${key}=${value}`).join("&")}` : to;
   };
+  const resolver = (from: string) => `${LEGACY_RESOLVER}?from=${from}`;
   const tabRules: NextRedirect[] = [];
   const renameRules: NextRedirect[] = [];
   const plainRules: NextRedirect[] = [];
@@ -94,16 +103,16 @@ export function nextRedirects(): NextRedirect[] {
       tabRules.push({
         source: entry.from,
         has: [{ type: "query", key: "tab", value: escapeRegex(entry.tab) }],
-        destination: withQuery(entry.to, entry.query ?? {}),
+        destination: resolver(entry.from),
         permanent: false,
       });
       continue;
     }
-    for (const [oldKey, newKey] of Object.entries(entry.rename ?? {})) {
+    for (const oldKey of Object.keys(entry.rename ?? {})) {
       renameRules.push({
         source: entry.from,
-        has: [{ type: "query", key: oldKey, value: "(?<renamed>.+)" }],
-        destination: withQuery(entry.to, { ...(entry.query ?? {}), [newKey]: ":renamed" }),
+        has: [{ type: "query", key: oldKey }],
+        destination: resolver(entry.from),
         permanent: false,
       });
     }

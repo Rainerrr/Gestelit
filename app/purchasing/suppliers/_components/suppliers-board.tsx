@@ -22,10 +22,11 @@ import { AskChip } from "@/components/ai/ask-chip";
 import { useUrlFilters } from "@/lib/sales/url-state";
 import { date, int, money, unitPrice } from "@/lib/format/display";
 import { xlsxFilename } from "@/lib/export/xlsx-filename";
+import { otherCurrencyColumns, otherCurrencyValues } from "@/lib/procurement/export";
 import type { XlsxSheet } from "@/lib/export/xlsx";
 import { filterHebrew } from "@/lib/search/hebrew";
 import { SUPPLIER_ROLES } from "@/lib/procurement/supplier-roles";
-import { SUPPLIER_TYPE_LABELS, isKnownCurrency, suppliersFromServer, type ProcurementReport, type SupplierAgg, type SupplierTypeFilter } from "@/lib/procurement/ledger";
+import { SUPPLIER_TYPE_LABELS, isKnownCurrency, supplierAggTotals, suppliersFromServer, type ProcurementReport, type SupplierAgg, type SupplierTypeFilter } from "@/lib/procurement/ledger";
 import { useJson } from "../../_components/use-json";
 import { usePurchasingTabs } from "../../_components/purchasing-tabs";
 import { registerPurchasingBadges } from "../../_components/nav-badges";
@@ -35,7 +36,8 @@ import { OriginSelect, RoleSelect, useSupplierRoles } from "../../_components/su
 
 /**
  * ספקים (admin spec §5.15): every supplier bought from in the period with its spend, role and origin edited inline
- * (Hila can write since F0), and a drawer with the top items and, for admin, the capabilities and price list.
+ * (Hila can write since F0), and a drawer with the top items and the capabilities and price list (read for purchasing,
+ * edited by admin; the empty form stays hidden until "הוספת יכולת").
  */
 
 const PERIODS = ["ytd", "12m", "custom"] as const satisfies readonly PortalPeriod[];
@@ -76,7 +78,7 @@ export function SuppliersBoard() {
   }, [period, v.from, v.to]);
 
   const report = useJson<ProcurementReport>(`/api/admin/operations?${new URLSearchParams({ view: "procurement", from: range.from, to: range.to, lines: "1" })}`, { errorText: "לא הצלחנו לטעון את רשימת הספקים." });
-  const workspace = useJson<Workspace>(isAdmin ? "/api/admin/operations" : null);
+  const workspace = useJson<Workspace>(user ? "/api/admin/operations?view=capabilities" : null);
 
   const capabilityCount = useMemo(() => {
     const map = new Map<number, number>();
@@ -85,10 +87,12 @@ export function SuppliersBoard() {
   }, [workspace.data]);
 
   // The saved classification wins over the one the report was computed with.
-  const all = useMemo<SupplierAgg[]>(() => suppliersFromServer(report.data?.suppliers ?? [], report.data?.invoiceLines?.lines ?? []).map((row) => {
+  // Complete lines count each invoice once (an ILS + USD invoice is two roll-up rows), the same as /purchasing.
+  const linesComplete = Boolean(report.data?.invoiceLines) && !report.data?.invoiceLines?.truncated;
+  const all = useMemo<SupplierAgg[]>(() => suppliersFromServer(report.data?.suppliers ?? [], report.data?.invoiceLines?.lines ?? [], { linesComplete }).map((row) => {
     const saved = store.get(row.supplier_code);
     return saved ? { ...row, role: saved.role, origin: saved.origin_region } : row;
-  }), [report.data, store]);
+  }), [report.data, store, linesComplete]);
 
   const rows = useMemo(() => {
     const scoped = all.filter((row) => (!role || (role === "unassigned" ? !row.role : row.role === role)) && (!origin || row.origin === origin));
@@ -107,23 +111,24 @@ export function SuppliersBoard() {
 
   const maxAmount = Math.max(0, ...rows.map((row) => row.amount ?? 0));
   const columns: DataColumn<SupplierAgg>[] = [
-    { key: "supplier", header: "ספק", width: 210, cell: (row) => <span className="block truncate font-medium" title={row.supplier_name}>{row.supplier_name}</span> },
+    { key: "supplier", header: "ספק", cell: (row) => <span className="block truncate font-medium" title={row.supplier_name}>{row.supplier_name}</span> },
     { key: "code", header: "קוד", width: 72, hideBelow: "xl", cell: (row) => <IdCell value={row.supplier_code} /> },
-    { key: "role", header: "סוג", width: 156, cell: (row) => <RoleSelect code={row.supplier_code} store={store} /> },
+    { key: "role", header: "סוג", width: 148, cell: (row) => <RoleSelect code={row.supplier_code} store={store} /> },
     { key: "origin", header: "מקור", width: 92, cell: (row) => <OriginSelect code={row.supplier_code} store={store} /> },
     {
-      key: "amount", header: "הוצאה בטווח (₪)", width: 140, numeric: true,
+      key: "amount", header: "הוצאה בטווח (₪)", width: 136, numeric: true,
       cell: (row) => (
         <span className="inline-flex flex-col items-end">
           <InCellBar value={row.amount} max={maxAmount}>{row.amount === null ? "—" : money(row.amount)}</InCellBar>
           {row.other.length ? <span className="text-[11px] text-muted-foreground"><CurrencyTotalsText totals={row.other} /></span> : null}
         </span>
       ),
-      value: (row) => row.amount, sum: true, formatTotal: (total) => money(total),
+      // Every currency in the totals row, one per line to the agora ("68,127.50 ₪" over "2,689.50 $"), never added.
+      value: (row) => row.amount, sum: true, formatTotal: () => <CurrencyTotalsText totals={supplierAggTotals(rows)} layout="stack" precision="line" />,
     },
     { key: "invoices", header: "חשבוניות", width: 80, numeric: true, cell: (row) => <Num value={row.invoices} />, value: (row) => row.invoices, sum: true },
-    { key: "last", header: "חשבונית אחרונה", width: 112, hideBelow: "lg", cell: (row) => (row.lastInvoice ? <span className="num">{date(row.lastInvoice)}</span> : <Dash reason="לפני השורות שנטענו" />) },
-    ...(isAdmin ? [{ key: "caps", header: "יכולות", width: 64, numeric: true, hideBelow: "lg" as const, cell: (row: SupplierAgg) => (row.supplier_code != null && capabilityCount.get(row.supplier_code) ? <Num value={capabilityCount.get(row.supplier_code)} /> : <span className="text-ink-3">—</span>) }] : []),
+    { key: "last", header: "חשבונית אחרונה", width: 108, hideBelow: "lg", cell: (row) => (row.lastInvoice ? <span className="num">{date(row.lastInvoice)}</span> : <Dash reason="לפני השורות שנטענו" />) },
+    ...(workspace.data ? [{ key: "caps", header: "יכולות", width: 64, numeric: true, hideBelow: "xl" as const, cell: (row: SupplierAgg) => (row.supplier_code != null && capabilityCount.get(row.supplier_code) ? <Num value={capabilityCount.get(row.supplier_code)} /> : <span className="text-ink-3">—</span>) }] : []),
   ];
 
   const exportSheet: XlsxSheet = {
@@ -133,8 +138,9 @@ export function SuppliersBoard() {
       { key: "supplier_code", label: "קוד ספק", type: "id" },
       { key: "role", label: "סוג", type: "text", labels: SUPPLIER_TYPE_LABELS },
       { key: "origin", label: "מקור", type: "text", labels: { local: "מקומי", import: "יבוא", unknown: "לא ידוע" } },
-      { key: "amount", label: "הוצאה בטווח", type: "money", currency: "ILS", sum: true },
-      { key: "other", label: "במטבע אחר", type: "text" },
+      { key: "amount", label: "הוצאה בטווח (ש״ח)", type: "money", currency: "ILS", sum: true },
+      // Each other currency in its own numeric column with its own total (§3.7), never text.
+      ...otherCurrencyColumns(rows, "הוצאה בטווח"),
       { key: "invoices", label: "חשבוניות", type: "integer", sum: true },
       { key: "lines", label: "שורות", type: "integer", sum: true },
       { key: "share", label: "% מהרכש", type: "percent" },
@@ -142,7 +148,7 @@ export function SuppliersBoard() {
     ],
     rows: rows.map((row) => ({
       supplier_name: row.supplier_name, supplier_code: row.supplier_code, role: row.role ?? "unassigned", origin: row.origin, amount: row.amount,
-      other: row.other.map((total) => `${total.amount.toFixed(2)} ${total.currency}`).join(" · ") || null,
+      ...otherCurrencyValues(row),
       invoices: row.invoices, lines: row.lines, share: row.share === null ? null : row.share / 100, last: row.lastInvoice,
     })),
   };
@@ -163,7 +169,7 @@ export function SuppliersBoard() {
         context={report.data ? <span className="num">{int(all.length)} ספקים · {int(unclassified)} לא מסווגים · {rangeText}</span> : undefined}
         tabs={tabs}
         actions={[<AskChip key="ask" label="הוצאה לפי ספק + אקסל" prompt={`טבלת הוצאה לפי ספק, ${rangeText}, עם סוג ומקור, ואקסל.`} requires="build_purchase_table" />]}
-        exportSlot={<ExportButton filename={xlsxFilename("ספקים", { search: q || null, from: range.from, to: range.to })} sheets={[exportSheet]} details={{ title: "ספקים · הוצאה בטווח", range: rangeText, filters: hebrewFilters, source: "BINA · חשבוניות ספק; סיווג ידני", caveats: ["הוצאה בש״ח; מטבעות אחרים בעמודה נפרדת ואינם מתווספים."] }} disabled={!rows.length} />}
+        exportSlot={<ExportButton filename={xlsxFilename("ספקים", { search: q || null, from: range.from, to: range.to })} sheets={[exportSheet]} details={{ title: "ספקים · הוצאה בטווח", range: rangeText, filters: hebrewFilters, source: "BINA · חשבוניות ספק; סיווג ידני", caveats: ["הוצאה בש״ח; כל מטבע אחר בעמודה משלו, עם סה״כ משלו, ואינו מתווסף לש״ח."] }} disabled={!rows.length} />}
         screen={{ screen: "suppliers", filters: { ...hebrewFilters, "טווח": rangeText }, counts: { rows: rows.length, unclassified, suppliers: all.length }, selection: open ? [{ type: "supplier", id: String(open.supplier_code), label: open.supplier_name }] : undefined }}
       />
       <FigureStrip items={figures} loading={report.loading} ariaLabel="סיכום ספקים" />
@@ -227,7 +233,11 @@ export function SuppliersBoard() {
         ) : null}
       >
         {open ? <SupplierItems report={report.data} code={open.supplier_code} /> : null}
-        {open && isAdmin && open.supplier_code != null ? <Capabilities code={open.supplier_code} rows={(workspace.data?.capabilities ?? []).filter((row) => Number(row.supplier_code) === open.supplier_code && row.is_active)} onSaved={workspace.retry} /> : null}
+        {open && open.supplier_code != null && (workspace.data || workspace.error) ? (
+          workspace.error && !workspace.data
+            ? <InlineError text="לא הצלחנו לטעון את היכולות והמחירון." onRetry={workspace.retry} />
+            : <Capabilities code={open.supplier_code} canEdit={isAdmin} rows={(workspace.data?.capabilities ?? []).filter((row) => Number(row.supplier_code) === open.supplier_code && row.is_active)} onSaved={workspace.retry} />
+        ) : null}
       </DetailDrawer>
     </AppPage>
   );
@@ -238,12 +248,18 @@ function SupplierItems({ report, code }: { report: ProcurementReport | null; cod
   return (
     <Section title="פריטים מובילים" count={items.length}>
       {items.length ? (
-        <table className="w-full text-[13px]">
+        // Fixed layout: the item name takes the free width; quantity and amount stay narrow.
+        <table className="w-full table-fixed text-[13px]">
+          <colgroup>
+            <col />
+            <col className="w-[96px]" />
+            <col className="w-[92px]" />
+          </colgroup>
           <tbody className="divide-y divide-border">
             {items.map((item) => (
               <tr key={`${item.item_code}|${item.item_name}|${item.unit}|${item.currency}`} className="h-9">
-                <td className="max-w-0 truncate pe-3" title={item.item_name ?? undefined}>{item.item_name ?? "—"}</td>
-                <td className="num whitespace-nowrap pe-3 text-end text-muted-foreground">{item.quantity != null && item.unit ? `${int(item.quantity)} ${item.unit}` : "—"}</td>
+                <td className="truncate pe-3" title={item.item_name ?? undefined}>{item.item_name ?? "—"}</td>
+                <td className="num truncate whitespace-nowrap pe-3 text-end text-muted-foreground">{item.quantity != null && item.unit ? `${int(item.quantity)} ${item.unit}` : "—"}</td>
                 <td className="whitespace-nowrap text-end">{isKnownCurrency(item.currency) ? <Money value={item.line_amount} currency={item.currency} /> : <Num value={item.line_amount} />}</td>
               </tr>
             ))}
@@ -254,8 +270,11 @@ function SupplierItems({ report, code }: { report: ProcurementReport | null; cod
   );
 }
 
-/** Admin: capabilities and agreed prices (POST /api/admin/operations kind=capability). The form opens on demand. */
-function Capabilities({ code, rows, onSaved }: { code: number; rows: Capability[]; onSaved: () => void }) {
+/**
+ * Capabilities and agreed prices (GET ?view=capabilities). Admin edits them (POST kind=capability, archive-first);
+ * purchasing reads them. The form opens on demand.
+ */
+function Capabilities({ code, rows, canEdit, onSaved }: { code: number; rows: Capability[]; canEdit: boolean; onSaved: () => void }) {
   const { toast } = useToast();
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -279,7 +298,7 @@ function Capabilities({ code, rows, onSaved }: { code: number; rows: Capability[
   };
 
   return (
-    <Section title="יכולות ומחירון" count={rows.length} action={adding ? undefined : { label: "הוספת יכולת", onClick: () => setAdding(true) }}>
+    <Section title="יכולות ומחירון" count={rows.length} action={adding || !canEdit ? undefined : { label: "הוספת יכולת", onClick: () => setAdding(true) }}>
       {rows.length ? (
         <ul className="divide-y divide-border text-[13px]">
           {rows.map((row) => {
@@ -294,12 +313,12 @@ function Capabilities({ code, rows, onSaved }: { code: number; rows: Capability[
                     {expired ? <span className="text-due"> · פג תוקף</span> : null}
                   </p>
                 </div>
-                <Button variant="ghost" size="sm" disabled={busy} onClick={() => void post({ ...row, kind: "capability", is_active: false }, "היכולת הועברה לארכיון")}>ארכיון</Button>
+                {canEdit ? <Button variant="ghost" size="sm" disabled={busy} onClick={() => void post({ ...row, kind: "capability", is_active: false }, "היכולת הועברה לארכיון")}>ארכיון</Button> : null}
               </li>
             );
           })}
         </ul>
-      ) : !adding ? <EmptyLine text="לא הוזנו יכולות או מחירים מוסכמים לספק." /> : null}
+      ) : !adding ? <EmptyLine text={canEdit ? "לא הוזנו יכולות או מחירים מוסכמים לספק." : "לא הוזנו יכולות או מחירים מוסכמים לספק. ההזנה אצל מנהל המערכת."} /> : null}
       {adding ? (
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="space-y-1 sm:col-span-2"><span className="block text-[12px] text-muted-foreground">יכולת / שירות</span><Input value={draft.service_name} onChange={(event) => setDraft({ ...draft, service_name: event.target.value })} /></label>

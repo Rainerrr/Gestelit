@@ -74,10 +74,11 @@ describe("רכש ledger (spec §5.12, §4.7)", () => {
     render(<ProcurementLedger />);
     await waitFor(() => expect(screen.getAllByText("קרטון 350 גרם").length).toBeGreaterThan(0));
     expect(screen.getAllByText("התאמה לפי ספק").length).toBeGreaterThan(0);
-    // the missing unit is an exception word, never "0" or an empty cell
-    expect(screen.getAllByText("ללא יחידה").length).toBeGreaterThan(0);
+    // the missing unit is an exception word ("חסרה" under the header יחידה, "ללא יחידה" in its tooltip), never "0" or empty
+    expect(screen.getAllByTitle("ללא יחידה").length).toBeGreaterThan(0);
     const table = screen.getByRole("table", { name: "שורות חשבוניות ספק" });
-    expect(within(table).getByText(/סה״כ \(2 שורות\)/)).toBeTruthy();
+    // Short label (the first column is 96px); the full "סה״כ 2 שורות" is its tooltip.
+    expect(within(table).getByTitle("סה״כ 2 שורות").textContent).toMatch(/סה״כ · 2/);
   });
 
   it("groups by supplier with the spend and an inline role select", async () => {
@@ -128,8 +129,14 @@ describe("נייר board (spec §5.13)", () => {
     expect(table.textContent).toMatch(/3,000\s₪/); // 6,000 / 2 t in 2024
     expect(table.textContent).not.toContain("לא ניתן לחשב");
     expect(within(table).getAllByRole("img").length).toBeGreaterThan(0); // the ₪/ton spark
-    expect(screen.getByText(/2 שורות נייר ללא יחידה/)).toBeTruthy();
-    await waitFor(() => expect(screen.getAllByText("למינציה מט").length).toBeGreaterThan(0));
+    // The missing-unit lines open from the figure (the footnote keeps one line; the rest is behind its ⓘ).
+    expect(document.querySelector('a[href*="flag=nounit"]')?.textContent).toMatch(/2/);
+    // Lamination finishes get their own table in their own unit: no column labelled טון holds metres (round 2).
+    await waitFor(() => expect(within(screen.getByRole("table", { name: "למינציה לפי גימור, מקור ושנה" })).getAllByText(/^למינציה מט/).length).toBeGreaterThan(0));
+    const lamTable = screen.getByRole("table", { name: "למינציה לפי גימור, מקור ושנה" });
+    expect(within(table).queryAllByText(/^למינציה/)).toHaveLength(0);
+    expect(lamTable.querySelector("thead")?.textContent).toMatch(/₪ למטר/);
+    expect(lamTable.querySelector("thead")?.textContent).not.toMatch(/טון/);
     expect(document.body.textContent).not.toMatch(TECHNICAL);
   });
 });
@@ -153,6 +160,11 @@ describe("import file editor (spec §5.14)", () => {
     expect(screen.getByText(/פיקדון שהוחרג מהעלות/).textContent).toContain("5,700");
     // ILS lines have no rate field
     expect(screen.getAllByLabelText("שער לש״ח")).toHaveLength(1);
+    // No "בפועל" line yet: the actual total is "—" with the reason, never "0 ₪" (kill list)
+    const totals = document.querySelector("tfoot")?.textContent ?? "";
+    expect(totals).toContain("64,750");
+    expect(totals).not.toMatch(/·\s*0\s*₪/);
+    expect(document.querySelector('tfoot [title^="אין עדיין שורות בפועל"]')).toBeTruthy();
     expect(document.body.textContent).not.toMatch(TECHNICAL);
   });
 });

@@ -189,9 +189,10 @@ export function FloorReports() {
   const byStation = useMemo(() => (stationFilter ? reports.filter((r) => r.stationId === stationFilter) : reports), [reports, stationFilter]);
   const typeCounts = useMemo(() => {
     const counts: Record<FloorReportType, number> = { malfunction: 0, general: 0, scrap: 0 };
-    for (const report of byStation) if (report.isOpen) counts[report.type] += 1;
+    // What each tab lists under the current status filter (open only, or all in the period).
+    for (const report of byStation) if (status === "all" || report.isOpen) counts[report.type] += 1;
     return counts;
-  }, [byStation]);
+  }, [byStation, status]);
 
   const inbox = useMemo(
     () => sortInbox(byStation.filter((r) => (type === "all" || r.type === type) && (status === "all" || r.isOpen))),
@@ -263,14 +264,15 @@ export function FloorReports() {
   const updatedText = data ? `עודכן ${time(new Date(data.at))}` : null;
 
   const figures: FigureItem[] = [
-    { key: "open", label: "פתוחים", value: loading ? "—" : int(openAll), tone: openAll ? "due" : "neutral", href: hrefWith({ status: "open", type: null }), active: status === "open" && type === "all" },
     {
-      key: "malfunctions",
-      label: "תקלות פתוחות",
-      value: loading ? "—" : int(openMalfunctions.length),
-      tone: longOpen ? "late" : openMalfunctions.length ? "due" : "neutral",
-      href: hrefWith({ type: "malfunction", status: "open" }),
-      active: status === "open" && type === "malfunction",
+      // One "open" figure (all types); open malfunctions are its sub-line, red when one is open more than an hour.
+      key: "open",
+      label: "פתוחים",
+      value: loading ? "—" : int(openAll),
+      tone: longOpen ? "late" : openAll ? "due" : "neutral",
+      sub: !loading && openMalfunctions.length ? `${int(openMalfunctions.length)} תקלות` : undefined,
+      href: hrefWith({ status: "open", type: null }),
+      active: status === "open" && type === "all",
       title: longOpen ? "יש תקלה פתוחה יותר משעה" : undefined,
     },
     {
@@ -427,7 +429,7 @@ export function FloorReports() {
           { key: "hours", label: "השבתה (שעות)", type: "hours", sum: true },
           { key: "sessions", label: "משמרות", type: "integer", sum: true },
         ],
-        rows: downtimeByStation(stationSessions, 1000).map((row) => ({ station: row.station, hours: Math.round((row.minutes / 60) * 100) / 100, sessions: row.sessions })),
+        rows: downtimeByStation(stationSessions, 1000, { groupIdle: false }).map((row) => ({ station: row.station, hours: Math.round((row.minutes / 60) * 100) / 100, sessions: row.sessions })),
       },
       {
         name: "פסולים לפי סיבה",
@@ -455,6 +457,7 @@ export function FloorReports() {
         caveats: [
           "דיווחים פתוחים מופיעים גם אם נפתחו לפני התקופה (עד 90 יום אחורה).",
           `סה״כ פסולים במשמרות התקופה: ${int(scrap.scrap)} יח׳ מתוך ${int(scrap.scrap + scrap.good)} (${scrap.pctOfOutput === null ? "—" : pct(scrap.pctOfOutput)}).`,
+          "טבלת פסולים לפי סיבה סופרת דיווחי פסולים לפי הסיבה שנבחרה; הסכום ביחידות בא מכמויות המשמרות.",
           ...(data?.sessionsCapped ? [`נקראו ${int(SESSION_LIMIT)} המשמרות האחרונות בלבד.`] : []),
         ],
       }}
@@ -511,7 +514,7 @@ export function FloorReports() {
         tabs={{
           param: "type",
           ariaLabel: "סוג דיווח",
-          tabs: TYPE_TABS.map((tab) => ({ id: tab.id, label: tab.label, count: tab.id === "all" ? (openAll || null) : (typeCounts[tab.id] || null) })),
+          tabs: TYPE_TABS.map((tab) => ({ id: tab.id, label: tab.label, count: tab.id === "all" ? ((typeCounts.malfunction + typeCounts.general + typeCounts.scrap) || null) : (typeCounts[tab.id] || null) })),
         }}
         screen={{
           screen: "reports",
@@ -545,7 +548,9 @@ export function FloorReports() {
         <ActiveFilterChips chips={chips} onClearAll={() => set({ station: null, status: null })} />
       </div>
 
-      <div className="grid gap-6 xl:grid-cols-2">
+      {/* Phone/tablet: the inbox comes first (open items first), the analysis after it; ≥1024 keeps R1 order. */}
+      <div className="flex flex-col gap-6">
+      <div className="order-2 grid gap-6 lg:order-1 xl:grid-cols-2">
         <Section id="downtime" title="השבתה לפי תחנה" refreshing={refreshing} error={sessionsError ? "לא הצלחנו לטעון את המשמרות." : null} onRetry={() => void load("refresh")}
           footnote={data?.sessionsCapped ? <p className="text-[12px] text-ink-3">נקראו {int(SESSION_LIMIT)} המשמרות האחרונות בלבד.</p> : null}>
           <DataTable
@@ -558,15 +563,23 @@ export function FloorReports() {
             caption="השבתה לפי תחנה"
             empty={<EmptyLine text={sessions.length ? "לא נרשמה השבתה במשמרות שנסגרו בתקופה." : "לא נסגרו משמרות בתקופה, ולכן אין נתוני השבתה."} />}
             mobileRow={(row) => (
-              <div className="flex items-baseline justify-between gap-3 text-[15px]">
-                <span className="truncate">{row.station}</span>
-                <span className="num shrink-0">{hm(row.minutes)}</span>
+              <div className="min-w-0">
+                <div className="flex items-baseline justify-between gap-3 text-[15px]">
+                  <span className="truncate">{row.station}</span>
+                  <span className="num shrink-0">{hm(row.minutes)}</span>
+                </div>
+                <div className="mt-0.5 text-[13px] text-muted-foreground"><span className="num">{int(row.sessions)}</span> משמרות</div>
               </div>
             )}
           />
         </Section>
-        <Section title="פסולים לפי סיבה" refreshing={refreshing}
-          footnote={!loading && !sessionsError ? <p className="text-[12px] text-ink-3"><span className="num">{int(scrap.scrap)}</span> יח׳ פסולות במשמרות התקופה{scrap.pctOfOutput !== null ? <> · <span className="num">{pct(scrap.pctOfOutput)}</span> מהתפוקה</> : null}. הטבלה סופרת דיווחי פסולים לפי הסיבה שנבחרה.</p> : null}>
+        <Section
+          title={
+            <span title={!loading && !sessionsError ? `${int(scrap.scrap)} יח׳ פסולות במשמרות התקופה${scrap.pctOfOutput !== null ? ` · ${pct(scrap.pctOfOutput)} מהתפוקה` : ""}. הטבלה סופרת דיווחי פסולים לפי הסיבה שנבחרה.` : undefined}>
+              פסולים לפי סיבה <span aria-hidden className="text-[12px] font-normal text-ink-3">ⓘ</span>
+            </span>
+          }
+          refreshing={refreshing}>
           <DataTable
             density="compact"
             columns={paretoColumns}
@@ -577,16 +590,19 @@ export function FloorReports() {
             caption="פסולים לפי סיבה"
             empty={<EmptyLine text={scrap.scrap > 0 ? `נרשמו ${int(scrap.scrap)} יח׳ פסולות, אבל לא נשלחו דיווחי פסולים עם סיבה בתקופה.` : "לא דווחו פסולים בתקופה."} />}
             mobileRow={(row) => (
-              <div className="flex items-baseline justify-between gap-3 text-[15px]">
-                <span className="truncate">{row.reason}</span>
-                <span className="num shrink-0">{int(row.count)} · {pct(row.share)}</span>
+              <div className="min-w-0">
+                <div className="flex items-baseline justify-between gap-3 text-[15px]">
+                  <span className="truncate">{row.reason}</span>
+                  <span className="num shrink-0">{int(row.count)}</span>
+                </div>
+                <div className="mt-0.5 text-[13px] text-muted-foreground"><span className="num">{pct(row.share)}</span> · מצטבר <span className="num">{pct(row.cumulative)}</span></div>
               </div>
             )}
           />
         </Section>
       </div>
 
-      <Section title={status === "open" ? "דיווחים פתוחים" : "כל הדיווחים"} count={loading ? null : inbox.length} refreshing={refreshing}>
+      <Section className="order-1 lg:order-2" title={status === "open" ? "דיווחים פתוחים" : "כל הדיווחים"} count={loading ? null : inbox.length} refreshing={refreshing}>
         <DataTable
           density="compact"
           columns={inboxColumns}
@@ -621,6 +637,7 @@ export function FloorReports() {
           }}
         />
       </Section>
+      </div>
 
       <ReportDrawer
         report={selected}

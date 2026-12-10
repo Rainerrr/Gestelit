@@ -2,6 +2,8 @@ import type { AiToolExtension } from "@/lib/ai/tools/registry";
 import type { AiToolResult } from "@/lib/ai/tools/bina-tools";
 import { validateSalesAnalyticsPlan, type SalesAnalyticsPlan } from "@/lib/ai/query/plan";
 import { runSalesAnalyticsQuery } from "@/lib/ai/query/sales-execute";
+import { fetchSalesBoardRows, lastDays } from "@/lib/ai/tables/sales-activity-table";
+import type { PortalRole } from "@/lib/auth/portal-policy";
 
 /**
  * build_sales_activity_table (admin spec §4.4/§4.6, "טבלת פעילות לפי איש מכירות + אקסל"): sales activity for the
@@ -37,10 +39,34 @@ export function salesActivityPlan(args: Record<string, unknown>): { mode: Mode; 
   return { mode, plan: validateSalesAnalyticsPlan(raw) };
 }
 
-export async function runSalesActivityTableTool(args: Record<string, unknown>, context?: { identity?: string; signal?: AbortSignal }): Promise<AiToolResult> {
+/**
+ * by_salesperson without other filters = the team board for the period (§6.10, A4): the same rows and columns as
+ * /sales/team (calls, meetings, emails, outcomes, win %, invoiced, overdue), from the board's own query, so the
+ * totals equal the board for the same days. Admin only here (the portal admin always holds the team view).
+ */
+const boardRange = (args: Record<string, unknown>) => {
+  const iso = (value: unknown) => (typeof value === "string" && ISO_DAY.test(value) ? value : null);
+  const fallback = lastDays(30);
+  const from = iso(args.from) ?? fallback.from;
+  const to = iso(args.to) ?? fallback.to;
+  return from <= to ? { from, to } : null;
+};
+
+export async function runSalesActivityTableTool(args: Record<string, unknown>, context?: { identity?: string; signal?: AbortSignal; role?: PortalRole }): Promise<AiToolResult> {
   const name = "build_sales_activity_table";
   if (!context?.identity) throw new Error("AI_TABLE_OWNER_REQUIRED");
   const { mode, plan } = salesActivityPlan(args);
+  const range = boardRange(args);
+  if (mode === "by_salesperson" && context.role === "admin" && range && !args.customer && !args.salesperson && !args.event_type) {
+    const board = await fetchSalesBoardRows(context.identity, range);
+    return {
+      name,
+      data: { mode, range: board.range, rows: board.rows, totalActivities: board.total, truncated: !board.complete, scope: "team", note: "The team board per rep for these days (same numbers as /sales/team). Recorded Gestelit sales activity only; BINA contact history is not connected." },
+      rowCount: board.rows.length,
+      sources: ["mart_sales_activity_scoped"],
+      freshness: null,
+    };
+  }
   let result;
   try {
     result = await runSalesAnalyticsQuery(plan, { id: context.identity, scope: "team" }, context.signal);
@@ -71,7 +97,7 @@ export const salesActivityTableTool: AiToolExtension = {
     name: "build_sales_activity_table",
     description: [
       "Sales activity of the whole sales team (recorded in Gestelit) as a table with an Excel file. mode:",
-      "by_salesperson = activity count per salesperson (counted in the database, the same totals as the sales dashboard);",
+      "by_salesperson = the team board per salesperson (activities, calls, meetings, emails, meetings set, quotes, won/lost, win %, invoiced, overdue follow-ups; the same numbers as the sales team board for the same days; default the last 30 days including today);",
       "by_salesperson_type = per salesperson × activity type; by_customer = per customer; list = the activity rows (up to 200, newest first).",
       "Filters: from/to (YYYY-MM-DD on the activity date), customer, salesperson, event_type (meeting|call|lead|sale|follow_up|email).",
       "The user sees the rows; state the total and the leader, never list rows.",

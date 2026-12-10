@@ -21,7 +21,30 @@ export type AttendanceRow = WorkerDayRow & {
 export type AttendanceResponse = { range: { from: string; to: string }; settings: HrSettings; rows: AttendanceRow[] };
 
 export type MarkTone = "late" | "due" | "ok" | "neutral" | "muted";
-export type Exception = { key: "onShift" | "missingExit" | "over12h" | "alert" | "toCheck" | "noClock"; text: string; tone: MarkTone; flagged: boolean };
+export type Exception = {
+  key: "onShift" | "missingExit" | "over12h" | "netOverGross" | "alert" | "toCheck" | "noClock";
+  text: string;
+  tone: MarkTone;
+  flagged: boolean;
+  /** Tooltip when the word alone does not say why (net over gross). */
+  title?: string;
+};
+
+/** Station time above attendance time: a data-quality exception (a missed clock-in/out or a session left open). */
+export const NET_OVER_GROSS_TITLE = "זמן העבודה בתחנות גבוה מזמן הנוכחות. כדאי לבדוק את הכניסה, היציאה ומשמרות שנשארו פתוחות.";
+/** Net may exceed gross by this much (rounding, a minute of clock skew) before it is flagged. */
+const NET_OVER_GROSS_SLACK_SECONDS = 5 * 60;
+
+/** True when station (net) time exceeds attendance (gross) time beyond the slack. */
+export const netOverGross = (gross: number | null | undefined, net: number) =>
+  Boolean(gross && gross > 0 && net > gross + NET_OVER_GROSS_SLACK_SECONDS);
+
+/**
+ * The deviation to show for a day: null when net exceeds gross (the stored deviation is clamped to 0%, which would
+ * read "0%" next to "לבדיקה"; the day is a data-quality exception, not a perfect day).
+ */
+export const deviationOf = (row: Pick<AttendanceRow, "gross_seconds" | "station_seconds" | "deviation_pct">) =>
+  netOverGross(row.gross_seconds, row.station_seconds) ? null : row.deviation_pct;
 
 /** An app shift whose last activity is this recent counts as still open. */
 const OPEN_APP_SHIFT_MS = 20 * 60_000;
@@ -29,13 +52,18 @@ const TWELVE_HOURS = 12 * 3600;
 
 export const rowKey = (row: Pick<AttendanceRow, "worker_id" | "work_date">) => `${row.worker_id}_${row.work_date}`;
 
-/** The one exception of a worker-day (R4: a normal day renders nothing). Order: on shift → missing exit → 12h → deviation. */
+/**
+ * The one exception of a worker-day (R4: a normal day renders nothing).
+ * Order: on shift → missing exit → 12h → net over gross (data quality) → deviation.
+ */
 export function exceptionOf(row: AttendanceRow, today: string, now: Date = new Date()): Exception | null {
   const openExternal = row.gross_source !== null && row.gross_source !== "app" && row.clock_in_at && !row.clock_out_at;
   const openApp = row.gross_source === "app" && row.clock_out_at && now.getTime() - new Date(row.clock_out_at).getTime() < OPEN_APP_SHIFT_MS;
   if (row.work_date === today && (openExternal || openApp)) return { key: "onShift", ...STATUS_WORDS.attendance.onShift, flagged: false };
   if (openExternal) return { key: "missingExit", ...STATUS_WORDS.attendance.missingExit, flagged: true };
   if ((row.gross_seconds ?? 0) > TWELVE_HOURS) return { key: "over12h", ...STATUS_WORDS.attendance.over12h, flagged: true };
+  if (netOverGross(row.gross_seconds, row.station_seconds))
+    return { key: "netOverGross", ...STATUS_WORDS.attendance.toCheck, title: NET_OVER_GROSS_TITLE, flagged: true };
   if (row.status === "alert") return { key: "alert", text: `חריגה ${pct(row.deviation_pct)}`, tone: "late", flagged: true };
   if (row.status === "watch") return { key: "toCheck", ...STATUS_WORDS.attendance.toCheck, flagged: true };
   if (row.status === "no_clock") return { key: "noClock", text: "חסרה כניסה", tone: "due", flagged: true };
@@ -138,7 +166,7 @@ export function payrollSheets(rows: DecoratedRow[]): XlsxSheet[] {
         out: open ? null : row.clock_out_at,
         gross: open ? null : hoursOf(row.gross_seconds),
         net: hoursOf(row.station_seconds),
-        deviation: row.deviation_pct === null ? null : row.deviation_pct / 100,
+        deviation: deviationOf(row) === null ? null : (deviationOf(row) as number) / 100,
         status: row.exception?.text ?? "",
         source: row.gross_source ? SOURCE_LABELS[row.gross_source] ?? row.gross_source : "",
       };

@@ -59,8 +59,8 @@ afterEach(() => {
 });
 
 describe("✦ dock", () => {
-  it("opens from ?ask=1&q= and sends the question once", async () => {
-    nav.search = "ask=1&q=" + encodeURIComponent("מה באיחור?");
+  it("opens from ?ask=1&askq= and sends the question once (the page's own ?q= is never sent)", async () => {
+    nav.search = "ask=1&q=" + encodeURIComponent("למינציה") + "&askq=" + encodeURIComponent("מה באיחור?");
     const fetchMock = vi.fn(async () => json({ answer: "3 עבודות באיחור", sessionId: "s1" }));
     vi.stubGlobal("fetch", fetchMock);
     render(<Harness />);
@@ -69,7 +69,7 @@ describe("✦ dock", () => {
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("/api/admin/ai/chat?stream=1");
     expect(JSON.parse(String(init.body))).toMatchObject({ message: "מה באיחור?" });
-    // q is removed from the URL so a refresh does not ask again; ask=1 stays.
+    // askq is removed from the URL so a refresh does not ask again; ask=1 stays.
     expect(nav.replace).toHaveBeenCalledWith("/purchasing?ask=1", { scroll: false });
   });
 
@@ -89,7 +89,7 @@ describe("✦ dock", () => {
     nav.search = "ask=1";
     vi.stubGlobal("fetch", vi.fn());
     render(<Harness><Publish /></Harness>);
-    await waitFor(() => expect(screen.getByText("רכש · למינציה · 23")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("רכש · למינציה · 23 שורות")).toBeTruthy());
     expect(document.body.textContent).not.toContain("מסך ניהול");
   });
 

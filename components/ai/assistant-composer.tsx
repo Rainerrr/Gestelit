@@ -5,7 +5,6 @@ import { Mic, Send, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useDictation } from "@/components/sales/ai/use-dictation";
-import { useElapsed } from "@/components/ai/ask-progress";
 
 /**
  * Composer (admin spec §4.3, §4.8–4.9): input, 🎙 mic, send / stop, the running timer while busy.
@@ -19,17 +18,17 @@ const MIC_COPY = { idle: "🎙 הקליטו שאלה", recording: "מקשיב…
 
 export const AssistantComposer = forwardRef<ComposerHandle, {
   busy: boolean;
+  /** Kept for callers; the elapsed timer is shown once, by AskProgress. */
   startedAt: number | null;
   onSend: (text: string) => void;
   onStop: () => void;
   initialText?: string;
   large?: boolean;
   disabled?: boolean;
-}>(function AssistantComposer({ busy, startedAt, onSend, onStop, initialText = "", large, disabled }, ref) {
+}>(function AssistantComposer({ busy, onSend, onStop, initialText = "", large, disabled }, ref) {
   const [text, setText] = useState(initialText);
   const [pendingVoice, setPendingVoice] = useState<string | null>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
-  const elapsed = useElapsed(busy ? startedAt : null);
   const dictation = useDictation((spoken) => {
     setText(spoken);
     setPendingVoice(spoken);
@@ -115,7 +114,8 @@ export const AssistantComposer = forwardRef<ComposerHandle, {
         {busy ? (
           <Button type="button" variant="outline" size="sm" onClick={onStop} aria-label="עצירת הבדיקה" className="h-9 shrink-0 gap-1.5 px-2.5">
             <Square className="h-3 w-3" fill="currentColor" aria-hidden />
-            <span className="num">{`${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}`}</span>
+            {/* One timer only: the elapsed clock lives in the progress block above (§4.8). */}
+            עצירה
           </Button>
         ) : (
           <Button type="submit" variant="ghost" size="icon" disabled={!text.trim() || disabled} aria-label="שליחת הודעה" className="h-9 w-9 shrink-0 text-primary">

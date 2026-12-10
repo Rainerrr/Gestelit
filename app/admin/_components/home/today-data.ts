@@ -7,6 +7,7 @@
 import type { LiveJobProgress } from "@/lib/types";
 import type { RouteStep } from "@/components/kit/data/route-track";
 import { buildOverview, israelDate } from "@/lib/manufacturing/overview";
+import { decorate, type AttendanceRow } from "@/app/admin/hr/attendance/_components/attendance-model";
 import { getJson } from "./use-source";
 
 /* ---------- Dates (Asia/Jerusalem business days) ---------- */
@@ -17,6 +18,9 @@ export const addIsraelDays = (day: string, days: number) => {
   return at.toISOString().slice(0, 10);
 };
 
+/** Sunday of the Israel week that holds `day` (the week the attendance board opens on). */
+export const sundayOf = (day: string) => addIsraelDays(day, -new Date(`${day}T12:00:00Z`).getUTCDay());
+
 /** Israel calendar day of an ISO timestamp (or a YYYY-MM-DD date). */
 export const israelDayOf = (value: string | null | undefined) => {
   if (!value) return null;
@@ -24,6 +28,24 @@ export const israelDayOf = (value: string | null | undefined) => {
   const at = new Date(value);
   return Number.isNaN(at.getTime()) ? null : israelDate(at);
 };
+
+/* ---------- 14-day sparks (§6.1 "spark 64") ---------- */
+
+export const SPARK_DAYS = 14;
+
+/** The 14 Israel days ending today, oldest first (time runs left → right). */
+export const sparkDays = (today: string) => Array.from({ length: SPARK_DAYS }, (_, index) => addIsraelDays(today, index - (SPARK_DAYS - 1)));
+
+/**
+ * Per-day counts over the 14 days. Days before `knownFrom` are gaps (null), not 0: a capped source (the newest N
+ * rows) only knows the days it reached.
+ */
+export function dailyCounts(days: (string | null | undefined)[], today: string, knownFrom?: string | null): Array<number | null> {
+  const window = sparkDays(today);
+  const counts = new Map(window.map((day) => [day, 0]));
+  for (const day of days) if (day && counts.has(day)) counts.set(day, (counts.get(day) ?? 0) + 1);
+  return window.map((day) => (knownFrom && day < knownFrom ? null : counts.get(day) ?? 0));
+}
 
 /* ---------- Production (overview + work queue) ---------- */
 
@@ -44,12 +66,25 @@ export type ProductionFigures = {
   fetchedAt: string;
 };
 
+/**
+ * The same urgency order as עבודות (floor board `compareUrgency`): late first, most days late first; then due
+ * today; then by delivery date; jobs without a date last; ties by PKA number.
+ */
+export function compareQueueUrgency(a: QueueRow, b: QueueRow) {
+  const rank = (row: QueueRow) => (!row.job.due_date ? 3 : row.overdue ? 0 : row.dueToday ? 1 : 2);
+  return (
+    rank(a) - rank(b) ||
+    (a.job.due_date ?? "").slice(0, 10).localeCompare((b.job.due_date ?? "").slice(0, 10)) ||
+    a.job.job_number.localeCompare(b.job.job_number, "he", { numeric: true })
+  );
+}
+
 export function productionFigures(payload: OverviewPayload, today: string): ProductionFigures {
   const overview = buildOverview(payload.jobs ?? [], today, false);
-  const lateRows = overview.rows.filter((row) => row.overdue);
-  const topLate = [...lateRows].sort((a, b) => (a.job.due_date ?? "").localeCompare(b.job.due_date ?? ""))[0] ?? null;
+  const rows = [...overview.rows].sort(compareQueueUrgency);
+  const topLate = rows.find((row) => row.overdue) ?? null;
   return {
-    rows: overview.rows,
+    rows,
     late: overview.overdue,
     dueToday: overview.dueToday,
     needsSetup: overview.needsSetup,
@@ -126,7 +161,7 @@ export async function loadReportCounts(signal: AbortSignal) {
 
 /* ---------- Floor adoption ---------- */
 
-type RecentSessions = { sessions?: Array<{ endedAt?: string | null; startedAt?: string | null }> };
+type RecentSessions = { sessions?: Array<{ endedAt?: string | null; startedAt?: string | null; workerId?: string | null }> };
 type WorkersPayload = { workers?: Array<{ worker?: { is_active?: boolean; role?: string }; sessionCount?: number }> };
 
 export type FloorAdoption = {
@@ -135,14 +170,35 @@ export type FloorAdoption = {
   /** Active workers with at least one shift ever / active workers. */
   reporting: number | null;
   workers: number | null;
+  /** 14-day sparks: finished shifts per day (ייצור) and workers who reported per day (רצפה); null when unknown. */
+  shiftsPerDay?: Array<number | null> | null;
+  workersPerDay?: Array<number | null> | null;
 };
 
-export async function loadFloor(signal: AbortSignal): Promise<FloorAdoption> {
-  const [sessions, workers] = await Promise.all([
+/** Finished shifts of the last 14 days for the sparks (the endpoint filters on ended_at). */
+const SPARK_SESSIONS_LIMIT = 2000;
+
+export async function loadFloor(signal: AbortSignal, today: string = israelDate()): Promise<FloorAdoption> {
+  const since = `${sparkDays(today)[0]}T00:00:00Z`;
+  const [sessions, workers, recent] = await Promise.all([
     getJson<RecentSessions>("/api/admin/dashboard/recent-sessions?limit=1", signal),
     getJson<WorkersPayload>("/api/admin/workers", signal).catch(() => null),
+    getJson<RecentSessions>(`/api/admin/dashboard/recent-sessions?since=${encodeURIComponent(since)}&limit=${SPARK_SESSIONS_LIMIT}`, signal).catch(() => null),
   ]);
-  return floorAdoption(sessions, workers);
+  return { ...floorAdoption(sessions, workers), ...floorSparks(recent, today) };
+}
+
+/** Shifts and distinct workers per Israel day (by shift start). A capped list leaves its older days as gaps. */
+export function floorSparks(recent: RecentSessions | null, today: string): Pick<FloorAdoption, "shiftsPerDay" | "workersPerDay"> {
+  const sessions = recent?.sessions;
+  if (!sessions) return { shiftsPerDay: null, workersPerDay: null };
+  const days = sessions.map((session) => israelDayOf(session.startedAt ?? session.endedAt ?? null));
+  const knownFrom = sessions.length >= SPARK_SESSIONS_LIMIT ? days.reduce<string | null>((min, day) => (day && (!min || day < min) ? day : min), null) : null;
+  const workerDays = new Set(sessions.map((session, index) => (session.workerId && days[index] ? `${days[index]}|${session.workerId}` : null)).filter(Boolean) as string[]);
+  return {
+    shiftsPerDay: dailyCounts(days, today, knownFrom),
+    workersPerDay: dailyCounts([...workerDays].map((key) => key.split("|")[0]), today, knownFrom),
+  };
 }
 
 export function floorAdoption(sessions: RecentSessions, workers: WorkersPayload | null): FloorAdoption {
@@ -162,17 +218,34 @@ export type SalesFigures = {
   reportsToday: number | null;
   staleQuotes: number | null;
   topStale: { customer: string; days: number } | null;
+  /** Reports logged per day over 14 days (spark); null when unknown. */
+  reportsPerDay?: Array<number | null> | null;
 };
 
 type TeamSummaryLite = { totals?: { activities?: number; overdue_follow_ups?: number } };
 type TeamQuotesLite = { stale?: Array<{ customer_name?: string | null; days_waiting?: number }> };
 
-export async function loadSales(signal: AbortSignal): Promise<SalesFigures> {
-  const [summary, quotes] = await Promise.all([
+type TeamActivitiesLite = { rows?: Array<{ event_at?: string | null }>; count?: number | null };
+
+/** The team feed caps a page at 200 rows; older days of a full page are gaps. */
+const SALES_SPARK_LIMIT = 200;
+
+export async function loadSales(signal: AbortSignal, today: string = israelDate()): Promise<SalesFigures> {
+  const from = `${addIsraelDays(sparkDays(today)[0], -1)}T00:00:00Z`;
+  const [summary, quotes, feed] = await Promise.all([
     getJson<TeamSummaryLite>("/api/sales/team/summary?period=today", signal),
     getJson<TeamQuotesLite>("/api/sales/quotes/team", signal).catch(() => null),
+    getJson<TeamActivitiesLite>(`/api/sales/team/activities?dateFrom=${encodeURIComponent(from)}&limit=${SALES_SPARK_LIMIT}`, signal).catch(() => null),
   ]);
-  return salesFigures(summary, quotes);
+  return { ...salesFigures(summary, quotes), reportsPerDay: salesSpark(feed, today) };
+}
+
+export function salesSpark(feed: TeamActivitiesLite | null, today: string): Array<number | null> | null {
+  if (!feed?.rows) return null;
+  const days = feed.rows.map((row) => israelDayOf(row.event_at ?? null));
+  const capped = typeof feed.count === "number" ? feed.count > feed.rows.length : feed.rows.length >= SALES_SPARK_LIMIT;
+  const knownFrom = capped ? days.reduce<string | null>((min, day) => (day && (!min || day < min) ? day : min), null) : null;
+  return dailyCounts(days, today, knownFrom);
 }
 
 export function salesFigures(summary: TeamSummaryLite, quotes: TeamQuotesLite | null): SalesFigures {
@@ -215,30 +288,42 @@ export function purchasingFigures(weekCheck: ProcurementCheck, yearCheck: Procur
 
 /* ---------- People (HR only) ---------- */
 
-type AttendancePayload = { range?: { from: string; to: string }; rows?: Array<{ status?: string; work_date?: string }> };
+type AttendancePayload = { range?: { from: string; to: string }; rows?: AttendanceRow[] };
 type ComplaintsPayload = { complaints?: Array<{ id: string; created_at?: string | null; topic?: string | null; category?: string | null }> };
 
 export type PeopleFigures = {
-  /** Worker-days to check (deviation at the alert threshold) in the range. */
+  /**
+   * Worker-days to check this week, counted exactly as the attendance board's "לבדיקה" filter does
+   * (`exception.flagged`: missing exit, over 12h, deviation, watch, no clock-in), over the same Sunday-first week.
+   */
   toCheck: number | null;
-  range: { from: string; to: string } | null;
+  /** The Sunday the attendance board opens on (?week=). */
+  week: string;
+  /** Flagged worker-days per day over 14 days (spark); null when unknown. */
+  flaggedPerDay: Array<number | null> | null;
   newComplaints: number | null;
   complaints: Array<{ id: string; created_at?: string | null }>;
 };
 
-export async function loadPeople(signal: AbortSignal): Promise<PeopleFigures> {
+export async function loadPeople(signal: AbortSignal, today: string = israelDate()): Promise<PeopleFigures> {
+  const week = sundayOf(today);
+  const from = sparkDays(today)[0] < week ? sparkDays(today)[0] : week;
   const [attendance, complaints] = await Promise.all([
-    getJson<AttendancePayload>("/api/admin/hr/attendance", signal).catch(() => null),
+    getJson<AttendancePayload>(`/api/admin/hr/attendance?from=${from}&to=${today}`, signal).catch(() => null),
     getJson<ComplaintsPayload>("/api/admin/hr/complaints?status=new", signal).catch(() => null),
   ]);
   if (!attendance && !complaints) throw new Error("PEOPLE_UNAVAILABLE");
-  return peopleFigures(attendance, complaints);
+  return peopleFigures(attendance, complaints, today);
 }
 
-export function peopleFigures(attendance: AttendancePayload | null, complaints: ComplaintsPayload | null): PeopleFigures {
+export function peopleFigures(attendance: AttendancePayload | null, complaints: ComplaintsPayload | null, today: string, now: Date = new Date()): PeopleFigures {
+  const week = sundayOf(today);
+  const weekEnd = addIsraelDays(week, 6);
+  const flagged = attendance?.rows ? decorate(attendance.rows, today, now).filter((row) => row.exception?.flagged) : null;
   return {
-    toCheck: attendance?.rows ? attendance.rows.filter((row) => row.status === "alert").length : null,
-    range: attendance?.range ?? null,
+    toCheck: flagged ? flagged.filter((row) => row.work_date >= week && row.work_date <= weekEnd).length : null,
+    week,
+    flaggedPerDay: flagged ? dailyCounts(flagged.map((row) => row.work_date), today) : null,
     newComplaints: complaints?.complaints ? complaints.complaints.length : null,
     complaints: complaints?.complaints ?? [],
   };
@@ -263,8 +348,10 @@ export function changesSinceYesterday(input: {
   if (fresh.length) lines.push({ key: "pka", text: fresh.length === 1 ? "פק״ע חדשה מ-BINA ממתינה לשחרור" : `${fresh.length} פק״עות חדשות מ-BINA ממתינות לשחרור`, href: "/admin/release" });
   // Due yesterday and not done = became late today.
   const newlyLate = input.production?.rows.filter((row) => row.overdue && row.job.due_date?.slice(0, 10) === yesterday) ?? [];
+  const lateTotal = input.production?.late ?? newlyLate.length;
   if (newlyLate.length === 1) lines.push({ key: "late", text: `${newlyLate[0].job.job_number} עברה למצב איחור`, href: `/admin/jobs?job=${encodeURIComponent(newlyLate[0].job.job_number)}`, tone: "late" });
-  else if (newlyLate.length > 1) lines.push({ key: "late", text: `${newlyLate.length} עבודות עברו למצב איחור`, href: "/admin/jobs?due=late", tone: "late" });
+  // The list it opens is every late job (עבודות ?f=late), so the line names that count too.
+  else if (newlyLate.length > 1) lines.push({ key: "late", text: `${newlyLate.length} עבודות עברו למצב איחור${lateTotal > newlyLate.length ? ` (${lateTotal} באיחור בסך הכל)` : ""}`, href: "/admin/jobs?f=late", tone: "late" });
   if (input.malfunctionsSince) lines.push({ key: "malfunction", text: input.malfunctionsSince === 1 ? "תקלה חדשה דווחה ברצפה" : `${input.malfunctionsSince} תקלות חדשות דווחו ברצפה`, href: "/admin/reports?type=malfunction&status=open", tone: "late" });
   const newComplaints = (input.complaints ?? []).filter((row) => {
     const day = israelDayOf(row.created_at);

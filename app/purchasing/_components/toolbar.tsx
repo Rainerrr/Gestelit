@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { CalendarRange, Search } from "lucide-react";
+import { CalendarRange, ListFilter, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { PeriodChips, type PeriodChange } from "@/components/kit/page/period-chips";
@@ -147,7 +147,28 @@ export function PeriodPicker<P extends string>({ value, labels, presets, from, t
   );
 }
 
-/** The toolbar row: wraps on phone, one 44px row from lg. */
+/** "סינון (n)": the less-used selects in a popover, so the toolbar stays one row at 1093 (spec §3.5). */
+export function FilterPopover({ count, children, className }: { count: number; children: ReactNode; className?: string }) {
+  const label = count ? `סינון (${count})` : "סינון";
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button type="button" variant="outline" size="sm" aria-label={label} className={cn("h-8 shrink-0 gap-1.5 px-2.5 text-[13px] font-normal", count > 0 && "border-primary/50 text-primary", className)}>
+          <ListFilter className="h-4 w-4 text-ink-3" aria-hidden />
+          <span className="num">{label}</span>
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent dir="rtl" align="start" collisionPadding={12} className="w-64 space-y-3 p-3">
+        {children}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/**
+ * The toolbar row: wraps on phone, one row from lg. From lg the row is its 32px controls and the page's 8px gaps
+ * above and below make the 44–48px band (§3.5); a 44px box plus the gaps would push the first row past 270 at 1093.
+ */
 export function Toolbar({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cn("flex min-h-11 flex-wrap items-center gap-2", className)}>{children}</div>;
+  return <div className={cn("flex min-h-11 flex-wrap items-center gap-2 lg:min-h-8", className)}>{children}</div>;
 }

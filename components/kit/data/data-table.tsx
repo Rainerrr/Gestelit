@@ -1,8 +1,8 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -25,6 +25,14 @@ import { tokens } from "@/components/kit/tokens";
  * `sum` columns, "—" for the rest), `selection` (checkbox column + SelectionBar), `selectedKey` (row open in the
  * drawer: primary tint + 2px start bar), `scrollX` (horizontal scroll inside the surface, sticky first column),
  * and `screenContext` (publishes {kind, params, rowCount, selection} to the ✦ dock).
+ *
+ * Width rules (§3.2, §8.2): flexible columns (no `width`) keep a minimum (`minWidth`, default 160px), so they never
+ * collapse to 0 when a drawer or the dock narrows the page. When the columns no longer fit, the table scrolls
+ * sideways inside its surface with a sticky first column (never the page, never painting over the dock).
+ * Action columns (`noExport`, or `truncate: false`) are not truncated, so nothing renders beside ⋯.
+ *
+ * Sorting: with `sort`/`onSortChange` the page controls it. Otherwise a compact (admin) table without paging sorts
+ * itself on header click and keeps the state in the URL (`?sort=due`, `?sort=-amount` for descending).
  */
 
 export type DataColumn<R> = {
@@ -50,8 +58,14 @@ export type DataColumn<R> = {
   exportType?: XlsxColumnType;
   /** Excel value; defaults to `value(row)` for numeric columns, else the cell when it is a string/number. */
   exportValue?: (row: R) => XlsxCellValue;
-  /** Leave the column out of Excel (actions, ⋯). */
+  /** Leave the column out of Excel (actions, ⋯). Such columns are not truncated (action cells). */
   noExport?: boolean;
+  /** false = never truncate the cell (actions, short status words). Default: truncate. */
+  truncate?: boolean;
+  /** Minimum width of a flexible column (no `width`) in px. Default 160. */
+  minWidth?: number;
+  /** Sort key for the URL-backed sort (defaults to `value`, then `exportValue`). */
+  sortValue?: (row: R) => string | number | null | undefined;
 };
 
 export type DataTableSelection = {
@@ -121,6 +135,41 @@ const alignOf = <R,>(column: DataColumn<R>) => ALIGN[column.align ?? (column.num
 
 const totalFormat = new Intl.NumberFormat("he-IL", { maximumFractionDigits: 2 });
 
+const FLEX_MIN = 160;
+/** A column width in px for the minimum-width budget ("12rem" → 192; % and auto count as 0). */
+const widthPx = (width: number | string | undefined) => {
+  if (typeof width === "number") return width;
+  if (!width) return 0;
+  const match = /^([\d.]+)(px|rem)?$/.exec(width.trim());
+  if (!match) return 0;
+  return Number(match[1]) * (match[2] === "rem" ? 16 : 1);
+};
+
+/* ---------- URL-backed sort (?sort=key | ?sort=-key) ---------- */
+const SORT_EVENT = "gestelit:table-sort";
+const subscribeSearch = (listener: () => void) => {
+  window.addEventListener("popstate", listener);
+  window.addEventListener(SORT_EVENT, listener);
+  return () => {
+    window.removeEventListener("popstate", listener);
+    window.removeEventListener(SORT_EVENT, listener);
+  };
+};
+const readSortParam = () => new URLSearchParams(window.location.search).get("sort") ?? "";
+const parseSort = (value: string): SortState | null => {
+  if (!value) return null;
+  return value.startsWith("-") ? { key: value.slice(1), dir: "desc" } : { key: value, dir: "asc" };
+};
+const collator = new Intl.Collator("he", { numeric: true, sensitivity: "base" });
+const compareValues = (a: unknown, b: unknown) => {
+  const emptyA = a === null || a === undefined || a === "";
+  const emptyB = b === null || b === undefined || b === "";
+  if (emptyA || emptyB) return emptyA === emptyB ? 0 : emptyA ? 1 : -1;
+  if (typeof a === "number" && typeof b === "number") return a - b;
+  if (a instanceof Date && b instanceof Date) return a.getTime() - b.getTime();
+  return collator.compare(String(a), String(b));
+};
+
 /** True when the event started on a control inside the row (the row element itself does not count). */
 const isInteractive = (target: EventTarget | null, row: EventTarget | null) => {
   if (!(target instanceof Element)) return false;
@@ -141,12 +190,74 @@ function pageNumbers(page: number, pages: number): (number | "…")[] {
 }
 
 export function DataTable<R>({
-  columns, rows, rowKey, rowHref, expandable, mobileRow, groupBy, groupTotal, sort, onSortChange, paging,
+  columns, rows: sourceRows, rowKey, rowHref, expandable, mobileRow, groupBy, groupTotal, sort, onSortChange, paging,
   loading, refreshing, error, onRetry, empty, stickyTotal, caption, className,
   density = "comfortable", totals, selection, selectedKey, scrollX, screenContext,
 }: DataTableProps<R>) {
   const router = useRouter();
+  const pathname = usePathname();
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+
+  /* ---------- Sort: controlled, or URL-backed for compact tables without paging ---------- */
+  const urlSort = sort === undefined && !onSortChange && !paging && density === "compact";
+  const sortParam = useSyncExternalStore(subscribeSearch, readSortParam, () => "");
+  const urlSortState = urlSort ? parseSort(sortParam) : null;
+  const accessorFor = (column: DataColumn<R>) => column.sortValue
+    ?? column.value
+    ?? (column.exportValue as ((row: R) => unknown) | undefined)
+    ?? null;
+  const canUrlSort = (column: DataColumn<R>) => urlSort && column.sortable !== false && !column.noExport && Boolean(accessorFor(column));
+  const handleUrlSort = useCallback((next: SortState) => {
+    const params = new URLSearchParams(window.location.search);
+    params.set("sort", next.dir === "desc" ? `-${next.key}` : next.key);
+    router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+    queueMicrotask(() => window.dispatchEvent(new Event(SORT_EVENT)));
+  }, [pathname, router]);
+  const activeSort = urlSort ? urlSortState : sort;
+  const sortHandler = urlSort ? handleUrlSort : onSortChange;
+  const sortColumn = urlSort && urlSortState ? columns.find((column) => column.key === urlSortState.key && canUrlSort(column)) : undefined;
+  // Plain computation (≤500 rows; no paging here): sorted copy, empty values last in both directions.
+  let sortedRows = sourceRows;
+  if (sortColumn && urlSortState) {
+    const accessor = accessorFor(sortColumn)!;
+    const factor = urlSortState.dir === "desc" ? -1 : 1;
+    const empty = (v: unknown) => v === null || v === undefined || v === "";
+    sortedRows = sourceRows
+      .map((row, index) => ({ row, index, value: accessor(row) }))
+      .sort((a, b) => {
+        if (empty(a.value) !== empty(b.value)) return empty(a.value) ? 1 : -1;
+        return compareValues(a.value, b.value) * factor || a.index - b.index;
+      })
+      .map((entry) => entry.row);
+  }
+  const rows = sortedRows;
+
+  /* ---------- Width budget and overflow (scroll inside the surface, never the page) ---------- */
+  const minWidths = useMemo(() => {
+    const select = selection ? 40 : 0;
+    const sumFor = (visible: (column: DataColumn<R>) => boolean) => select + columns.filter(visible).reduce(
+      (sum, column) => sum + (column.width !== undefined ? widthPx(column.width) : column.minWidth ?? FLEX_MIN), 0);
+    return {
+      md: sumFor((column) => !column.hideBelow || column.hideBelow === "md"),
+      lg: sumFor((column) => column.hideBelow !== "xl"),
+      xl: sumFor(() => true),
+    };
+  }, [columns, selection]);
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const tableRef = useRef<HTMLTableElement>(null);
+  const [overflowing, setOverflowing] = useState(false);
+  useLayoutEffect(() => {
+    const surface = surfaceRef.current;
+    const tableElement = tableRef.current;
+    if (!surface || !tableElement || typeof ResizeObserver === "undefined") return;
+    const measure = () => setOverflowing(tableElement.offsetWidth > surface.clientWidth + 1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(surface);
+    observer.observe(tableElement);
+    return () => observer.disconnect();
+  }, [rows.length > 0, Boolean(error)]); // eslint-disable-line react-hooks/exhaustive-deps
+  const scrolls = Boolean(scrollX || overflowing);
   const compact = density === "compact";
   const rowHeight = compact ? "h-9 text-[13px]" : "h-11";
   const cellPad = compact ? "px-3 py-1.5" : "px-3 py-2";
@@ -368,12 +479,33 @@ export function DataTable<R>({
   );
 
   /* ---------- Desktop table ---------- */
-  const stickyFirst = scrollX ? "sticky start-0 z-[1] bg-inherit" : "";
+  const stickyFirst = scrolls ? "sticky start-0 z-[1] bg-inherit" : "";
+  // The totals label spans the leading text columns that have no total, so "סה״כ (23 שורות)" is never cut. Not when
+  // the table scrolls sideways: the label cell is sticky there, and a sticky span would cover the totals beside it,
+  // so it stays one column wide (the empty cells keep every total under its header at any scroll).
+  let totalsSpan = 1;
+  if (totalsRow && !scrolls) {
+    while (
+      totalsSpan < columns.length
+      && totalsRow[totalsSpan] === null
+      && !columns[totalsSpan].numeric
+      && !columns[totalsSpan].hideBelow
+    ) totalsSpan += 1;
+  }
+  const truncates = (column: DataColumn<R>) => column.truncate ?? !column.noExport;
   const table = (
-    <div className={cn("hidden md:block", tokens.surface, scrollX && "overflow-x-auto overscroll-x-contain")}>
-      <table className={cn("w-full border-collapse text-sm", scrollX ? "min-w-max" : "table-fixed")} aria-busy={loading || refreshing || undefined}>
+    <div
+      ref={surfaceRef}
+      className={cn("hidden md:block", tokens.surface, scrolls ? "overflow-x-auto overscroll-x-contain" : "overflow-x-clip")}
+      style={{ "--dt-min-md": `${minWidths.md}px`, "--dt-min-lg": `${minWidths.lg}px`, "--dt-min-xl": `${minWidths.xl}px` } as CSSProperties}
+    >
+      <table
+        ref={tableRef}
+        className={cn("w-full border-collapse text-sm", scrollX ? "min-w-max" : "table-fixed min-w-[var(--dt-min-md)] lg:min-w-[var(--dt-min-lg)] xl:min-w-[var(--dt-min-xl)]")}
+        aria-busy={loading || refreshing || undefined}
+      >
         {caption ? <caption className="sr-only">{caption}</caption> : null}
-        <thead className={cn("z-10", compact ? "bg-sunken" : "bg-card", !scrollX && "sticky top-0 lg:top-14")}>
+        <thead className={cn("z-10", compact ? "bg-sunken" : "bg-card", !scrolls && "sticky top-0 lg:top-14")}>
           <tr className={cn("border-b", compact ? "border-rule-strong" : "border-border")}>
             {selection ? (
               <th scope="col" className="w-10 px-3">
@@ -381,24 +513,25 @@ export function DataTable<R>({
               </th>
             ) : null}
             {columns.map((column, columnIndex) => {
-              const active = sort?.key === column.key;
-              const ariaSort = active ? (sort?.dir === "asc" ? "ascending" : "descending") : undefined;
+              const active = activeSort?.key === column.key;
+              const ariaSort = active ? (activeSort?.dir === "asc" ? "ascending" : "descending") : undefined;
+              const sortable = urlSort ? canUrlSort(column) : Boolean(column.sortable && onSortChange);
               return (
                 <th
                   key={column.key}
                   scope="col"
                   aria-sort={ariaSort}
                   style={column.width !== undefined ? { width: typeof column.width === "number" ? `${column.width}px` : column.width } : undefined}
-                  className={cn(compact ? "h-9 px-3 text-[12px] font-semibold text-muted-foreground" : "h-10 px-3 text-[12px] font-medium text-muted-foreground", alignOf(column), column.hideBelow && HIDE[column.hideBelow], columnIndex === 0 && stickyFirst, columnIndex === 0 && scrollX && (compact ? "bg-sunken" : "bg-card"))}
+                  className={cn("overflow-hidden whitespace-nowrap", compact ? "h-9 px-3 text-[12px] font-semibold text-muted-foreground" : "h-10 px-3 text-[12px] font-medium text-muted-foreground", alignOf(column), column.hideBelow && HIDE[column.hideBelow], columnIndex === 0 && stickyFirst, columnIndex === 0 && scrolls && (compact ? "bg-sunken" : "bg-card"))}
                 >
-                  {column.sortable && onSortChange ? (
+                  {sortable && sortHandler ? (
                     <button
                       type="button"
-                      onClick={() => onSortChange({ key: column.key, dir: active && sort?.dir === "desc" ? "asc" : "desc" })}
-                      className={cn("inline-flex items-center gap-1 rounded hover:text-foreground", column.numeric && "flex-row-reverse", active && "text-foreground", tokens.focusRing)}
+                      onClick={() => sortHandler({ key: column.key, dir: active ? (activeSort?.dir === "desc" ? "asc" : "desc") : column.numeric ? "desc" : "asc" })}
+                      className={cn("inline-flex max-w-full items-center gap-1 rounded hover:text-foreground", column.numeric && "flex-row-reverse", active && "text-foreground", tokens.focusRing)}
                     >
-                      {column.header}
-                      {active ? (sort?.dir === "asc" ? <ArrowUp className="h-3 w-3" aria-hidden /> : <ArrowDown className="h-3 w-3" aria-hidden />) : null}
+                      <span className="truncate">{column.header}</span>
+                      {active ? (activeSort?.dir === "asc" ? <ArrowUp className="h-3 w-3 shrink-0" aria-hidden /> : <ArrowDown className="h-3 w-3 shrink-0" aria-hidden />) : null}
                     </button>
                   ) : column.header}
                 </th>
@@ -422,7 +555,7 @@ export function DataTable<R>({
                   onKeyDown={rowInteractive ? (event) => handleRowKey(event, row, key) : undefined}
                   className={cn(
                     rowHeight, "relative align-middle tabular-nums",
-                    scrollX ? (isSelected ? "bg-primary-tint" : "bg-card") : isSelected && "bg-primary-tint",
+                    scrolls ? (isSelected ? "bg-primary-tint" : "bg-card") : isSelected && "bg-primary-tint",
                     rowInteractive && "cursor-pointer hover:bg-sunken focus-visible:bg-sunken focus-visible:outline-none",
                     isOpen && "bg-sunken",
                     selectedKey === key && "shadow-[inset_-2px_0_0_hsl(var(--primary))]",
@@ -434,7 +567,7 @@ export function DataTable<R>({
                     </td>
                   ) : null}
                   {columns.map((column, index) => (
-                    <td key={column.key} className={cn("truncate", cellPad, alignOf(column), column.numeric && "num", column.hideBelow && HIDE[column.hideBelow], index === 0 && stickyFirst)}>
+                    <td key={column.key} className={cn(truncates(column) ? cn("truncate", cellPad) : cn("overflow-visible whitespace-nowrap", compact ? "px-2 py-1.5" : "px-2 py-2"), alignOf(column), column.numeric && "num", column.hideBelow && HIDE[column.hideBelow], index === 0 && stickyFirst)}>
                       {index === 0 && href && !expandable ? (
                         <Link href={href} className="block truncate hover:underline" tabIndex={-1}>{column.cell(row)}</Link>
                       ) : column.cell(row)}
@@ -455,14 +588,18 @@ export function DataTable<R>({
             <tr className="h-11 tabular-nums">{stickyTotal}</tr>
           </tfoot>
         ) : totalsRow ? (
-          <tfoot className={cn("rule-double z-10 bg-sunken font-semibold", !scrollX && "sticky bottom-0")}>
+          <tfoot className={cn("rule-double z-10 bg-sunken font-semibold", !scrolls && "sticky bottom-0")}>
             <tr className={cn(rowHeight, "num")}>
               {selection ? <td className="w-10" /> : null}
-              {totalsRow.map((value, index) => (
-                <td key={columns[index].key} className={cn("truncate", cellPad, alignOf(columns[index]), columns[index].hideBelow && HIDE[columns[index].hideBelow!], index === 0 && stickyFirst, index === 0 && scrollX && "bg-sunken")}>
+              {totalsRow.map((value, index) => (index > 0 && index < totalsSpan ? null : (
+                <td
+                  key={columns[index].key}
+                  colSpan={index === 0 && totalsSpan > 1 ? totalsSpan : undefined}
+                  className={cn(index === 0 ? "whitespace-nowrap" : "truncate", cellPad, alignOf(columns[index]), columns[index].hideBelow && HIDE[columns[index].hideBelow!], index === 0 && stickyFirst, index === 0 && scrolls && "bg-sunken")}
+                >
                   {value}
                 </td>
-              ))}
+              )))}
             </tr>
           </tfoot>
         ) : null}

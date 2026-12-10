@@ -188,6 +188,19 @@ export function buildFloorRows({ jobs, progress, scheduledIds, malfunctions, ses
   });
 }
 
+/**
+ * The station and position the row shows (same rule as RouteTrack): the current station, else the next one after
+ * the finished steps ("דפוס דיגיטלי 0/3" before anything is reported). Export and phone rows use it too.
+ */
+export function routeDisplay(route: Pick<FloorStep, "name" | "state">[]): { station: string | null; position: string | null } {
+  if (!route.length) return { station: null, position: null };
+  const currentIndex = route.findIndex((step) => step.state === "current");
+  const doneCount = route.filter((step) => step.state === "done").length;
+  const position = currentIndex >= 0 ? currentIndex + 1 : doneCount;
+  const current = route[currentIndex] ?? (doneCount === route.length ? null : route[doneCount]);
+  return { station: current ? current.name : "הושלם", position: `${position}/${route.length}` };
+}
+
 /* ---------- Urgency sort (late desc → today → due asc → no date) ---------- */
 
 export function urgencyRank(row: Pick<FloorRow, "dueDays">): [number, number] {

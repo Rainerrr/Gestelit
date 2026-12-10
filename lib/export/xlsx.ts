@@ -25,6 +25,12 @@ export type XlsxColumn = {
   type?: XlsxColumnType;
   /** money / unit_price: ISO currency of the column ("ILS" default → "₪"). */
   currency?: string;
+  /**
+   * money / unit_price in a mixed-currency sheet: the row field that holds each row's ISO currency ("currency").
+   * Each cell then gets its own currency format, and a `sum` column gets one סה״כ row per currency (visible rows
+   * only, so totals still follow Excel filters). Never put the other currency in as text.
+   */
+  currencyKey?: string;
   /** Include the column in the SUBTOTAL totals row (numeric types only). */
   sum?: boolean;
   /** Enum translation: raw value → Hebrew label ("raw_material" → "ספק חומר גלם"). */
@@ -38,7 +44,42 @@ export type XlsxSheet = {
   rows: Array<Record<string, XlsxCellValue>>;
   /** Add a "סה״כ" row with SUBTOTAL(109) on `sum` columns. Defaults to true when any column has `sum`. */
   totals?: boolean;
+  /**
+   * What one row is, for the totals label: { one: "ספק אחד", many: "ספקים" } → "סה״כ (4 ספקים)". Omitted: inferred
+   * when every row is a distinct supplier / customer / file / worker / item / station (by the first column), else
+   * "שורות" ("שורה אחת").
+   */
+  rowNoun?: { one: string; many: string };
 };
+
+/**
+ * Sheets whose rows are one entity each: the sheet name names the entity ("ספקים", "סיכום לפי ספק", "תיקי יבוא")
+ * and so does the first column. Then the totals label counts that noun.
+ */
+const ENTITY_NOUNS: Array<{ sheet: RegExp; column: RegExp; noun: { one: string; many: string } }> = [
+  { sheet: /ספקים|לפי ספק$/, column: /ספק/, noun: { one: "ספק אחד", many: "ספקים" } },
+  { sheet: /לקוחות|לפי לקוח$/, column: /לקוח/, noun: { one: "לקוח אחד", many: "לקוחות" } },
+  { sheet: /תיקי|תיקים/, column: /תיק/, noun: { one: "תיק אחד", many: "תיקים" } },
+  { sheet: /עובדים|לפי עובד$/, column: /עובד/, noun: { one: "עובד אחד", many: "עובדים" } },
+  { sheet: /פריטים|לפי פריט$/, column: /פריט/, noun: { one: "פריט אחד", many: "פריטים" } },
+  { sheet: /תחנות|לפי תחנה$/, column: /תחנה/, noun: { one: "תחנה אחת", many: "תחנות" } },
+];
+const ROW_NOUN = { one: "שורה אחת", many: "שורות" };
+
+/** The totals-label noun of a sheet (see XlsxSheet.rowNoun). */
+export function sheetRowNoun(sheet: Pick<XlsxSheet, "name" | "columns" | "rows" | "rowNoun">): { one: string; many: string } {
+  if (sheet.rowNoun) return sheet.rowNoun;
+  const first = sheet.columns[0];
+  if (!first || sheet.rows.length === 0) return ROW_NOUN;
+  const match = ENTITY_NOUNS.find((entry) => entry.sheet.test(sheet.name) && entry.column.test(first.label));
+  if (!match) return ROW_NOUN;
+  const values = sheet.rows.map((row) => row[first.key]);
+  if (values.some((value) => value === null || value === undefined || value === "")) return ROW_NOUN;
+  return new Set(values.map((value) => String(value))).size === values.length ? match.noun : ROW_NOUN;
+}
+
+/** "4 ספקים" / "ספק אחד". */
+const nounCount = (count: number, noun: { one: string; many: string }) => (count === 1 ? noun.one : `${count.toLocaleString("he-IL")} ${noun.many}`);
 
 /** The "פרטים" sheet (§3.7): who, what, when, from where, and the caveats that change a decision. */
 export type XlsxDetails = {
@@ -98,6 +139,12 @@ export const isNumericColumn = (column: Pick<XlsxColumn, "type">) => Boolean(col
 const CURRENCY_SYMBOLS: Record<string, string> = { ILS: "₪", NIS: "₪", USD: "$", EUR: "€", GBP: "£" };
 const symbolFor = (currency?: string) => CURRENCY_SYMBOLS[(currency || "ILS").toUpperCase()] ?? (currency || "₪");
 
+/** Hebrew names for ISO currency codes: a currency column never shows "ILS" / "USD" (§3.7 enums). */
+export const CURRENCY_LABELS: Record<string, string> = { ILS: "ש״ח", NIS: "ש״ח", USD: "דולר", EUR: "אירו", GBP: "ליש״ט" };
+const isCurrencyCodeColumn = (column: XlsxColumn) =>
+  (column.type === "text" || !column.type) && (column.key === "currency" || column.key.endsWith("_currency") || column.label === "מטבע");
+const rowCurrency = (value: XlsxCellValue) => (typeof value === "string" && value.trim() ? value.trim().toUpperCase() : "ILS");
+
 /** numFmt per column type (§3.7). No "#,##0.##" (it prints "5,000."). */
 export function numFmtFor(column: Pick<XlsxColumn, "type" | "currency">): string | undefined {
   switch (column.type) {
@@ -118,6 +165,7 @@ export function numFmtFor(column: Pick<XlsxColumn, "type" | "currency">): string
 function cellValue(column: XlsxColumn, value: XlsxCellValue): ExcelJS.CellValue {
   if (value === null || value === undefined || value === "") return null;
   if (column.labels && typeof value === "string" && column.labels[value] !== undefined) return column.labels[value];
+  if (isCurrencyCodeColumn(column) && typeof value === "string" && CURRENCY_LABELS[value.trim().toUpperCase()]) return CURRENCY_LABELS[value.trim().toUpperCase()];
   if (column.type === "date") return value instanceof Date ? value : toDate(value) ?? String(value);
   if (column.type === "datetime") return toDateTime(value) ?? String(value);
   if (column.type === "id") return String(value);
@@ -195,20 +243,17 @@ export function buildWorkbook(spec: XlsxWorkbookSpec): ExcelJS.Workbook {
     header.eachCell((cell) => { cell.numFmt = "@"; });
     const firstData = headerRow + 1;
     const lastData = headerRow + sheetSpec.rows.length;
+    // Mixed-currency money: each cell in its row's own currency.
+    sheetSpec.columns.forEach((column, index) => {
+      if (!column.currencyKey || (column.type !== "money" && column.type !== "unit_price")) return;
+      sheetSpec.rows.forEach((row, rowIndex) => {
+        const cell = sheet.getRow(firstData + rowIndex).getCell(index + 1);
+        cell.numFmt = numFmtFor({ type: column.type, currency: rowCurrency(row[column.currencyKey!]) }) ?? "";
+      });
+    });
     const sumColumns = sheetSpec.columns.filter((column) => column.sum && isNumericColumn(column));
     if ((sheetSpec.totals ?? sumColumns.length > 0) && sumColumns.length && sheetSpec.rows.length) {
-      const totals = sheet.addRow([]);
-      totals.getCell(1).value = `סה״כ (${sheetSpec.rows.length} שורות)`;
-      sheetSpec.columns.forEach((column, index) => {
-        if (!column.sum || !isNumericColumn(column)) return;
-        const letter = columnLetter(index + 1);
-        totals.getCell(index + 1).value = { formula: `SUBTOTAL(109,${letter}${firstData}:${letter}${lastData})` };
-      });
-      totals.eachCell({ includeEmpty: true }, (cell) => {
-        cell.font = { bold: true };
-        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF1F1F3" } };
-        cell.border = { top: { style: "double", color: { argb: "FFC9C9CF" } } };
-      });
+      addTotalsRows(sheet, sheetSpec, firstData, lastData);
     }
     sheet.views = [{ rightToLeft: true, state: "frozen", ySplit: headerRow, xSplit: 0 }];
     if (sheetSpec.rows.length && sheetSpec.columns.length)
@@ -217,6 +262,80 @@ export function buildWorkbook(spec: XlsxWorkbookSpec): ExcelJS.Workbook {
   if (spec.details) addDetailsSheet(book, spec.details, used);
   if (!spec.sheets.length && !spec.details) book.addWorksheet("ריק", { views: [{ rightToLeft: true }] });
   return book;
+}
+
+/**
+ * The סה״כ row(s). One row with SUBTOTAL(109) per `sum` column; a money column with `currencyKey` over rows in more
+ * than one currency gets one row per currency instead (visible rows of that currency only:
+ * SUMPRODUCT(SUBTOTAL(109, OFFSET(cell)) × (currency = code))), so the sheet never adds shekels to dollars.
+ */
+function addTotalsRows(sheet: ExcelJS.Worksheet, sheetSpec: XlsxSheet, firstData: number, lastData: number) {
+  const columns = sheetSpec.columns;
+  const currencyColumnIndex = (key: string) => columns.findIndex((column) => column.key === key);
+  const mixedKeys = new Set<string>();
+  for (const column of columns) {
+    if (!column.sum || !column.currencyKey || !isNumericColumn(column)) continue;
+    const codes = new Set(sheetSpec.rows.map((row) => rowCurrency(row[column.currencyKey!])));
+    if (codes.size > 1) mixedKeys.add(column.currencyKey);
+  }
+  const codesFor = (key: string) => {
+    const counts = new Map<string, number>();
+    for (const row of sheetSpec.rows) counts.set(rowCurrency(row[key]), (counts.get(rowCurrency(row[key])) ?? 0) + 1);
+    return Array.from(counts.entries()).sort(([a], [b]) => (a === "ILS" ? -1 : b === "ILS" ? 1 : a.localeCompare(b)));
+  };
+  const style = (row: ExcelJS.Row, first: boolean) => row.eachCell({ includeEmpty: true }, (cell) => {
+    cell.font = { bold: true };
+    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF1F1F3" } };
+    if (first) cell.border = { top: { style: "double", color: { argb: "FFC9C9CF" } } };
+  });
+  const range = (letter: string) => `${letter}${firstData}:${letter}${lastData}`;
+
+  if (!mixedKeys.size) {
+    const totals = sheet.addRow([]);
+    totals.getCell(1).value = `סה״כ (${nounCount(sheetSpec.rows.length, sheetRowNoun(sheetSpec))})`;
+    columns.forEach((column, index) => {
+      if (!column.sum || !isNumericColumn(column)) return;
+      totals.getCell(index + 1).value = { formula: `SUBTOTAL(109,${range(columnLetter(index + 1))})` };
+      if (column.currencyKey && (column.type === "money" || column.type === "unit_price")) {
+        totals.getCell(index + 1).numFmt = numFmtFor({ type: column.type, currency: rowCurrency(sheetSpec.rows[0]?.[column.currencyKey]) }) ?? "";
+      }
+    });
+    style(totals, true);
+    return;
+  }
+
+  // One row per currency of the (first) mixed currency field.
+  const key = Array.from(mixedKeys)[0];
+  const keyIndex = currencyColumnIndex(key);
+  codesFor(key).forEach(([code, count], rowIndex) => {
+    const totals = sheet.addRow([]);
+    totals.getCell(1).value = `סה״כ ${symbolFor(code)} (${nounCount(count, sheetRowNoun(sheetSpec))})`;
+    columns.forEach((column, index) => {
+      if (!column.sum || !isNumericColumn(column)) return;
+      const letter = columnLetter(index + 1);
+      const cell = totals.getCell(index + 1);
+      if (column.currencyKey === key) {
+        if (keyIndex >= 0) {
+          const currencyRange = range(columnLetter(keyIndex + 1));
+          const label = String(cellValue(columns[keyIndex], code) ?? code).replace(/"/g, '""');
+          cell.value = {
+            formula: `SUMPRODUCT(SUBTOTAL(109,OFFSET(${letter}${firstData},ROW(${range(letter)})-ROW(${letter}${firstData}),0)),--(${currencyRange}="${label}"))`,
+          };
+        } else {
+          // The currency field is not a column: a fixed total for this currency.
+          cell.value = sheetSpec.rows.reduce((sum, row) => {
+            const value = Number(row[column.key]);
+            return rowCurrency(row[key]) === code && Number.isFinite(value) ? sum + value : sum;
+          }, 0);
+        }
+        cell.numFmt = numFmtFor({ type: column.type, currency: code }) ?? "";
+      } else if (!column.currencyKey && rowIndex === 0) {
+        // Quantities and other single-unit sums: once, on the first total row.
+        cell.value = { formula: `SUBTOTAL(109,${range(letter)})` };
+      }
+    });
+    style(totals, rowIndex === 0);
+  });
 }
 
 const DETAILS_SHEET = "פרטים";
@@ -273,7 +392,10 @@ export async function downloadWorkbook(spec: XlsxWorkbookSpec, filename: string)
 
 /** Download response; the ASCII fallback name keeps old browsers happy, filename* carries Hebrew. */
 export function xlsxResponse(body: Uint8Array, filename: string) {
-  const ascii = filename.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/-+/g, "-") || "gestelit.xlsx";
+  // Hebrew is stripped from the fallback: keep what is left (dates, Latin words) behind a neutral "gestelit-" prefix,
+  // never a name that starts with "-" ("-1.1.2026-10.12.2026.xlsx").
+  const stem = filename.replace(/\.xlsx$/i, "").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/-+/g, "-").replace(/^[-.]+|[-.]+$/g, "");
+  const ascii = `${/^gestelit/i.test(stem) ? stem : ["gestelit", stem].filter(Boolean).join("-")}.xlsx`;
   return new Response(new Uint8Array(body), {
     headers: {
       "Content-Type": XLSX_CONTENT_TYPE,

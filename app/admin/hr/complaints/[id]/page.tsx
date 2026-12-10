@@ -29,6 +29,7 @@ import {
   DaysOpen,
   formatComplaintDate,
   namesDiffer,
+  plainWorkerName,
   nativeSelect,
   statusLabel,
   type ComplaintHandler,
@@ -282,7 +283,7 @@ function CaseView({ id }: { id: string }) {
               <>
                 {mismatch ? (
                   <p role="note" className="text-[13px] text-due">
-                    השם שנמסר ({complaint.contact_name}) שונה מהשם של מספר העובד {complaint.worker_code_entered} ({complaint.worker_name}). כדאי לוודא מול הפונה.
+                    השם שנמסר ({complaint.contact_name}) שונה מהשם של עובד {complaint.worker_code_entered} ({plainWorkerName(complaint.worker_name)}). כדאי לוודא מול הפונה.
                   </p>
                 ) : unknownCode ? (
                   <p role="note" className="text-[13px] text-due">לא נמצא עובד עם המספר {complaint.worker_code_entered}.</p>

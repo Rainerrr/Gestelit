@@ -11,7 +11,6 @@ import { fetchStationsAdminApi } from "@/lib/api/admin-management";
 import type { Station } from "@/lib/types";
 import { stationLoginUrl } from "@/lib/worker/station-param";
 import { QrCode } from "@/app/admin/hr/complaints/_components/qr-code";
-import { neutralButton } from "@/app/admin/hr/complaints/_components/complaint-ui";
 
 const steps = [
   "סורקים את הקוד במצלמה של הטלפון או הטאבלט.",
@@ -122,7 +121,6 @@ export const StationPosters = ({ origin, only }: { origin: string; only?: string
           </Button>
           <Button
             size="sm"
-            className={neutralButton}
             disabled={selectedStations.length === 0}
             onClick={() => window.print()}
           >

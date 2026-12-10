@@ -10,11 +10,13 @@ import { FilterSheet } from "@/components/kit/page/filter-sheet";
 import { PeriodChips, PORTAL_PERIOD_PRESETS, PORTAL_PERIODS, type PortalPeriod } from "@/components/kit/page/period-chips";
 import { ActiveFilterChips, type ActiveChip } from "@/components/kit/page/active-filter-chips";
 import { RefreshingHint } from "@/components/kit/data/states";
+import { useIsDesktop } from "@/components/kit/use-breakpoint";
 import { tokens } from "@/components/kit/tokens";
 
 /**
- * יומן מכירות filters (admin spec §5.22, restyled to the kit): the app-wide period chips, then one 44px toolbar row,
- * start → end: search · איש מכירות · סוג · מצב · "סינון (n)" (לקוח, מנהל לקוח, קבוצה, ללא קשר) · "מרענן…".
+ * יומן מכירות filters (admin spec §5.22, restyled to the kit): one 44px toolbar row, start → end: search · איש מכירות ·
+ * סוג · מצב · תקופה (select + "טווח" calendar chip) · "סינון (n)" (לקוח, מנהל לקוח, קבוצה, ללא קשר) · "מרענן…".
+ * On phone the selects and the period move into the "סינון" sheet, so only search + סינון stay above the list.
  * Every value lives in the URL (R13, owned by the dashboard); this module renders and labels them.
  */
 
@@ -91,6 +93,10 @@ export function getAppliedFilterChips(value: SalesDashboardFilterState): Applied
   return chips;
 }
 
+/** Toolbar selects take their content width on desktop (one 44px row); in the phone sheet they are full width. */
+const toolbarItem = "block w-full lg:w-auto lg:flex-none";
+const RANGE_LABELS: Record<PortalPeriod, string> = { ...PORTAL_PERIODS, custom: "טווח" };
+
 const selectClass = cn(
   "h-10 min-w-0 rounded-md border border-input bg-card px-2.5 text-[16px] text-foreground lg:h-8 lg:text-[13px]",
   tokens.focusRing,
@@ -133,7 +139,9 @@ export function SalesLogFilters({
   value, advanced, search, onSearch, onChange, onAdvancedChange, onClearAll, salespeople, clients, groups, refreshing,
 }: SalesLogFiltersProps) {
   const [moreOpen, setMoreOpen] = useState(false);
-  const moreCount = [value.client, advanced.owner, advanced.group, advanced.dormancy].filter(Boolean).length;
+  const isDesktop = useIsDesktop();
+  // סוג פעילות lives in the sheet (the toolbar keeps search · איש מכירות · מצב · תקופה on one row at 1093).
+  const moreCount = [value.client, value.eventType, advanced.owner, advanced.group, advanced.dormancy].filter(Boolean).length;
 
   const chips: ActiveChip[] = getAppliedFilterChips(value)
     .filter((chip) => chip.key !== "period")
@@ -143,19 +151,51 @@ export function SalesLogFilters({
   if (advanced.dormancy) chips.push({ key: "dormancy", label: DORMANCY_LABELS[advanced.dormancy], onRemove: () => onAdvancedChange({ dormancy: "" }) });
 
   const people = salespeople.map((person) => ({ value: person, label: person }));
+  // Phone: the selects live in the sheet, so they count towards "סינון (n)" there.
+  const phoneMoreCount = moreCount + [value.salesperson, value.status].filter(Boolean).length + (value.period !== DEFAULT_SALES_DASHBOARD_FILTERS.period ? 1 : 0);
+  const typeSelect = <NativeSelect label="סוג פעילות" value={value.eventType} onChange={(eventType) => onChange({ eventType })} options={EVENT_TYPE_OPTIONS} emptyLabel="כל הסוגים" className={toolbarItem} />;
+
+  const periodSelect = (
+    <NativeSelect
+      label="תקופה"
+      value={value.period === DEFAULT_SALES_DASHBOARD_FILTERS.period ? "" : value.period}
+      onChange={(period) => onChange({ period: (period || DEFAULT_SALES_DASHBOARD_FILTERS.period) as PortalPeriod, dateFrom: "", dateTo: "" })}
+      options={PORTAL_PERIOD_PRESETS.filter((preset) => preset !== "custom" && preset !== DEFAULT_SALES_DASHBOARD_FILTERS.period).map((preset) => ({ value: preset, label: PORTAL_PERIODS[preset] }))
+        .concat(value.period === "custom" ? [{ value: "custom", label: "טווח" }] : [])}
+      emptyLabel={PORTAL_PERIODS[DEFAULT_SALES_DASHBOARD_FILTERS.period]}
+      className={toolbarItem}
+    />
+  );
+  const rangeChip = (
+    <PeriodChips<PortalPeriod>
+      value={value.period === "custom" ? "custom" : null}
+      presets={["custom"]}
+      labels={RANGE_LABELS}
+      from={value.dateFrom || null}
+      to={value.dateTo || null}
+      className="mx-0 w-auto shrink-0 px-0"
+      size="compact"
+      onChange={(change) => onChange({ period: change.period, dateFrom: change.from ?? "", dateTo: change.to ?? "" })}
+    />
+  );
+  const selects = (
+    <>
+      <NativeSelect label="איש מכירות" value={value.salesperson} onChange={(salesperson) => onChange({ salesperson })} options={people} emptyLabel="כל אנשי המכירות" className={toolbarItem} />
+      <NativeSelect
+        label="מצב"
+        value={value.status}
+        onChange={(status) => onChange({ status })}
+        options={Object.entries(STATUS_LABELS).map(([key, label]) => ({ value: key, label }))}
+        emptyLabel="כל המצבים"
+        className={toolbarItem}
+      />
+    </>
+  );
 
   return (
     <div className="space-y-2">
-      <PeriodChips<PortalPeriod>
-        value={value.period}
-        presets={PORTAL_PERIOD_PRESETS}
-        labels={PORTAL_PERIODS}
-        from={value.dateFrom || null}
-        to={value.dateTo || null}
-        onChange={(change) => onChange({ period: change.period, dateFrom: change.from ?? "", dateTo: change.to ?? "" })}
-      />
-      <div className="flex min-h-11 flex-wrap items-center gap-2">
-        <label className="relative min-w-0 flex-1 basis-56 lg:max-w-[280px]">
+      <div className="flex flex-wrap items-center gap-2 lg:min-h-9">
+        <label className="relative min-w-0 flex-1 basis-56 lg:max-w-[260px]">
           <span className="sr-only">חיפוש בתוכן הדיווחים</span>
           <Search className="pointer-events-none absolute start-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-3" aria-hidden />
           <input
@@ -171,16 +211,11 @@ export function SalesLogFilters({
             </button>
           ) : null}
         </label>
-        <NativeSelect label="איש מכירות" value={value.salesperson} onChange={(salesperson) => onChange({ salesperson })} options={people} emptyLabel="כל אנשי המכירות" className="basis-40" />
-        <NativeSelect label="סוג פעילות" value={value.eventType} onChange={(eventType) => onChange({ eventType })} options={EVENT_TYPE_OPTIONS} emptyLabel="כל הסוגים" className="basis-28" />
-        <NativeSelect
-          label="מצב"
-          value={value.status}
-          onChange={(status) => onChange({ status })}
-          options={Object.entries(STATUS_LABELS).map(([key, label]) => ({ value: key, label }))}
-          emptyLabel="כל המצבים"
-          className="basis-28"
-        />
+        <div className="contents max-lg:hidden">
+          {selects}
+          {periodSelect}
+          {rangeChip}
+        </div>
         <FilterSheet
           open={moreOpen}
           onOpenChange={setMoreOpen}
@@ -189,8 +224,23 @@ export function SalesLogFilters({
             onChange({ client: "" });
             onAdvancedChange(DEFAULT_SALES_DASHBOARD_ADVANCED_FILTERS);
           }}
-          trigger={<FilterMoreButton count={moreCount} className="lg:h-8" />}
+          trigger={<FilterMoreButton count={isDesktop === false ? phoneMoreCount : moreCount} className="lg:h-8" />}
         >
+          {/* Phone: the toolbar selects and the period live here (desktop shows them in the toolbar row). */}
+          <div className="space-y-4 lg:hidden">
+            <div className="space-y-1.5">
+              <span aria-hidden className="block text-[13px] text-muted-foreground">איש מכירות ומצב</span>
+              <div className="space-y-2">{selects}</div>
+            </div>
+            <div className="space-y-1.5">
+              <span aria-hidden className="block text-[13px] text-muted-foreground">תקופה</span>
+              <div className="flex items-center gap-2"><div className="min-w-0 flex-1">{periodSelect}</div>{rangeChip}</div>
+            </div>
+          </div>
+          <div className="space-y-1.5">
+            <span aria-hidden className="block text-[13px] text-muted-foreground">סוג פעילות</span>
+            {typeSelect}
+          </div>
           <label className="block space-y-1.5">
             <span className="text-[13px] text-muted-foreground">לקוח</span>
             <input list="sales-log-client-options" value={value.client} onChange={(event) => onChange({ client: event.target.value })} placeholder="שם או קוד לקוח" className={cn(selectClass, "w-full lg:h-9")} />

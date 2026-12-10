@@ -1,4 +1,4 @@
-import { dateTime, daysFromToday, freshness, int, time, type DisplayTone } from "@/lib/format/display";
+import { dateTime, daysFromToday, freshness, int, shortDate, time, type DisplayTone } from "@/lib/format/display";
 
 /**
  * סנכרון BINA (admin spec §5.17): pure model. Turns GET /api/admin/bina/sync-status into one business-language
@@ -84,8 +84,16 @@ export const DOMAIN_LABELS: Record<string, string> = {
   ops: "תפעול",
 };
 
-/** "20:52" today, "8.12.2026 20:52" before. */
-export const when = (at: string | null | undefined, now: Date = new Date()) => (at ? (daysFromToday(at, now) === 0 ? time(at) : dateTime(at)) : "—");
+/**
+ * The BINA date-time, as on חשבוניות פתוחות and השבוע: "20:52" today, "8.12 20:52" earlier this year, and the full
+ * "8.12.2025 20:52" only for another year.
+ */
+export const when = (at: string | null | undefined, now: Date = new Date()) => {
+  if (!at) return "—";
+  if (daysFromToday(at, now) === 0) return time(at);
+  const year = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jerusalem", year: "numeric" });
+  return year.format(new Date(at)) === year.format(now) ? `${shortDate(at)} ${time(at)}` : dateTime(at);
+};
 
 export const labelFor = (sourceTable: string) => SOURCE_LABELS[sourceTable] ?? sourceTable;
 
@@ -152,18 +160,39 @@ export function syncStatus(payload: SyncPayload, now: Date = new Date()): { head
   return { headline, details };
 }
 
-/** Context line: "ריצה אחרונה 20:16 · בזמן (כל שעה)". BINA pushes hourly; late after two hours. */
+/**
+ * Context line, the cadence only: "סנכרון כל שעה · ריצה אחרונה 20:16". The verdict (בזמן / מאחר) and its tone live
+ * in the status line right below, never twice. Without a run in the sync log it falls back to the newest synced row
+ * and says so ("נתונים עד 20:34"), never calling that a run.
+ */
 export function contextLine(payload: SyncPayload, now: Date = new Date()) {
-  const at = runAt((payload.logs ?? [])[0]) ?? payload.summary?.latest ?? null;
-  if (!at) return { text: "עוד לא התקבלה ריצה מ-BINA (אמור לעדכן כל שעה)", tone: "late" as DisplayTone };
-  const fresh = freshness(at, now);
-  return {
-    text: `ריצה אחרונה ${when(at, now)} · ${fresh.tone === "neutral" ? "בזמן" : "מאחר"} (כל שעה)`,
-    tone: fresh.tone,
-  };
+  const run = runAt((payload.logs ?? [])[0]);
+  const at = run ?? payload.summary?.latest ?? null;
+  return { text: at ? `סנכרון כל שעה · ${run ? "ריצה אחרונה" : "נתונים עד"} ${when(at, now)}` : "סנכרון כל שעה · עוד לא התקבלה ריצה", tone: "neutral" as DisplayTone };
 }
 
-export type NotSyncedItem = { key: string; what: string; meaning: string; href?: string; hrefLabel?: string };
+/**
+ * The page's own words for the ✦ dock header ("סנכרון BINA · מאחר 4 שע׳"): the delay when BINA is late, else how
+ * many BINA tables sent nothing ("18 נתונים לא נשלחו"), else nothing. Never "באיחור": these are tables, not items.
+ */
+export function dockVerdict(payload: SyncPayload, now: Date = new Date()): string | null {
+  const latest = payload.summary?.latest ?? null;
+  if (!latest) return "BINA לא מסונכרן";
+  const fresh = freshness(latest, now);
+  if (fresh.tone !== "neutral") return `מאחר ${int(Math.floor((fresh.minutes ?? 0) / 60))} שע׳`;
+  const notSent = (payload.tables ?? []).filter((table) => table.freshness_status === "empty").length;
+  return notSent > 0 ? `${int(notSent)} נתונים לא נשלחו` : null;
+}
+
+export type NotSyncedItem = {
+  key: string;
+  what: string;
+  meaning: string;
+  href?: string;
+  hrefLabel?: string;
+  /** The line stands for several raw tables: its link opens the collapsed technical section. */
+  tech?: boolean;
+};
 
 /** Known gaps, in the business's words (spec §5.17), then the tables BINA has never sent. */
 export const KNOWN_GAPS: NotSyncedItem[] = [
@@ -173,16 +202,28 @@ export const KNOWN_GAPS: NotSyncedItem[] = [
   { key: "quotes", what: "הצעות מחיר", meaning: "עוד לא מסונכרנות; אנשי המכירות רושמים הצעות ידנית." },
 ];
 
+/** Raw tables the owner never asks about by name (logins, per-stage and line tables) go last in a grouped line. */
+const isTechnicalSource = (source: string) => source === "SqlLogins" || /^DFHazm(?!Rashi)/.test(source) || /Nigrar$/.test(source);
+
+/**
+ * One grouped line per kind of missing raw data, never one line per BINA table: "18 נתונים לא נשלחו מ-BINA" ·
+ * "משלוחים, מלאי ועוד 16". A single table keeps its own line.
+ */
+function groupedGap(key: string, sources: string[], many: (count: number) => string, single: string, meaning: string): NotSyncedItem[] {
+  if (!sources.length) return [];
+  const ordered = [...sources].sort((a, b) => Number(isTechnicalSource(a)) - Number(isTechnicalSource(b)));
+  if (ordered.length === 1) return [{ key: `table:${ordered[0]}`, what: labelFor(ordered[0]), meaning: single }];
+  return [{ key, what: many(ordered.length), meaning: `${labelList(ordered, 2)}. ${meaning}`, tech: true }];
+}
+
 export function notSynced(payload: SyncPayload): NotSyncedItem[] {
   const tables = payload.tables ?? [];
-  const missing = tables
-    .filter((table) => table.freshness_status === "empty" || table.freshness_status === "blocked")
-    .map((table) => ({
-      key: `table:${table.source_table}`,
-      what: labelFor(table.source_table),
-      meaning: table.freshness_status === "blocked" ? "BINA שולח את הנתון אבל הקליטה נכשלת; הנתון לא מתעדכן." : "BINA לא שלח את הנתון הזה; הוא לא מוצג במערכת.",
-    }));
-  return [...KNOWN_GAPS, ...missing];
+  const sourcesWith = (status: string) => tables.filter((table) => table.freshness_status === status).map((table) => table.source_table);
+  return [
+    ...KNOWN_GAPS,
+    ...groupedGap("blocked", sourcesWith("blocked"), (n) => `${int(n)} נתונים נכשלים בקליטה`, "BINA שולח את הנתון אבל הקליטה נכשלת; הנתון לא מתעדכן.", "BINA שולח אותם אבל הקליטה נכשלת."),
+    ...groupedGap("missing", sourcesWith("empty"), (n) => `${int(n)} נתונים לא נשלחו מ-BINA`, "BINA לא שלח את הנתון הזה; הוא לא מוצג במערכת.", "הם לא מוצגים במערכת."),
+  ];
 }
 
 /** Technical rows: coverage when the API has it (domain + note), else the table list. */

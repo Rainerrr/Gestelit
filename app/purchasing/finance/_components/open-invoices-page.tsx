@@ -16,8 +16,9 @@ import { EmptyLine, Footnote, InlineError, RefreshingHint, SkeletonRows } from "
 import { IdCell, Money } from "@/components/kit/data/cells";
 import { AskChip } from "@/components/ai/ask-chip";
 import { useIsMdUp } from "@/components/kit/use-breakpoint";
+import { useBinaFreshness } from "@/components/kit/shell/freshness-chip";
 import { usePortal } from "@/contexts/PortalContext";
-import { date, freshness, int, money, money2, moneyShort, time, toneTextClass } from "@/lib/format/display";
+import { date, daysFromToday, freshness, int, money, money2, moneyShort, shortDate, time, toneTextClass } from "@/lib/format/display";
 import { xlsxFilename } from "@/lib/export/xlsx-filename";
 import { cn } from "@/lib/utils";
 import {
@@ -43,7 +44,7 @@ import {
   type FinanceDoc,
   type SortDir,
 } from "./finance-model";
-import { ESTIMATE_CAVEAT, customerSheet, documentsSheet, financeDetails } from "./finance-export";
+import { ESTIMATE_CAVEAT, customerSheet, documentsSheet, exportFilterWords, financeDetails } from "./finance-export";
 import { MAX_ROWS, useOpenInvoices } from "./use-open-invoices";
 import { InvoiceDrawer } from "./invoice-drawer";
 
@@ -60,6 +61,20 @@ const PAGE_ROWS = 500;
 type Tab = "customers" | "docs";
 
 const blankZero = (value: number) => (Math.abs(value) < 0.005 ? null : value);
+
+/**
+ * The aging band (spec §6.7, ≤40px): bar + one line of "label ₪ share" per bucket once the band is ≥700px wide (a
+ * container query, so the open dock keeps the kit's stacked three lines). Amounts never wrap. On a phone the five
+ * buckets sit on one line that scrolls sideways, so the customer rows start in the first screen (Yuval's lookup).
+ */
+const AGING_BAND = cn(
+  "min-h-[36px] overflow-x-auto [container-type:inline-size] [&_bdi]:whitespace-nowrap",
+  "[@container(min-width:700px)]:[&_.block]:inline [@container(min-width:700px)]:[&_.block]:ml-1.5 [@container(min-width:700px)]:[&_bdi.block]:font-semibold",
+  // One 20px text line under the bar (the cell's strut would make it 24).
+  "[@container(min-width:700px)]:[&_.grid>div]:leading-5",
+  "max-md:-mx-4 max-md:px-4 max-md:[scrollbar-width:none] max-md:[&_.grid]:flex max-md:[&_.grid]:w-max max-md:[&_.grid]:gap-x-4",
+  "max-md:[&_.block]:inline max-md:[&_.block]:ml-1 max-md:[&_bdi.block]:font-semibold",
+);
 
 export function OpenInvoicesPage() {
   const router = useRouter();
@@ -139,9 +154,13 @@ export function OpenInvoicesPage() {
   const selectedDoc = useMemo(() => (docParam ? docs.find((doc) => doc.bina_id === docParam) ?? null : null), [docParam, docs]);
   const closeDrawer = useCallback(() => setParams({ doc: null }), [setParams]);
 
-  /* ---------- Freshness ---------- */
-  const latest = latestSync(docs);
+  /* ---------- Freshness ----------
+   * One source with the top bar and סנכרון BINA (sync-status summary.latest); the documents' own sync time only
+   * when that call is unavailable. The date shows whenever the time is not today. */
+  const binaLatest = useBinaFreshness();
+  const latest = binaLatest ?? latestSync(docs);
   const fresh = latest ? freshness(latest) : null;
+  const latestText = latest ? (daysFromToday(latest) === 0 ? time(latest) : `${shortDate(latest)} ${time(latest)}`) : null;
 
   /* ---------- Figures (each one a filter) ---------- */
   const short = mdUp === false;
@@ -149,7 +168,7 @@ export function OpenInvoicesPage() {
   const figureItems: FigureItem[] = [
     {
       key: "total",
-      label: "חוב לקוחות פתוח (הערכה)",
+      label: short ? "חוב פתוח (הערכה)" : "חוב לקוחות פתוח (הערכה)",
       value: moneyFigure(figures.total),
       title: `${money(figures.total)} · ${int(figures.docCount)} חשבוניות · ${int(figures.customerCount)} לקוחות`,
       href: hrefWith({ status: null, aging: null, doc: null }),
@@ -161,7 +180,6 @@ export function OpenInvoicesPage() {
       label: "מזה באיחור",
       value: moneyFigure(figures.overdue),
       title: `${money(figures.overdue)} · ${int(figures.overdueCount)} חשבוניות`,
-      sub: figures.overdueCount ? `${int(figures.overdueCount)} חשבוניות` : undefined,
       tone: figures.overdue > 0 ? "late" : "neutral",
       href: hrefWith({ status: "overdue", aging: null, doc: null }),
       active: filters.status === "overdue",
@@ -171,7 +189,8 @@ export function OpenInvoicesPage() {
       label: "פירעון השבוע",
       value: moneyFigure(figures.week),
       title: `${money(figures.week)} · ${int(figures.weekCount)} חשבוניות`,
-      sub: figures.weekCount ? `${int(figures.weekCount)} חשבוניות` : undefined,
+      // Amber when it counts items falling due (spec §3.1).
+      tone: figures.week > 0 ? "due" : "neutral",
       href: hrefWith({ status: "week", aging: null, doc: null }),
       active: filters.status === "week",
     },
@@ -231,7 +250,7 @@ export function OpenInvoicesPage() {
       header: "סה״כ (₪)",
       numeric: true,
       sortable: true,
-      width: 112,
+      width: 110,
       value: (row) => row.total,
       sum: true,
       formatTotal: () => money(customersTotals.total),
@@ -242,15 +261,16 @@ export function OpenInvoicesPage() {
       header: "מקס׳ ימי איחור",
       numeric: true,
       sortable: true,
-      width: 92,
-      hideBelow: "lg",
+      width: 112,
+      // Below xl the customer name keeps its 180px (spec §6.7); the drill-down shows the days per invoice.
+      hideBelow: "xl",
       cell: (row) => (row.maxDaysLate === null ? null : <span className={cn("num", toneTextClass[lateTone(row.maxDaysLate)])}>{int(row.maxDaysLate)}</span>),
     },
     {
       key: "lastDocAt",
       header: "חשבונית אחרונה",
       sortable: true,
-      width: 104,
+      width: 120,
       hideBelow: "xl",
       cell: (row) => (row.lastDocAt ? <span className="num">{date(row.lastDocAt)}</span> : null),
     },
@@ -307,8 +327,9 @@ export function OpenInvoicesPage() {
   const customerName = filters.customer !== null ? customerNames.get(filters.customer) ?? null : null;
   const exportButton = (
     <ExportButton<FinanceDoc>
-      filename={xlsxFilename(TITLE, { search: customerName ?? filters.q ?? null, to: new Date() })}
-      sheets={[documentsSheet(docRows, now), customerSheet(customerRows)]}
+      filename={xlsxFilename(TITLE, { search: exportFilterWords(filters, customerName), to: new Date() })}
+      // The first sheet is the view on screen: לפי לקוח opens on the aging summary, מסמכים on the documents.
+      sheets={tab === "customers" ? [customerSheet(customerRows), documentsSheet(docRows, now)] : [documentsSheet(docRows, now), customerSheet(customerRows)]}
       details={financeDetails({ filters: hebrewFilters, generatedBy: user?.full_name ?? null, freshness: fresh?.text ?? null, caveats })}
       disabled={loading || docs.length === 0}
     />
@@ -332,20 +353,21 @@ export function OpenInvoicesPage() {
     <AskChip
       variant="nudge"
       requires="get_open_debts"
-      label={`${int(allFigures.overdueCount)} חשבוניות עברו פירעון · ${money(allFigures.overdue)} · רשימה לגבייה באקסל ›`}
+      // Short enough to share the 1093 header row with the title and the caveat (the prompt asks for the Excel).
+      label={`${int(allFigures.overdueCount)} באיחור · ${money(allFigures.overdue)} · רשימה לגבייה ›`}
       prompt="רשימה לגבייה לפי לקוח: חשבוניות לקוח שעברו את תאריך הפירעון, עם לקוח, מספר חשבונית, תאריך פירעון, ימי איחור, יתרה פתוחה ופק״ע. טבלה עם אקסל. החוב הוא הערכה לפי סימון 'שולם' בבינה."
     />
   ) : null;
 
-  /* ---------- Context line (the caveat lives here, readable in both themes) ---------- */
+  /* ---------- Context line (the caveat lives here, readable in both themes; spec §5.16 "BINA 20:52 · …") ---------- */
   const context = (
-    <span>
+    <span title={ESTIMATE_CAVEAT}>
       {fresh ? (
         <span className={cn(fresh.tone !== "neutral" && toneTextClass[fresh.tone])} title={fresh.text}>
-          BINA · עודכן <span className="num">{time(latest!)}</span>{fresh.minutes !== null && fresh.minutes >= 24 * 60 ? <> <span className="num">{date(latest!)}</span></> : null}
+          BINA <span className="num">{latestText}</span>
         </span>
-      ) : loading ? "BINA · טוען…" : "BINA · לא מסונכרן"}
-      {" · "}החוב מחושב לפי סימון &quot;שולם&quot; בבינה (הערכה)
+      ) : loading ? "BINA · טוען…" : "BINA לא מסונכרן"}
+      {" · "}חוב לפי סימון &quot;שולם&quot; (הערכה)
     </span>
   );
 
@@ -358,7 +380,7 @@ export function OpenInvoicesPage() {
   );
 
   return (
-    <AppPage variant="fluid" className="space-y-4">
+    <AppPage variant="fluid" className="space-y-2 max-lg:space-y-3">
       <PageHeader
         title={TITLE}
         context={context}
@@ -380,34 +402,37 @@ export function OpenInvoicesPage() {
             ariaLabel="סיכום החוב"
           />
 
-          <div onClickCapture={handleAgingClick} className="min-h-[60px] overflow-x-auto">
-            {loading ? <SkeletonRows count={2} variant="line" className="pt-1" /> : <AgingStrip buckets={agingBuckets} />}
+          <div onClickCapture={handleAgingClick} className={AGING_BAND}>
+            {loading ? <SkeletonRows count={2} variant="line" className="pt-1" /> : <AgingStrip buckets={agingBuckets} className="space-y-1" />}
           </div>
 
-          <div className="space-y-3">
-            <PageTabs
-              tabs={[
-                { id: "customers", label: "לפי לקוח", count: loading ? null : customers.length },
-                { id: "docs", label: "מסמכים", count: loading ? null : filtered.length },
-              ]}
-              ariaLabel="תצוגה"
-            />
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative w-full sm:w-[280px]">
-                <Search className="pointer-events-none absolute start-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-3" aria-hidden />
-                <Input
-                  type="search"
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder="חיפוש לקוח, חשבונית או פק״ע"
-                  aria-label="חיפוש לקוח, חשבונית או פק״ע"
-                  className="h-10 ps-8 lg:h-8"
-                />
+          <div className="max-lg:space-y-3">
+            {/* Tabs and the toolbar share one 40px row from lg (spec §6.7); the table's top rule is the tabs' baseline. */}
+            <div className="lg:flex lg:items-stretch lg:gap-4">
+              <PageTabs
+                tabs={[
+                  { id: "customers", label: "לפי לקוח", count: loading ? null : customers.length },
+                  { id: "docs", label: "מסמכים", count: loading ? null : filtered.length },
+                ]}
+                ariaLabel="תצוגה"
+                className="lg:shrink-0 lg:border-b-0"
+              />
+              <div className="flex flex-wrap items-center gap-2 max-lg:mt-3 lg:ms-auto lg:min-w-0 lg:flex-nowrap">
+                {refreshing ? <RefreshingHint /> : null}
+                <ActiveFilterChips chips={chips} onClearAll={clearAll} className="lg:min-w-0 lg:flex-nowrap lg:overflow-x-auto" />
+                <div className="relative w-full sm:w-[240px] lg:shrink-0">
+                  <Search className="pointer-events-none absolute start-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-3" aria-hidden />
+                  <Input
+                    type="search"
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                    placeholder="חיפוש לקוח, חשבונית או פק״ע"
+                    aria-label="חיפוש לקוח, חשבונית או פק״ע"
+                    className="h-10 ps-8 lg:h-8"
+                  />
+                </div>
               </div>
-              <ActiveFilterChips chips={chips} onClearAll={clearAll} />
-              {refreshing ? <RefreshingHint /> : null}
             </div>
-          </div>
 
           {tab === "customers" ? (
             <DataTable<CustomerAging>
@@ -434,9 +459,10 @@ export function OpenInvoicesPage() {
                     <Money value={row.total} className="shrink-0" />
                   </div>
                   <div className="mt-0.5 truncate text-[13px] text-muted-foreground">
-                    {row.overdue > 0 ? <span className="text-late">באיחור <bdi dir="ltr" className="num">{money(row.overdue)}</bdi></span> : "אין חוב באיחור"}
-                    {row.maxDaysLate !== null ? <> · עד <span className="num">{int(row.maxDaysLate)}</span> ימי איחור</> : null}
-                    {" · "}<span className="num">{int(row.docCount)}</span> חשבוניות
+                    {/* Exceptions only (R4): no "no overdue debt" line on normal customers. */}
+                    {row.overdue > 0 ? <><span className="text-late">באיחור <bdi dir="ltr" className="num">{money(row.overdue)}</bdi></span>{" · "}</> : null}
+                    {row.maxDaysLate !== null ? <>עד <span className="num">{int(row.maxDaysLate)}</span> ימי איחור · </> : null}
+                    <span className="num">{int(row.docCount)}</span> חשבוניות
                   </div>
                 </div>
               )}
@@ -478,6 +504,7 @@ export function OpenInvoicesPage() {
               }}
             />
           )}
+          </div>
 
           <Footnote info={<div className="space-y-1.5">{[ESTIMATE_CAVEAT, ...caveats].map((line) => <p key={line}>{line}</p>)}</div>}>
             הסכומים הם הערכה עד שהקבלות מחשבשבת יסונכרנו.

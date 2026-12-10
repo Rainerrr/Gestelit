@@ -183,14 +183,17 @@ export default function SessionDetailPage({ params }: Props) {
   const stoppageLimit = Math.round(SESSION_FLAG_THRESHOLDS.stoppageTimeSeconds / 60);
   const setupLimit = Math.round(SESSION_FLAG_THRESHOLDS.setupTimeSeconds / 60);
   const scrapLimit = SESSION_FLAG_THRESHOLDS.maxScrap;
+  // Any scrap is flagged (threshold 1); "מעל סף" (red) only when it is above the threshold, "בסף" (amber) at it.
+  const scrapOver = flags.highScrap && session.totalScrap > scrapLimit;
   const jobHref = `/admin/jobs?job=${encodeURIComponent(session.jobNumber || session.jobId)}`;
 
+  // Date and clock range in one LTR run (§1.7), so it reads "7.12 14:02–16:17" like the time strip under it.
   const range = `${shortDate(session.startedAt)} ${time(session.startedAt)}–${session.endedAt ? time(session.endedAt) : "עכשיו"}`;
   const marks = [
     forced ? <StatusMark key="forced" tone="muted" text="נסגרה אוטומטית" title={`המערכת סגרה את המשמרת ב-${dateTime(session.forcedClosedAt)}`} /> : null,
     session.status === "aborted" && !forced ? <StatusMark key="aborted" tone="muted" text="בוטלה" /> : null,
     isActive ? <StatusMark key="active" tone="neutral" text="פעילה" /> : null,
-    flags.highScrap ? <StatusMark key="scrap" tone="late" text="פסולים מעל סף" /> : null,
+    flags.highScrap ? <StatusMark key="scrap" tone={scrapOver ? "late" : "due"} text={scrapOver ? "פסולים מעל סף" : "פסולים בסף"} title={`סף: ${int(scrapLimit)} פסולים למשמרת`} /> : null,
     flags.lowProduction ? <StatusMark key="low" tone="due" text="מתחת לתקן" title={`פחות מ-${int(Math.round(minimumGoodPerHour(ratedSpeed)))} תקינות לשעת ייצור`} /> : null,
     isActive && connectionState !== "connected" ? <span key="conn" className="text-[12px] text-muted-foreground">{connectionState === "error" ? "העדכון החי נותק" : "מתחבר מחדש…"}</span> : null,
   ].filter(Boolean);
@@ -205,7 +208,7 @@ export default function SessionDetailPage({ params }: Props) {
     { key: "setup", label: "הכנה", value: hm(minutes.setup), tone: flags.highSetup ? "due" : "neutral", title: `סף: ${int(setupLimit)} דק׳`, ...kindFigure("setup") },
     { key: "stoppage", label: "השבתה", value: hm(minutes.stoppage), tone: flags.highStoppage ? "due" : "neutral", title: `סף: ${int(stoppageLimit)} דק׳`, ...kindFigure("stoppage") },
     { key: "good", label: "תקינות", value: int(session.totalGood) },
-    { key: "scrap", label: "פסולים", value: int(session.totalScrap), sub: `סף ${int(scrapLimit)}`, tone: flags.highScrap ? "late" : "neutral", ...kindFigure("scrap") },
+    { key: "scrap", label: "פסולים", value: int(session.totalScrap), sub: `סף ${int(scrapLimit)}`, tone: scrapOver ? "late" : flags.highScrap ? "due" : "neutral", ...kindFigure("scrap") },
   ];
 
   const exportSheets: XlsxSheet[] = [{
@@ -239,7 +242,7 @@ export default function SessionDetailPage({ params }: Props) {
         back={{ href: jobHref, label: `עבודה ${session.jobNumber}` }}
         context={
           <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="num">{range}</span>
+            {session.endedAt ? <bdi dir="ltr" className="num">{range}</bdi> : <span className="num"><bdi dir="ltr">{`${shortDate(session.startedAt)} ${time(session.startedAt)}`}</bdi>–עכשיו</span>}
             <span>·</span>
             <Link href={jobHref} className="hover:underline">עבודה <bdi dir="ltr" className="num">{session.jobNumber}</bdi></Link>
             {marks.length ? <span className="inline-flex flex-wrap items-center gap-x-2">· {marks}</span> : null}
@@ -349,16 +352,26 @@ export default function SessionDetailPage({ params }: Props) {
         <Section title="ייצור לפי מוצר" count={periods.length}>
           <DataTable
             columns={[
-              { key: "item", header: "מוצר", cell: (period) => period.jobItemName },
-              { key: "time", header: "זמן", width: 120, cell: (period) => <span className="num">{time(period.startedAt)}–{period.endedAt ? time(period.endedAt) : "עכשיו"}</span> },
+              { key: "item", header: "מוצר", minWidth: 120, cell: (period) => <span title={period.jobItemName}>{period.jobItemName}</span> },
+              {
+                key: "time",
+                header: "זמן",
+                width: 112,
+                cell: (period) => (period.endedAt
+                  ? <bdi dir="ltr" className="num">{time(period.startedAt)}–{time(period.endedAt)}</bdi>
+                  : <span className="num"><bdi dir="ltr">{time(period.startedAt)}</bdi>–עכשיו</span>),
+              },
               { key: "good", header: "תקינות במשמרת", width: 112, numeric: true, cell: (period) => <Num value={period.quantityGood} /> },
               { key: "scrap", header: "פסולים במשמרת", width: 112, numeric: true, cell: (period) => (period.quantityScrap ? <Num value={period.quantityScrap} /> : null) },
               {
+                // The legend ("243 תקינות · 1 פסולות / 5,000") needs ~190px next to the bar; the column gives it room
+                // and "מוצר" takes the rest, so the target is never cut at the surface edge.
                 key: "step",
                 header: "בתחנה, כל המשמרות / יעד",
-                width: 220,
+                width: 296,
+                truncate: false,
                 hideBelow: "lg",
-                cell: (period) => <CompareBar actual={period.stepTotalGood} target={period.plannedQuantity} scrap={period.stepTotalScrap} width={80} />,
+                cell: (period) => <CompareBar actual={period.stepTotalGood} target={period.plannedQuantity} scrap={period.stepTotalScrap} width={64} />,
               },
             ]}
             rows={periods}

@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
 import {
   DOMAIN_LABELS,
   contextLine,
+  dockVerdict,
   labelFor,
   notSynced,
   runAt,
@@ -98,6 +99,10 @@ export function SyncPage() {
   const isAdmin = user?.portal_role === "admin";
   const { data, loading, refreshing, error, reload } = useSyncStatus();
   const [techOpen, setTechOpen] = useState(false);
+  const handleShowTech = () => {
+    setTechOpen(true);
+    requestAnimationFrame(() => document.getElementById("sync-tech")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  };
 
   const payload = data ?? {};
   const status = data ? syncStatus(payload) : null;
@@ -106,7 +111,9 @@ export function SyncPage() {
   const tables = techRows(payload);
   const logs = (payload.logs ?? []).slice(0, 10);
   const quality = (payload.dataQuality ?? []).filter((issue) => issue.affected_count > 0);
-  const lateCount = tables.filter((table) => tableState(table)).length;
+  // Tables with a state (stale / no data / failing): context for the AI, never a "late" count (they are not items).
+  const tablesWithState = tables.filter((table) => tableState(table)).length;
+  const verdict = data ? dockVerdict(payload) : null;
 
   /* ---------- Technical tables ---------- */
   const tableColumns: DataColumn<SyncTable>[] = [
@@ -208,11 +215,11 @@ export function SyncPage() {
         context={context ? <span className={cn(context.tone !== "neutral" && toneTextClass[context.tone])}>{context.text}</span> : loading ? "טוען…" : null}
         exportSlot={exportButton}
         overflow={[{ label: "רענון", onSelect: reload }]}
-        showTitleOnPhone
         screen={{
           screen: "sync",
-          filters: {},
-          counts: { late: lateCount, notSynced: gaps.length, failedLastRun: runFailures((payload.logs ?? [])[0]).length },
+          // The dock header shows filter values: "סנכרון BINA · מאחר 4 שע׳", in the page's own words.
+          filters: verdict ? { "מצב BINA": verdict } : {},
+          counts: { tablesWithState, notSynced: gaps.length, failedLastRun: runFailures((payload.logs ?? [])[0]).length },
           freshness: status?.headline.text,
         }}
       />
@@ -245,6 +252,7 @@ export function SyncPage() {
                   <span className="min-w-0 flex-1 text-[13px] leading-5 text-muted-foreground">
                     {gap.meaning}
                     {gap.href ? <> <Link href={gap.href} className="text-primary hover:underline">{gap.hrefLabel} ›</Link></> : null}
+                    {gap.tech && isAdmin ? <> <button type="button" onClick={handleShowTech} className="text-primary hover:underline">פירוט טכני ›</button></> : null}
                   </span>
                 </li>
               ))}
@@ -253,6 +261,7 @@ export function SyncPage() {
 
           {isAdmin ? (
             <Section
+              id="sync-tech"
               title="טכני"
               count={tables.length || null}
               collapsible

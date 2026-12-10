@@ -11,7 +11,7 @@ import { openMemoryTurn, MEMORY_SOURCE } from "@/lib/ai/memory/chat-hooks"; // A
 import type { MemorySource } from "@/lib/ai/memory/core";
 import { createAiSession, logAiMessage, logAiSecurityEvent, logAiToolCall, logAiUsage } from "@/lib/ai/audit";
 import { saveTableExport } from "@/lib/ai/tables/store";
-import { buildSalesActivitySpec, fromQueryResult, runSalesActivityTable, salesActivityArtifact, SALES_TABLE_ROW_LIMIT } from "@/lib/ai/tables/sales-activity-table";
+import { boardRangeFromPlan, buildSalesActivitySpec, fromQueryResult, lastDays, runSalesActivityTable, salesActivityArtifact, SALES_TABLE_ROW_LIMIT, type SalesActivityTableSpec } from "@/lib/ai/tables/sales-activity-table";
 import type { AiTableArtifact } from "@/lib/ai/tables/types";
 
 const SALES_CHAT_FORMAT: OpenAI.Responses.ResponseTextConfig["format"] = {
@@ -235,6 +235,9 @@ export async function runSalesChat(input: {
     : Promise.resolve();
   // AI memory (p6): the signed-in rep's memory pages, rules and tools for this turn (never throws)
   const memory = await openMemoryTurn({ userId: input.salesUserId, source: input.memorySource ?? "chat", text: message, screen: context });
+  // The board's periods (A4/§6.10): "30 הימים האחרונים" = the team board's חודש, the last 30 days INCLUDING today.
+  const last30 = lastDays(30);
+  const last7 = lastDays(7);
   const instructions = [
 
       "You are the proactive sales operations analyst for Gestelit, an Israeli manufacturing company.",
@@ -266,7 +269,10 @@ export async function runSalesChat(input: {
       "TRANSLATIONS: translate only what is in the source text; add nothing.",
       "MISSING VALUES: write a missing value as חסר or לא ידוע, never as 0.",
       "OUT-OF-SCOPE CUSTOMERS: when a customer or job is not among this viewer's assigned customers, say so without revealing any of its data, and tell the user to ask the customer's account manager or the sales manager.",
-      "ACTIVITY REPORTS: a request like דוח / מה רשמתי / מה דיברנו / מה עשיתי מול לקוח X בחודש Y (or a period) is a list of recorded activity. Call query_sales_activity with columns event_at, event_type, customer_name, raw_note, status, next_action_date (add salesperson in team scope), filters customer_name contains X and event_at gte the first day / lte the last day of that period, orderBy event_at desc, limit 200. Answer as a short dated list (date, type, what was said, next step), newest first. Say how many entries were found. The user also gets the list as a table with an Excel download under the answer, so do not repeat every row when there are many. If nothing was found, say that nothing was recorded in Gestelit for that customer and period, and that BINA CRM notes are not connected.",
+      `PERIODS: today is ${last30.to}. ב-30 הימים האחרונים / חודש אחרון = event_at gte ${last30.from} and lte ${last30.to} (the team board's חודש, today included); השבוע / 7 ימים = gte ${last7.from}. Use exactly these bounds so the numbers equal the board.`,
+      "PER-SALESPERSON TABLES: activity per salesperson (טבלת פעילות לפי איש מכירות, מי עשה כמה) in team scope = query_sales_activity with groupBy [salesperson], measures [{op: count}] and only event_at filters for the period. The app then shows the team board per rep (calls, meetings, emails, outcomes, invoices) as a table with Excel under the answer. Never type the reps or their numbers as a list; say the total and who leads in one or two sentences.",
+      "TABLE CLAIMS: never write that a table, a file or an Excel download is attached or can be downloaded; the app shows one under the answer only when a query returned rows.",
+      "ACTIVITY REPORTS: a request like דוח / מה רשמתי / מה דיברנו / מה עשיתי מול לקוח X בחודש Y (or a period) is a list of recorded activity. Call query_sales_activity with columns event_at, event_type, customer_name, raw_note, status, next_action_date (add salesperson in team scope), filters customer_name contains X and event_at gte the first day / lte the last day of that period, orderBy event_at desc, limit 200. Say how many entries were found and the main points; when there are more than 4 entries do not list them (the rows are shown as a table under the answer), otherwise give a short dated list (date, type, what was said, next step), newest first. If nothing was found, say that nothing was recorded in Gestelit for that customer and period, and that BINA CRM notes are not connected.",
       "DATA QUESTIONS NEED A QUERY: amounts, sales, invoices, won deals, jobs or shipments for a period (החודש, השבוע, היום) or a customer must be answered from a fresh query_sales_business / query_sales_activity call for exactly that period, never from the multi-month summary. 'כמה מכרתי' = BINA invoices to the viewer's customers (per currency) and deals recorded as won in Gestelit, labelled as two separate figures. Team questions from a manager use the team scope. If a query returns an error, correct the plan and try once more before saying the figure could not be checked.",
       "Return only the required structured response.",
     ].join("\n") + memory.rules; // AI memory (p6)
@@ -444,8 +450,17 @@ function parsePlanArguments(raw: string | null | undefined): Record<string, unkn
  */
 async function buildSalesTable(plan: Record<string, unknown>, result: SalesQueryResult, viewer: { id: string; scope: "personal" | "team" }, signal?: AbortSignal): Promise<AiTableArtifact | null> {
   try {
+    if (!Array.isArray(result?.rows) || !result.rows.length) return null;
+    // Per salesperson over a period, team scope: the team board itself (same columns and totals as /sales/team).
+    const board = boardRangeFromPlan(plan, viewer.scope);
+    if (board) {
+      const boardSpec: SalesActivityTableSpec = { v: 2, board, scope: "team" };
+      const table = await runSalesActivityTable(boardSpec, { id: viewer.id, canViewTeam: true }, signal);
+      const saved = await saveTableExport({ ownerUserId: viewer.id, kind: "sales_activity", spec: boardSpec as unknown as Record<string, unknown> });
+      return salesActivityArtifact(table, saved);
+    }
     const spec = buildSalesActivitySpec(plan, viewer.scope);
-    if (!spec || !Array.isArray(result?.rows) || !result.rows.length) return null;
+    if (!spec) return null;
     const modelLimit = typeof plan.limit === "number" ? plan.limit : 100;
     const table = result.outputTruncated && modelLimit < SALES_TABLE_ROW_LIMIT
       ? await runSalesActivityTable(spec, { id: viewer.id, canViewTeam: viewer.scope === "team" }, signal)

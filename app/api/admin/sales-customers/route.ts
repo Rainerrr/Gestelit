@@ -1,13 +1,33 @@
 import { NextResponse } from "next/server";
-import { requireSalesAdmin, salesRouteError } from "@/app/api/admin/sales-daily-log/_route-utils";
+import { salesRouteError } from "@/app/api/admin/sales-daily-log/_route-utils";
+import { requireSalesCustomersAccess } from "./_access";
 import { createServiceSupabase } from "@/lib/supabase/client";
 import { normalizeSalesInteger, normalizeSalesText } from "@/lib/data/sales-log-utils";
 import { buildHeSearchTerms, heTieredSearch } from "@/lib/search/hebrew";
 
 export const dynamic = "force-dynamic";
+type Row = Record<string, unknown>;
+
+/**
+ * BINA invoices of the last 12 months (per currency) and the last logged activity for the listed customers, from
+ * mart_sales_client_index (spec §5.22: the owner needs to see which unassigned customers matter). Optional: on a
+ * database without the view the rows go out as before and the page hides those two columns.
+ */
+async function withRevenueAndActivity(db: ReturnType<typeof createServiceSupabase>, rows: Row[]) {
+  const refs = rows.map((row) => row.client_ref).filter((ref): ref is string => typeof ref === "string");
+  if (!refs.length) return rows;
+  const { data, error } = await db.from("mart_sales_client_index").select("client_ref,invoiced_12m,last_activity_at").in("client_ref", refs);
+  if (error || !data) return rows;
+  const byRef = new Map((data as Row[]).map((row) => [row.client_ref, row]));
+  return rows.map((row) => {
+    const extra = byRef.get(row.client_ref);
+    return { ...row, invoiced_12m: extra?.invoiced_12m ?? [], last_activity_at: extra?.last_activity_at ?? null };
+  });
+}
+
 export async function GET(request: Request) {
   try {
-    await requireSalesAdmin(request);
+    await requireSalesCustomersAccess(request);
     const url = new URL(request.url);
     const search = url.searchParams.get("search");
     const text = normalizeSalesText(search, 120).replace(/[(),]/g, " ").replaceAll("%", "\\%").replaceAll("_", "\\_");
@@ -38,12 +58,13 @@ export async function GET(request: Request) {
       db.from("sales_customer_directory").select("client_ref", { count: "exact", head: true }).is("account_manager_sales_user_id", null),
     ]);
     if (customers.error || users.error) throw new Error("SALES_CUSTOMERS_FAILED");
-    return NextResponse.json({ rows: customers.data, count: customers.count, users: users.data, unassignedCount: unassigned.error ? null : unassigned.count ?? 0 });
+    const rows = await withRevenueAndActivity(db, (customers.data ?? []) as Row[]);
+    return NextResponse.json({ rows, count: customers.count, users: users.data, unassignedCount: unassigned.error ? null : unassigned.count ?? 0 });
   } catch (error) { return salesRouteError(error); }
 }
 export async function POST(request: Request) {
   try {
-    await requireSalesAdmin(request);
+    await requireSalesCustomersAccess(request, { write: true });
     const body = await request.json();
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (typeof body.clientRef !== "string" || body.clientRef.length > 100 || !uuid.test(body.salesUserId ?? "") || (body.expectedOwner != null && !uuid.test(body.expectedOwner))) return NextResponse.json({ error: "INVALID_PAYLOAD" }, { status: 400 });

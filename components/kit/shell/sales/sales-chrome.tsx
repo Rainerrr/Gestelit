@@ -121,6 +121,8 @@ export function SalesChrome({ children, portalNav }: { children: ReactNode; port
             user={session.user ? { name: session.user.full_name, roleLine: session.roleLine } : null}
             onReport={handleReport}
             canReport={session.canWrite || session.loading}
+            // The customer page's header "דווח" is that screen's one filled button.
+            reportVariant={customerRef ? "outline" : "default"}
           />
         )}
         <div className="flex min-w-0 flex-1 flex-col">

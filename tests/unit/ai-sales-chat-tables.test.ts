@@ -65,9 +65,12 @@ describe("sales chat activity report (A5)", () => {
     expect(mocks.query.mock.calls[1][1]).toEqual({ id: USER, scope: "personal" });
     expect(result.tables[0].totalRows).toBe(2);
   });
-  it("does not build tables for aggregates or on WhatsApp", async () => {
+  it("builds a table for a grouped count too (never claimed without one), but none on WhatsApp", async () => {
     mocks.create.mockResolvedValueOnce(call({ dataset: "sales_activity", groupBy: ["customer_name"], measures: [{ op: "count" }] })).mockResolvedValueOnce({ id: "r2", output_text: JSON.stringify(answer) });
-    expect((await runSalesChat(input)).tables).toEqual([]);
+    const grouped = (await runSalesChat(input)).tables;
+    expect(grouped).toHaveLength(1);
+    expect(grouped[0].columns.map((column) => column.label)).toEqual(["לקוח", "פעילויות"]);
+    mocks.save.mockClear();
     mocks.create.mockResolvedValueOnce(call(listing)).mockResolvedValueOnce({ id: "r3", output_text: JSON.stringify(answer) });
     expect((await runSalesChat({ ...input, memorySource: "whatsapp" })).tables).toEqual([]);
     expect(mocks.save).not.toHaveBeenCalled();

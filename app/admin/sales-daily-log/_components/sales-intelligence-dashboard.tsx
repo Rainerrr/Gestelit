@@ -137,7 +137,8 @@ export function SalesOverview({ summary, followUps, currency, loading, error, on
   /* ---------- Activity types ---------- */
   const maxMix = Math.max(0, ...eventMix.map((row) => row.activityCount));
   const mixColumns: DataColumn<EventMixRow>[] = [
-    { key: "type", header: "סוג", cell: (row) => <Link href={reportsLink({ type: row.eventType })} className="hover:underline">{eventLabel(row.eventType)}</Link> },
+    // The row is the link (rowHref below); a link in the cell too would nest <a> in <a>.
+    { key: "type", header: "סוג", cell: (row) => <span className="truncate">{eventLabel(row.eventType)}</span> },
     { key: "count", header: "דיווחים", width: 104, numeric: true, sum: true, value: (row) => row.activityCount, cell: (row) => <InCellBar value={row.activityCount} max={maxMix}>{formatCount(row.activityCount)}</InCellBar> },
     { key: "clients", header: "לקוחות", width: 80, numeric: true, cell: (row) => <Num value={row.uniqueClients} /> },
     { key: "won", header: "נסגרו", width: 72, numeric: true, sum: true, value: (row) => row.wonCount, cell: (row) => <Num value={row.wonCount} /> },

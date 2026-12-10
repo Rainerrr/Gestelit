@@ -260,9 +260,9 @@ describe("P2a copy", () => {
 
   it("states that the PKA is unchanged in BINA and every route station sees the job", () => {
     const sheet = readFileSync(path.join(ROOT, "app/admin/release/_components/release-sheet.tsx"), "utf8");
-    expect(sheet).toContain("הפק״ע קיימת ב-BINA ואינה משתנה; כאן רק בוחרים מסלול תחנות ומשחררים לעובדים");
+    // One context line (spec §5.6): every route station sees the job, BINA is not changed.
+    expect(sheet).toContain("ב-BINA לא משתנה דבר");
     expect(sheet).toContain("כל התחנות במסלול יראו את העבודה");
-    expect(sheet).toContain("שחרור לרצפה – העובדים יראו בתחנות");
     expect(sheet).not.toContain("בתחנה הראשונה");
   });
 

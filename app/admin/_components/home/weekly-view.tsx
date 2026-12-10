@@ -17,26 +17,34 @@ import { EmptyLine, Footnote, InlineError, SkeletonRows } from "@/components/kit
 import { ExportButton, sheetFromColumns } from "@/components/kit/data/export-button";
 import { ChartFrame } from "@/components/kit/data/chart-frame";
 import { InCellBar } from "@/components/kit/data/in-cell-bar";
+import { useBinaFreshness } from "@/components/kit/shell/freshness-chip";
 import { AskChip } from "@/components/ai/ask-chip";
+import { usePortal } from "@/contexts/PortalContext";
+import { chipsForScreen } from "@/lib/ai/screen-registry";
 import { israelDate } from "@/lib/manufacturing/overview";
 import { xlsxFilename } from "@/lib/export/xlsx-filename";
-import { DASH, binaStatus, date, int, shortDate, time, weekdayDate } from "@/lib/format/display";
-import type { WeeklyOrder, WeeklySnapshot } from "@/lib/bina/weekly";
+import { DASH, binaStatus, date, freshness, int, money, shortDate, time, toneTextClass, weekdayDate } from "@/lib/format/display";
+import type { WeeklyOrder, WeeklySnapshot, WeeklyStation } from "@/lib/bina/weekly";
 import { cn } from "@/lib/utils";
 import { getJson, useSource } from "./use-source";
 import { addIsraelDays, israelDayOf } from "./today-data";
 import {
   elapsedDays,
+  dueState,
+  invoicedInWeek,
   isClosedStatus,
   isDueSoon,
+  isPastDue,
   parseWeekParam,
   parseWeeklyFilter,
   pctChange,
   peakDay,
+  releasesInWeek,
   stationsFromSessions,
   weekFigures,
   weekNumber,
   weekStartOf,
+  type InvoiceLite,
   type SessionLite,
   type StationWeek,
   type WeeklyFilter,
@@ -56,6 +64,23 @@ const loadReleased = async (signal: AbortSignal) => {
   const payload = await getJson<JobsPayload>("/api/admin/jobs?status=all", signal);
   return new Map((payload.jobs ?? []).map((row) => [String(row.job.job_number), row.job.created_at ?? null]));
 };
+/**
+ * Customer invoices issued from the previous week's Sunday to this week's Saturday (one paged call for both weeks),
+ * for the "invoiced ₪" figure and its delta. Admin only: the production role sees no ₪ (§5.3, Q1).
+ */
+const loadInvoices = (from: string, to: string) => async (signal: AbortSignal) => {
+  const docs: InvoiceLite[] = [];
+  for (let offset = 0; offset < 2000; offset += 200) {
+    const page = await getJson<{ rows?: InvoiceLite[]; count?: number | null }>(
+      `/api/admin/bina/finance?kind=customer_invoice&dateFrom=${from}&dateTo=${to}T23:59:59%2B02:00&limit=200&offset=${offset}`,
+      signal,
+    );
+    const rows = page.rows ?? [];
+    docs.push(...rows);
+    if (rows.length < 200 || (typeof page.count === "number" && offset + 200 >= page.count)) break;
+  }
+  return { from, docs };
+};
 const loadSessions = (start: string) => (signal: AbortSignal) => {
   const end = addIsraelDays(start, 7);
   return getJson<SessionsPayload>(`/api/admin/dashboard/recent-sessions?since=${start}T00:00:00%2B02:00&until=${end}T00:00:00%2B02:00&limit=2000`, signal);
@@ -63,10 +88,15 @@ const loadSessions = (start: string) => (signal: AbortSignal) => {
 
 type IncomingRow = WeeklyOrder & { releasedAt: string | null | undefined };
 
-const FILTER_LABELS: Record<Exclude<WeeklyFilter, "all">, string> = { due_soon: "לאספקה תוך 7 ימים", not_released: "לא שוחררו" };
+/** The delivery cell's tone: red once the date has passed, amber within 7 days; closed orders stay plain. */
+const DUE_TONE: Record<string, string | undefined> = { late: "text-late", soon: "text-due" };
+
+const FILTER_LABELS: Record<Exclude<WeeklyFilter, "all">, string> = { late: "עבר תאריך אספקה", due_soon: "לאספקה תוך 7 ימים", not_released: "לא שוחררו" };
 
 export function WeeklyView() {
   const router = useRouter();
+  const { user } = usePortal();
+  const role = user?.portal_role ?? null;
   const pathname = usePathname() || "/admin/weekly";
   const params = useSearchParams();
   const today = israelDate();
@@ -82,10 +112,12 @@ export function WeeklyView() {
   const current = useSource(loadWeek(start), `week:${start}`);
   const previous = useSource(loadWeek(prevStart), `week:${prevStart}`);
   const released = useSource(loadReleased, "released");
+  const invoices = useSource(role === "admin" ? loadInvoices(prevStart, addIsraelDays(start, 6)) : null, `invoices:${start}:${role ?? ""}`);
   const sessions = useSource(loadSessions(start), `sessions:${start}`);
 
   // A week change keeps the old data while it loads; never label last week's numbers with the new week.
   const snap = current.data?.start === start ? current.data : null;
+  const syncLatest = useBinaFreshness();
   const prev = previous.data?.start === prevStart ? previous.data : null;
   const shifts = sessions.data && current.data?.start === start ? sessions.data.sessions ?? [] : null;
 
@@ -110,7 +142,12 @@ export function WeeklyView() {
   const before = prev ? weekFigures(prev, days) : null;
   const releasedMap = released.data;
   const rowsAll: IncomingRow[] = (snap?.orders ?? []).map((order) => ({ ...order, releasedAt: releasedMap ? releasedMap.get(String(order.id)) ?? null : undefined }));
+  // Open orders only (closed = shipped/cancelled/done); past-due ones are late, never "due soon". Each figure equals
+  // the rows its filter shows and the cells the table tones.
   const dueSoon = rowsAll.filter((row) => isDueSoon(row, today)).length;
+  const pastDue = rowsAll.filter((row) => isPastDue(row, today)).length;
+  const releasesNow = releasedMap ? releasesInWeek(releasedMap.values(), start, days) : null;
+  const releasesBefore = releasedMap ? releasesInWeek(releasedMap.values(), prevStart, days) : null;
   const notReleased = releasedMap ? rowsAll.filter((row) => row.releasedAt === null && !isClosedStatus(row.status)).length : null;
   const purchasesKnown = Boolean(now && before && (now.purchases > 0 || before.purchases > 0));
   const compareLabel = isCurrent && days < 7 ? `מול שבוע שעבר עד יום ${weekdayDate(addIsraelDays(prevStart, days - 1)).split(" ")[0]}` : "מול שבוע שעבר";
@@ -129,10 +166,34 @@ export function WeeklyView() {
   };
   const purchasingRange = `from=${start}&to=${addIsraelDays(start, days - 1)}`;
 
-  const figures: FigureItem[] = [
+  // ₪ invoiced to customers (spec §5.3), same days as the comparison; admin only, hidden when the call fails.
+  const invoiceDocs = invoices.data?.from === prevStart ? invoices.data.docs : null;
+  const invoicedNow = invoiceDocs ? invoicedInWeek(invoiceDocs, start, days) : null;
+  const invoicedBefore = invoiceDocs ? invoicedInWeek(invoiceDocs, prevStart, days) : null;
+  const invoicedFigure: FigureItem[] = role === "admin" && !invoices.error && !invoices.forbidden
+    ? [{
+        key: "invoiced",
+        label: "חשבוניות ללקוחות",
+        value: invoicedNow ? money(invoicedNow.amount) : DASH,
+        title: invoicedNow && invoicedBefore ? `${int(invoicedNow.count)} חשבוניות · ${compareLabel}: ${money(invoicedBefore.amount)} (${int(invoicedBefore.count)})` : "חשבוניות לקוח לפי תאריך המסמך ב-BINA",
+        delta: invoicedNow && invoicedBefore && (invoicedNow.amount > 0 || invoicedBefore.amount > 0)
+          ? (() => {
+              const change = pctChange(invoicedNow.amount, invoicedBefore.amount);
+              const title = `${compareLabel}: ${money(invoicedBefore.amount)}`;
+              // No base, or a near-empty one (▲ 9270%): no arrow; the title still carries last week's ₪.
+              return change === null || Math.abs(change) > 999 ? undefined : <Delta value={change} title={title} />;
+            })()
+          : undefined,
+      }]
+    : [];
+
+  const figureList: FigureItem[] = [
     { key: "orders", label: "עבודות שנכנסו", value: now ? int(now.orders) : DASH, delta: deltaOf("orders"), href: filterHref("all"), active: filter === "all" && Boolean(now) },
-    { key: "customers", label: "לקוחות", value: now ? int(now.customers) : DASH, delta: deltaOf("customers") },
-    { key: "dueSoon", label: "לאספקה תוך 7 ימים", value: snap ? int(dueSoon) : DASH, tone: dueSoon > 0 ? "due" : undefined, href: filterHref("due_soon"), active: filter === "due_soon" },
+    ...invoicedFigure,
+    ...(pastDue > 0 || filter === "late"
+      ? [{ key: "late", label: "עבר תאריך אספקה", value: snap ? int(pastDue) : DASH, tone: pastDue > 0 ? ("late" as const) : undefined, title: "עבודות פתוחות שנכנסו בשבוע ותאריך האספקה שלהן עבר", href: filterHref("late"), active: filter === "late" }]
+      : []),
+    { key: "dueSoon", label: "לאספקה תוך 7 ימים", value: snap ? int(dueSoon) : DASH, tone: dueSoon > 0 ? "due" : undefined, title: "עבודות פתוחות שתאריך האספקה שלהן בשבוע הקרוב (בלי שנשלחו או בוטלו)", href: filterHref("due_soon"), active: filter === "due_soon" },
     {
       key: "notReleased",
       label: "לא שוחררו לרצפה",
@@ -141,18 +202,32 @@ export function WeeklyView() {
       href: notReleased === null ? undefined : filterHref("not_released"),
       active: filter === "not_released",
     },
+    {
+      key: "releases",
+      label: "שחרורים לרצפה",
+      value: releasesNow === null ? DASH : int(releasesNow),
+      title: releasesNow === null ? "רשימת העבודות ברצפה לא נטענה" : "עבודות שנפתחו ברצפה בימים האלה",
+      delta: releasesNow !== null && releasesBefore !== null && (releasesNow > 0 || releasesBefore > 0)
+        ? (() => {
+            const change = pctChange(releasesNow, releasesBefore);
+            const title = `${compareLabel}: ${int(releasesBefore)}`;
+            return change === null ? <Delta value={releasesNow - releasesBefore} kind="abs" title={title} /> : <Delta value={change} title={title} />;
+          })()
+        : undefined,
+      href: "/admin/jobs",
+    },
+    // Customers and suppliers stay in the screen context and the export; the strip keeps ≤6 figures (§3.1).
     ...(purchasesKnown && now
-      ? [
-          { key: "purchases", label: "מסמכי רכש", value: int(now.purchases), delta: deltaOf("purchases"), href: `/purchasing?period=custom&${purchasingRange}` },
-          { key: "suppliers", label: "ספקים ברכש", value: int(now.suppliers), delta: deltaOf("suppliers") },
-        ]
+      ? [{ key: "purchases", label: "מסמכי רכש", value: int(now.purchases), delta: deltaOf("purchases"), href: `/purchasing?period=custom&${purchasingRange}` }]
       : []),
   ];
+  // ≤6 figures (§3.1): with all seven, "לא שוחררו" gives way (the table's שחרור column still marks each one).
+  const figures = figureList.length > 6 && filter !== "not_released" ? figureList.filter((item) => item.key !== "notReleased") : figureList.slice(0, 6);
 
   /* ---------- Incoming table ---------- */
   const rows = (() => {
     const filtered = rowsAll.filter((row) =>
-      filter === "due_soon" ? isDueSoon(row, today) : filter === "not_released" ? row.releasedAt === null && !isClosedStatus(row.status) : true,
+      filter === "late" ? isPastDue(row, today) : filter === "due_soon" ? isDueSoon(row, today) : filter === "not_released" ? row.releasedAt === null && !isClosedStatus(row.status) : true,
     );
     const sorted = [...filtered];
     if (sort.key === "due") sorted.sort((a, b) => (a.due ?? "9999").localeCompare(b.due ?? "9999") || b.id - a.id);
@@ -165,8 +240,10 @@ export function WeeklyView() {
     { key: "customer", header: "לקוח", cell: (row) => <bdi className="block truncate">{row.customer || DASH}</bdi>, exportValue: (row) => row.customer || null },
     { key: "title", header: "מוצר", hideBelow: "xl", cell: (row) => <bdi className="block truncate text-muted-foreground">{row.title || DASH}</bdi>, exportValue: (row) => row.title || null },
     { key: "quantity", header: "כמות", width: 92, numeric: true, sortable: true, value: (row) => row.quantity, cell: (row) => <Qty value={row.quantity} reason="לא צוינה כמות ב-BINA" />, exportType: "integer" },
-    { key: "received", header: "התקבלה", width: 92, sortable: true, cell: (row) => <span className="num">{weekdayDate(row.received)}</span>, exportType: "date", exportValue: (row) => row.received },
-    { key: "due", header: "אספקה", width: 96, sortable: true, cell: (row) => (row.due ? <span className={cn("num", isDueSoon(row, today) && !isClosedStatus(row.status) && "font-medium text-due")}>{date(row.due)}</span> : <span className="text-ink-3" title="לא צוין תאריך אספקה ב-BINA">{DASH}</span>), exportType: "date", exportValue: (row) => row.due },
+    // One date format per table (both date columns): "3.12.2026".
+    { key: "received", header: "התקבלה", width: 104, sortable: true, cell: (row) => <span className="num">{date(row.received)}</span>, exportType: "date", exportValue: (row) => row.received },
+    // 104px: a full "28.12.2026" in the due tone (font-medium) never truncates (§6: date cells never cut).
+    { key: "due", header: "אספקה", width: 104, sortable: true, cell: (row) => (row.due ? <span className={cn("num", DUE_TONE[dueState(row, today) ?? "none"])} title={dueState(row, today) === "late" ? "תאריך האספקה עבר" : undefined}>{date(row.due)}</span> : <span className="text-ink-3" title="לא צוין תאריך אספקה ב-BINA">{DASH}</span>), exportType: "date", exportValue: (row) => row.due },
     { key: "status", header: "סטטוס BINA", width: 120, hideBelow: "lg", cell: (row) => <span className="block truncate text-muted-foreground">{binaStatus(row.status) || DASH}</span>, exportValue: (row) => binaStatus(row.status) || null },
     {
       key: "released",
@@ -200,16 +277,32 @@ export function WeeklyView() {
   const maxRoute = Math.max(1, ...routeStations.map((station) => station.distinctOrderCount));
   // The chip's tool (weekly snapshot) reads the BINA routes, so the names come from there (never hard-coded).
   const topStations = routeStations.map((station) => station.name).slice(0, 3);
+  const routeColumns: DataColumn<WeeklyStation>[] = [
+    { key: "name", header: "תחנה (BINA)", cell: (row) => <bdi className="block truncate">{row.name}</bdi>, exportValue: (row) => row.name },
+    { key: "jobs", header: "עבודות", width: 128, numeric: true, value: (row) => row.distinctOrderCount, cell: (row) => <InCellBar value={row.distinctOrderCount} max={maxRoute}>{int(row.distinctOrderCount)}</InCellBar>, exportType: "integer", exportValue: (row) => row.distinctOrderCount },
+    { key: "rows", header: "שורות מסלול", width: 120, numeric: true, sum: true, value: (row) => row.rows, cell: (row) => <Num value={row.rows} />, exportType: "integer" },
+    { key: "done", header: "הושלמו בתקופה", width: 128, numeric: true, sum: true, value: (row) => row.datedCompleteRows, cell: (row) => <Num value={row.datedCompleteRows} />, exportType: "integer", exportValue: (row) => row.datedCompleteRows },
+  ];
 
   /* ---------- Header ---------- */
   const end = addIsraelDays(start, 6);
   const rangeText = `${shortDate(start)}–${shortDate(end)}`;
-  const latestSync = snap?.latestSync ?? null;
+  // One freshness source for every screen and the top-bar chip: /api/admin/bina/sync-status (§5.2), not the snapshot.
+  const latestSync = syncLatest ?? null;
+  const fresh = latestSync ? freshness(latestSync) : null;
   const context: ReactNode = (
     <span className="num">
       שבוע {weekNumber(start)} · {rangeText}
       {isCurrent && days < 7 ? ` · עד יום ${weekdayDate(today).split(" ")[0]}` : ""}
-      {snap ? ` · BINA ${latestSync ? (israelDayOf(latestSync) === today ? time(latestSync) : `${shortDate(latestSync)} ${time(latestSync)}`) : "לא מסונכרן"}` : ""}
+      {syncLatest !== undefined ? (
+        <>
+          {" · "}
+          {/* Toned like the top-bar chip and חשבוניות פתוחות: amber after 2h, red after 6h. */}
+          <span className={cn(fresh && fresh.tone !== "neutral" && toneTextClass[fresh.tone], !latestSync && "text-late")} title={fresh?.text}>
+            BINA {latestSync ? `עודכן ${israelDayOf(latestSync) === today ? time(latestSync) : `${shortDate(latestSync)} ${time(latestSync)}`}` : "לא מסונכרן"}
+          </span>
+        </>
+      ) : null}
     </span>
   );
   const peak = snap ? peakDay(snap.daily) : null;
@@ -225,16 +318,36 @@ export function WeeklyView() {
   const exportSheets = () => {
     const sheets = [sheetFromColumns("עבודות שנכנסו", columns, rows)];
     if (stationRows?.length) sheets.push(sheetFromColumns("סיכום לפי תחנה", stationColumns, stationRows));
+    if (routeStations.length) sheets.push(sheetFromColumns("תחנות במסלולים", routeColumns, routeStations));
     return sheets;
   };
 
   const counts: Record<string, number> = {};
-  if (now) Object.assign(counts, { incoming: now.orders, customers: now.customers, dueSoon, rows: rows.length });
+  if (now) Object.assign(counts, { incoming: now.orders, customers: now.customers, dueSoon, late: pastDue, rows: rows.length });
   if (typeof notReleased === "number") counts.notReleased = notReleased;
   if (peak) counts.peakDayCount = peak.orders;
 
+  // ✦ the registry's chip set for השבוע (same labels and order as search and the dock); the prompts here name the
+  // exact period on screen.
+  const chipPrompts: Record<string, string> = {
+    "week-incoming": `מה נכנס ב-BINA בתקופה ${periodText} ומה צריך להכין קודם? סכם לפי תאריכי אספקה, עם טבלה.`,
+    "week-vs-last": `השווה את התקופה ${periodText} לאותם ימים בשבוע שקדם לה: עבודות שנכנסו, לקוחות ורכש. טבלה עם שתי התקופות וההפרש.`,
+    "week-stations": `לגבי עבודות BINA שהתקבלו בתקופה ${periodText}, השווה בין התחנות ${topStations.join(", ")}: מספר עבודות, שורות מסלול ותאריכי סיום מתועדים בתקופה. טבלה.`,
+  };
+  const chips = role
+    ? chipsForScreen("weekly", { role, counts, filters: topStations.length >= 2 ? { topStations: topStations.join(", ") } : {} }).filter((chip) => chip.kind !== "export")
+    : [];
+  const nudge = snap && now && now.orders > 0 && peak ? (
+    <AskChip
+      variant="nudge"
+      label={`${int(now.orders)} עבודות נכנסו ${isCurrent ? "השבוע" : "בשבוע הזה"}, ${int(peak.orders)} ביום ${weekdayDate(peak.date).split(" ")[0]}. מה להכין? ›`}
+      prompt={`אילו עבודות התקבלו ב-BINA בתקופה ${periodText}? מה להכין קודם לפי תאריכי האספקה? טבלה עם פק״ע, לקוח, מוצר, כמות ותאריך אספקה.`}
+      requires="get_bina_weekly_snapshot"
+    />
+  ) : null;
+
   return (
-    <AppPage variant="fluid" className="space-y-5">
+    <AppPage variant="fluid" className="space-y-3">
       <PageHeader
         title="השבוע"
         context={context}
@@ -268,40 +381,33 @@ export function WeeklyView() {
             }}
           />
         }
-        nudge={
-          snap && now && now.orders > 0 && peak ? (
-            <AskChip
-              variant="nudge"
-              label={`${int(now.orders)} עבודות נכנסו ${isCurrent ? "השבוע" : "בשבוע הזה"}, ${int(peak.orders)} ביום ${weekdayDate(peak.date).split(" ")[0]}. מה להכין? ›`}
-              prompt={`אילו עבודות התקבלו ב-BINA בתקופה ${periodText}? מה להכין קודם לפי תאריכי האספקה? טבלה עם פק״ע, לקוח, מוצר, כמות ותאריך אספקה.`}
-              requires="get_bina_weekly_snapshot"
-            />
-          ) : null
-        }
+        nudge={nudge}
         screen={{ screen: "weekly", filters: { "שבוע": rangeText, ...(filter === "all" ? {} : { "סינון": FILTER_LABELS[filter] }) }, counts, freshness: latestSync ?? undefined }}
       />
 
       {current.error && !snap ? (
         <InlineError text="לא הצלחנו לטעון את נתוני השבוע." onRetry={current.retry} />
       ) : (
-        <FigureStrip items={figures} loading={!snap} note={snap && !purchasesKnown ? "רכש: לא מסונכרן לתקופה" : isCurrent && days < 7 ? compareLabel : "מול שבוע שעבר"} />
+        <FigureStrip items={figures} loading={!snap} note={snap && !purchasesKnown ? `${compareLabel} · רכש: לא מסונכרן` : compareLabel} />
       )}
 
-      <div className="flex flex-wrap items-center gap-2">
-        <AskChip label="מה נכנס השבוע ומה להכין" prompt={`מה נכנס ב-BINA בתקופה ${periodText} ומה צריך להכין קודם? סכם לפי תאריכי אספקה, עם טבלה.`} requires="get_bina_weekly_snapshot" />
-        <AskChip label="השבוע מול שבוע שעבר" prompt={`השווה את התקופה ${periodText} לאותם ימים בשבוע שקדם לה: עבודות שנכנסו, לקוחות ורכש. טבלה עם שתי התקופות וההפרש.`} requires="get_bina_weekly_snapshot" />
-        {topStations.length >= 2 ? (
-          <AskChip label={`השוואת תחנות: ${topStations.join(", ")}`} prompt={`לגבי עבודות BINA שהתקבלו בתקופה ${periodText}, השווה בין התחנות ${topStations.join(", ")}: מספר עבודות, שורות מסלול ותאריכי סיום מתועדים בתקופה. טבלה.`} requires="get_bina_weekly_snapshot" />
-        ) : null}
-      </div>
+      {/* ✦ the registry chips in one 36px row; below xl it scrolls (faded at the end) instead of wrapping. */}
+      {chips.length ? (
+        <div className="-mx-4 flex min-h-9 items-center gap-2 overflow-x-auto px-4 [scrollbar-width:none] md:mx-0 md:px-0 max-xl:md:[mask-image:linear-gradient(to_left,#000_calc(100%_-_32px),transparent)] xl:flex-wrap xl:overflow-visible">
+          {chips.map((chip) => (
+            <AskChip key={chip.id} label={chip.label} prompt={chipPrompts[chip.id] ?? chip.prompt} requires={chip.requires} roles={chip.roles} />
+          ))}
+        </div>
+      ) : null}
 
-      <Section title="כניסת עבודות לפי יום" refreshing={current.refreshing && Boolean(snap)}>
+      {/* The chart carries its own 13px caption (no section header): the incoming list starts higher (§6.8). */}
+      <section aria-label="כניסת עבודות לפי יום">
         {snap ? (
-          <ChartFrame kind="column" title="עבודות שנכנסו לפי יום" data={chartData} height={140} />
+          <ChartFrame kind="column" title="כניסת עבודות לפי יום" showTitle data={chartData} height={140} />
         ) : current.error ? null : (
           <SkeletonRows count={1} variant="line" className="h-[140px]" />
         )}
-      </Section>
+      </section>
 
       <Section
         id="incoming"
@@ -359,37 +465,19 @@ export function WeeklyView() {
         </Section>
 
         <Section title="תחנות במסלולי העבודות שנכנסו" count={snap ? routeStations.length : null} collapsible defaultOpen={false}>
-          {snap ? (
-            routeStations.length ? (
-              <div className="rounded-lg border bg-card">
-                <table className="w-full table-fixed text-[13px]">
-                  <caption className="sr-only">תחנות במסלולי העבודות שנכנסו</caption>
-                  <thead className="bg-sunken">
-                    <tr className="border-b border-rule-strong text-[12px] text-muted-foreground">
-                      <th className="h-9 px-3 text-start font-semibold">תחנה (BINA)</th>
-                      <th className="h-9 w-32 px-3 text-end font-semibold">עבודות</th>
-                      <th className="h-9 w-32 px-3 text-end font-semibold">שורות מסלול</th>
-                      <th className="h-9 w-40 px-3 text-end font-semibold">הושלמו בתקופה</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y">
-                    {routeStations.map((station) => (
-                      <tr key={station.name} className="h-9">
-                        <td className="truncate px-3"><bdi>{station.name}</bdi></td>
-                        <td className="px-3 text-end"><InCellBar value={station.distinctOrderCount} max={maxRoute}>{int(station.distinctOrderCount)}</InCellBar></td>
-                        <td className="num px-3 text-end">{int(station.rows)}</td>
-                        <td className="num px-3 text-end">{int(station.datedCompleteRows)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <EmptyLine text={`ל-${int(snap.orderCount)} העבודות שנכנסו אין עדיין שורות מסלול ב-BINA.`} />
-            )
-          ) : (
-            <SkeletonRows count={4} variant="row" />
-          )}
+          {/* The kit table (sticky header, totals); its rows go to the page's Excel as "תחנות במסלולים". */}
+          <DataTable
+            caption="תחנות במסלולי העבודות שנכנסו"
+            density="compact"
+            columns={routeColumns}
+            rows={routeStations}
+            rowKey={(row) => row.name}
+            totals
+            loading={!snap && !current.error}
+            error={current.error && !snap ? "לא הצלחנו לטעון." : null}
+            onRetry={current.retry}
+            empty={<EmptyLine text={`ל-${int(snap?.orderCount ?? 0)} העבודות שנכנסו אין עדיין שורות מסלול ב-BINA.`} />}
+          />
         </Section>
       </div>
 

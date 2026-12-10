@@ -126,8 +126,14 @@ export function sortInbox(rows: FloorReport[]): FloorReport[] {
 
 export type DowntimeRow = { key: string; station: string; minutes: number; sessions: number; other?: boolean };
 
-/** Stoppage minutes per station from the period's closed sessions; top `limit`, the rest folded into "שאר התחנות". */
-export function downtimeByStation(sessions: CompletedSession[], limit = 6): DowntimeRow[] {
+/**
+ * Stoppage minutes per station from the period's closed sessions. Stations with downtime come first (most first);
+ * past `limit` the tail folds into "שאר התחנות (N)". Stations whose shifts had no downtime are one muted row
+ * "ללא השבתה (N תחנות)" at the end, so the shift count in the totals row is the period's (every closed shift), not
+ * only the shifts of stations that stopped. With `groupIdle: false` (the Excel) each idle station is its own row.
+ * No downtime at all returns [] (the empty line explains it).
+ */
+export function downtimeByStation(sessions: CompletedSession[], limit = 6, { groupIdle = true }: { groupIdle?: boolean } = {}): DowntimeRow[] {
   const map = new Map<string, DowntimeRow>();
   for (const session of sessions) {
     const key = session.stationId ?? session.stationName;
@@ -136,20 +142,31 @@ export function downtimeByStation(sessions: CompletedSession[], limit = 6): Down
     row.sessions += 1;
     map.set(key, row);
   }
-  const rows = Array.from(map.values()).filter((row) => row.minutes > 0).sort((a, b) => b.minutes - a.minutes);
-  if (rows.length <= limit) return rows.map((row) => ({ ...row, minutes: Math.round(row.minutes) }));
-  const top = rows.slice(0, limit - 1);
-  const rest = rows.slice(limit - 1);
-  return [
-    ...top.map((row) => ({ ...row, minutes: Math.round(row.minutes) })),
+  const rounded = (row: DowntimeRow) => ({ ...row, minutes: Math.round(row.minutes) });
+  const all = Array.from(map.values());
+  const stopped = all.filter((row) => row.minutes > 0).sort((a, b) => b.minutes - a.minutes);
+  if (!stopped.length) return [];
+  const idle = all.filter((row) => !(row.minutes > 0)).sort((a, b) => a.station.localeCompare(b.station, "he"));
+  if (!groupIdle) return [...stopped, ...idle].map(rounded);
+  const idleRow: DowntimeRow | null = idle.length ? {
+    key: "__idle",
+    station: `ללא השבתה (${idle.length === 1 ? "תחנה אחת" : `${idle.length} תחנות`})`,
+    minutes: 0,
+    sessions: idle.reduce((sum, row) => sum + row.sessions, 0),
+    other: true,
+  } : null;
+  const room = Math.max(1, limit - (idleRow ? 1 : 0));
+  const head: DowntimeRow[] = stopped.length <= room ? stopped.map(rounded) : [
+    ...stopped.slice(0, room - 1).map(rounded),
     {
       key: "__other",
-      station: `שאר התחנות (${rest.length})`,
-      minutes: Math.round(rest.reduce((sum, row) => sum + row.minutes, 0)),
-      sessions: rest.reduce((sum, row) => sum + row.sessions, 0),
+      station: `שאר התחנות (${stopped.length - (room - 1)})`,
+      minutes: Math.round(stopped.slice(room - 1).reduce((sum, row) => sum + row.minutes, 0)),
+      sessions: stopped.slice(room - 1).reduce((sum, row) => sum + row.sessions, 0),
       other: true,
     },
   ];
+  return idleRow ? [...head, idleRow] : head;
 }
 
 export type ParetoRow = { key: string; reason: string; count: number; share: number; cumulative: number };

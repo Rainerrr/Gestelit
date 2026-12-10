@@ -20,6 +20,14 @@ describe("attendance model (§5.18)", () => {
     expect(exceptionOf({ ...base, gross_seconds: 13 * 3600 }, "2026-12-10", now)).toMatchObject({ text: "מעל 12 ש׳", tone: "late" });
   });
 
+  it("flags net above gross as a data-quality check with a tooltip, past a 5-minute slack", () => {
+    const over = exceptionOf({ ...base, station_seconds: 10 * 3600, deviation_pct: -11.1 }, "2026-12-10", now);
+    expect(over).toMatchObject({ key: "netOverGross", text: "לבדיקה", tone: "due", flagged: true });
+    expect(over?.title).toContain("גבוה מזמן הנוכחות");
+    expect(exceptionOf({ ...base, station_seconds: 9 * 3600 + 120 }, "2026-12-10", now)).toBeNull();
+    expect(exceptionOf({ ...base, gross_seconds: null, station_seconds: 10 * 3600 }, "2026-12-10", now)).toBeNull();
+  });
+
   it("shows an open shift today as 'במשמרת', never a clock time, and a past open punch as a missing exit", () => {
     const openToday = { ...base, work_date: "2026-12-10", gross_source: "connecteam" as const, clock_out_at: null, gross_seconds: null, status: "no_clock" as const };
     expect(exceptionOf(openToday, "2026-12-10", now)).toMatchObject({ key: "onShift", text: "במשמרת", flagged: false });

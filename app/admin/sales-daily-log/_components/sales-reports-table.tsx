@@ -97,7 +97,8 @@ export function SalesReportsTable({ rows, paging, loading, refreshing, error, on
   const currencies = new Set(rows.filter((row) => amountOf(row) !== null).map((row) => row.currency || "ILS"));
   const single = currencies.size <= 1 ? [...currencies][0] ?? "ILS" : null;
   const columns: DataColumn<SalesActivityLog>[] = [
-    { key: "at", header: "מועד", width: 124, cell: (row) => <time dateTime={row.event_at} className="num">{dateTime(row.event_at)}</time>, exportType: "datetime", exportValue: (row) => row.event_at },
+    // The date always shows in full; the time follows it and is the part that may be cut (title keeps both).
+    { key: "at", header: "מועד", width: 136, truncate: false, cell: (row) => <time dateTime={row.event_at} title={dateTime(row.event_at)} className="num whitespace-nowrap">{dateTime(row.event_at)}</time>, exportType: "datetime", exportValue: (row) => row.event_at },
     { key: "customer", header: "לקוח", cell: (row) => <span className="truncate font-medium">{row.customer_name}</span>, exportValue: (row) => row.customer_name },
     { key: "rep", header: "איש מכירות", width: 132, hideBelow: "lg", cell: (row) => <span className="truncate">{row.salesperson}</span>, exportValue: (row) => row.salesperson },
     { key: "type", header: "סוג", width: 72, cell: (row) => eventLabel(row.event_type), exportValue: (row) => eventLabel(row.event_type) },
@@ -139,7 +140,7 @@ export function SalesReportsTable({ rows, paging, loading, refreshing, error, on
           </p>
         </div>
       )}
-      totals={single ? (paging && paging.total > rows.length ? { label: `סה״כ בעמוד (${rows.length} שורות)` } : true) : false}
+      totals={single ? (paging && paging.total > rows.length ? { label: `סה״כ ${rows.length} הראשונות מתוך ${paging.total}` } : true) : false}
       paging={paging}
       loading={loading}
       refreshing={refreshing}

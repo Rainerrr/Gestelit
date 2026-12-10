@@ -448,11 +448,14 @@ export const aiToolDefinitions = [
   {
     type: "function" as const,
     name: "get_open_debts",
-    description: `Get open finance rows: customer invoices not marked paid and open supplier debts. ${CUSTOMER_DEBT_NOTE}`,
+    description: `Get open finance rows: customer invoices not marked paid and open supplier debts. For a collection list (גבייה) or "what is overdue", pass party_type=customer and overdue_only=true. For debt by age (גיל חוב), pass view=aging: the user then sees one row per age bucket with totals, and the file holds every invoice. ${CUSTOMER_DEBT_NOTE}`,
     parameters: {
       type: "object",
       properties: {
         search: { type: "string" },
+        party_type: { type: "string", enum: ["customer", "supplier"], description: "customer = receivables (customer invoices); supplier = payables" },
+        overdue_only: { type: "boolean", description: "only rows past their due date (valid due date)" },
+        view: { type: "string", enum: ["list", "aging"], description: "aging = shown as debt by age bucket (שוטף · 1–30 · 31–60 · 61–90 · 90+)" },
         limit: { type: "number" },
       },
       additionalProperties: false,
@@ -1101,7 +1104,14 @@ async function runAiToolCore(name: string, args: ToolArgs, context?: AiToolConte
       );
     }
     case "get_open_debts": {
-      const { rows } = await fetchBinaFinance({ search: stringArg(args, "search"), limit, openOnly: true });
+      const partyType = stringArg(args, "party_type");
+      const { rows } = await fetchBinaFinance({
+        search: stringArg(args, "search"),
+        limit,
+        openOnly: true,
+        ...(partyType === "customer" || partyType === "supplier" ? { partyType } : {}),
+        ...(args.overdue_only === true ? { overdueOnly: true } : {}),
+      });
       const result = rowsResult(name, rows, ["mart_bina_finance_transactions"]);
       return { ...result, data: { rows: result.data, customerDebtCaveat: CUSTOMER_DEBT_CAVEAT_HE, interpretation: CUSTOMER_DEBT_NOTE } };
     }

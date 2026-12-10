@@ -30,10 +30,12 @@ export type SectionProps = {
   id?: string;
   children?: ReactNode;
   className?: string;
+  /** Admin list screens (R11 budget): a 32px heading with a tighter gap (about 40px instead of 60). */
+  compact?: boolean;
 };
 
 export function Section({
-  title, count, action, refreshing, error, onRetry, footnote, collapsible, defaultOpen = false, open, onOpenChange, id, children, className,
+  title, count, action, refreshing, error, onRetry, footnote, collapsible, defaultOpen = false, open, onOpenChange, id, children, className, compact,
 }: SectionProps) {
   const [innerOpen, setInnerOpen] = useState(defaultOpen);
   const isOpen = collapsible ? (open ?? innerOpen) : true;
@@ -52,8 +54,8 @@ export function Section({
   );
 
   return (
-    <section id={id} aria-labelledby={headingId} className={cn("scroll-mt-20 space-y-3", className)}>
-      <div className="flex min-h-9 items-center justify-between gap-3 border-b border-border pb-2">
+    <section id={id} aria-labelledby={headingId} className={cn("scroll-mt-20", compact ? "space-y-2" : "space-y-3", className)}>
+      <div className={cn("flex items-center justify-between gap-3 border-b border-border", compact ? "min-h-8 pb-1" : "min-h-9 pb-2")}>
         {collapsible ? (
           <button type="button" id={headingId} aria-expanded={isOpen} onClick={toggle} className={cn("flex min-h-11 min-w-0 items-center gap-1.5 text-start lg:min-h-9", tokens.focusRing)}>
             {isOpen ? <ChevronDown className="h-4 w-4 shrink-0" aria-hidden /> : <ChevronLeft className="h-4 w-4 shrink-0" aria-hidden />}

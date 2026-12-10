@@ -32,7 +32,7 @@ export const PURCHASE_COLUMNS = {
   finish: { label: "גימור", derived: true, width: 12 },
   // §4.7: one "גודל/עובי" split into roll width / sheet size, thickness (micron) and weight (grammage).
   width: { label: "רוחב/מידה", derived: true, width: 12 },
-  thickness: { label: "עובי (מיקרון)", type: "decimal", derived: true },
+  thickness: { label: "עובי (מיקרון)", type: "integer", derived: true },
   grammage: { label: "משקל (גרם)", type: "integer", derived: true },
   size: { label: "גודל/עובי", derived: true, width: 18 },
   quantity: { label: "כמות", type: "decimal" },
@@ -96,6 +96,10 @@ function resolveColumn(value: unknown): PurchaseColumnKey {
   return key;
 }
 
+/** 1 January four years before `to`: five calendar years including the current one. */
+export const familyYearDefaultFrom = (to: string) => `${Number(to.slice(0, 4)) - 4}-01-01`;
+export const FAMILY_YEAR_DEFAULT_NOTE = "ברירת מחדל לצריכה שנתית: חמש שנים קלנדריות עד היום";
+
 /** Validates model arguments into a stored spec. Dates are resolved now, so a re-run is the same period. */
 export function validatePurchaseTableArgs(args: Record<string, unknown>, now: Date = new Date()): PurchaseTableSpec {
   const allowed = ["preset", "columns", "date_from", "date_to", "search_terms", "supplier_code", "group_by"];
@@ -138,12 +142,18 @@ export function validatePurchaseTableArgs(args: Record<string, unknown>, now: Da
     if (typeof value !== "string" || !validDay(value)) invalid(`${key} must be YYYY-MM-DD`);
     return value;
   };
-  const range = resolveProcurementRange({ from: dateArg("date_from"), to: dateArg("date_to") }, now);
+  const groupArg = args.group_by ?? null;
+  const resolved = resolveProcurementRange({ from: dateArg("date_from"), to: dateArg("date_to") }, now);
+  // A per-year question (family_year) needs years to compare: its default start is 1 January four years back
+  // (five calendar years, like the paper screen, R6), not year to date.
+  const range = groupArg === "family_year" && !dateArg("date_from")
+    ? { ...resolved, from: familyYearDefaultFrom(resolved.to) }
+    : resolved;
   if (range.from > range.to) invalid("date_from must not be after date_to");
   // Same bound as get_procurement_invoice_lines, which returns nothing beyond 3660 days.
   if (Date.parse(range.to) - Date.parse(range.from) > 3660 * 86_400_000) invalid("the period may span at most 3660 days");
 
-  const groupBy = args.group_by ?? null;
+  const groupBy = groupArg;
   if (groupBy !== null && !(PURCHASE_GROUP_BY as readonly unknown[]).includes(groupBy)) invalid(`group_by must be one of ${PURCHASE_GROUP_BY.join(", ")}`);
 
   return {
@@ -339,10 +349,12 @@ export async function runPurchaseTable(spec: PurchaseTableSpec, signal?: AbortSi
     to: spec.range_source === "default" || spec.range_source === "default_to" ? undefined : spec.date_to,
   });
   const groupBy = spec.group_by;
+  const defaultedFrom = spec.range_source === "default" || spec.range_source === "default_from";
+  const rangeNote = groupBy === "family_year" && defaultedFrom ? FAMILY_YEAR_DEFAULT_NOTE : note;
   return {
     spec,
     title: `${PRESETS[spec.preset].title}${spec.preset === "custom" ? `: ${spec.search_terms.length ? spec.search_terms.slice(0, 3).join(", ") : `ספק ${spec.supplier_code}`}` : ""}`,
-    range: { from: spec.date_from, to: spec.date_to, label: hebrewDateRange(spec.date_from, spec.date_to), note },
+    range: { from: spec.date_from, to: spec.date_to, label: hebrewDateRange(spec.date_from, spec.date_to), note: rangeNote },
     lines,
     totalMatches: Math.max(source.total_count - (derived.length - lines.length), lines.length),
     truncated: source.truncated,
@@ -365,11 +377,11 @@ const ANNUAL_COLUMNS: AiTableColumn[] = [
   { key: "family", label: "משפחה", derived: true },
   { key: "finish", label: "גימור", derived: true },
   { key: "size", label: "גודל/עובי", derived: true },
-  { key: "year", label: "שנה" },
+  { key: "year", label: "שנה", type: "id" },
   { key: "unit", label: "יחידה" },
   { key: "currency", label: "מטבע" },
-  { key: "quantity", label: "כמות", type: "decimal" },
-  { key: "line_amount", label: "סכום", type: "money" },
+  { key: "quantity", label: "כמות", type: "decimal", sum: true },
+  { key: "line_amount", label: "סכום", type: "money", sum: true },
   { key: "lines", label: "שורות", type: "integer", sum: true },
   { key: "invoices", label: "חשבוניות", type: "integer" },
 ];
@@ -379,7 +391,8 @@ function annualRowValues(row: AnnualRow): Record<string, AiTableCell> {
     family: row.family,
     finish: row.finish ?? "לא צוין",
     size: row.size ?? "לא זוהה",
-    year: row.year ?? "ללא תאריך",
+    // A number (Excel General: "2026"); a line without a date has no year (blank, never text in a number column).
+    year: row.year && /^\d{4}$/.test(row.year) ? Number(row.year) : null,
     unit: row.unit ?? MISSING_UNIT,
     currency: row.currency ?? UNKNOWN_CURRENCY,
     quantity: row.quantity,
@@ -391,13 +404,14 @@ function annualRowValues(row: AnnualRow): Record<string, AiTableCell> {
 
 function groupColumns(keys: Array<keyof DerivedLine>): AiTableColumn[] {
   return [
-    ...keys.map((key) => ({ key: String(key), label: GROUP_LABELS[String(key)] ?? String(key), ...(key === "thickness" ? { type: "decimal" as const } : key === "grammage" ? { type: "integer" as const } : {}), ...(["width", "thickness", "grammage"].includes(String(key)) ? { derived: true } : {}) })),
+    ...keys.map((key) => ({ key: String(key), label: GROUP_LABELS[String(key)] ?? String(key), ...(key === "thickness" ? { type: "integer" as const } : key === "grammage" ? { type: "integer" as const } : {}), ...(["width", "thickness", "grammage"].includes(String(key)) ? { derived: true } : {}) })),
     { key: "unit", label: "יחידה" },
     { key: "currency", label: "מטבע" },
     { key: "lines", label: "שורות", type: "integer", sum: true },
     { key: "invoices", label: "חשבוניות", type: "integer" },
-    { key: "quantity", label: "כמות", type: "decimal" },
-    { key: "line_amount", label: "סכום", type: "money" },
+    // Excel totals: the amount one row per currency, the quantity only in one unit (toXlsxColumns drops it otherwise).
+    { key: "quantity", label: "כמות", type: "decimal", sum: true },
+    { key: "line_amount", label: "סכום", type: "money", sum: true },
     { key: "avg_price", label: "מחיר ממוצע משוקלל", type: "unit_price" },
     { key: "latest_price", label: "מחיר אחרון", type: "unit_price" },
     { key: "latest_at", label: "תאריך מחיר אחרון", type: "date" },
@@ -411,7 +425,17 @@ export function purchaseLineColumns(spec: PurchaseTableSpec): AiTableColumn[] {
   });
 }
 
-const lineRows = (result: PurchaseTableResult) => result.lines.map((line) => Object.fromEntries(result.spec.columns.map((key) => [key, lineValue(line, key)])));
+const lineRows = (result: PurchaseTableResult, keys: PurchaseColumnKey[] = result.spec.columns) => result.lines.map((line) => Object.fromEntries(keys.map((key) => [key, lineValue(line, key)])));
+
+/**
+ * The file's "פירוט שורות" always lets a reader trace every figure to an invoice line (R6, §4.7 item 3): date,
+ * supplier, invoice no., item, quantity, unit, unit price, amount and currency, plus the columns the request chose.
+ */
+const DETAIL_CORE: PurchaseColumnKey[] = ["invoice_at", "supplier", "invoice_no", "item_name", "quantity", "unit", "unit_price", "line_amount", "currency"];
+export function detailColumnKeys(spec: PurchaseTableSpec): PurchaseColumnKey[] {
+  const wanted = new Set<PurchaseColumnKey>([...spec.columns, ...DETAIL_CORE]);
+  return COLUMN_KEYS.filter((key) => wanted.has(key) && (key !== "size" || spec.columns.includes("size")));
+}
 const currencyOf = (result: PurchaseTableResult) => singleCurrency(result.lines.map((line) => ({ currency: line.currency })));
 const unitOf = (result: PurchaseTableResult) => singleCurrency(result.lines.map((line) => ({ unit: line.unit ?? MISSING_UNIT })), "unit");
 const GROUP_SHEET_NAMES: Record<Exclude<PurchaseGroupBy, "family_year">, string> = { item: "סיכום לפי פריט", supplier: "סיכום לפי ספק ופריט", item_size_supplier: "לפי פריט, מידה וספק", quarter: "סיכום לפי רבעון" };
@@ -431,14 +455,18 @@ function caveats(result: PurchaseTableResult): string[] {
 /** Sheets in §3.7 order: פירוט שורות → the group_by sheet → סיכום לפי ספק. Row 1 is always the header. */
 export function purchaseTableSheets(result: PurchaseTableResult): XlsxSheet[] {
   const currency = currencyOf(result);
-  const unit = unitOf(result);
-  const sheets: XlsxSheet[] = [{ name: "פירוט שורות", columns: toXlsxColumns(purchaseLineColumns(result.spec), { currency, unit }), rows: lineRows(result) }];
+  // Lines without a unit never make a summable quantity.
+  const unit = unitOf(result) === MISSING_UNIT ? "mixed" : unitOf(result);
+  // The quantity gets a SUBTOTAL like the screen's total (one unit only; toXlsxColumns drops it for mixed units).
+  const detailKeys = detailColumnKeys(result.spec);
+  const lineColumns = purchaseLineColumns({ ...result.spec, columns: detailKeys }).map((column) => (column.key === "quantity" ? { ...column, sum: true } : column));
+  const sheets: XlsxSheet[] = [{ name: "פירוט שורות", columns: toXlsxColumns(lineColumns, { currency, unit }), rows: lineRows(result, detailKeys) }];
   if (result.annual)
     sheets.push({ name: "צריכה שנתית לפי משפחה", columns: toXlsxColumns(ANNUAL_COLUMNS, { currency, unit }), rows: result.annual.map(annualRowValues) });
   if (result.grouped && result.spec.group_by && result.spec.group_by !== "family_year")
-    sheets.push({ name: GROUP_SHEET_NAMES[result.spec.group_by], columns: toXlsxColumns(groupColumns(GROUP_KEYS[result.spec.group_by]), { currency, unit: "mixed" }), rows: result.grouped });
+    sheets.push({ name: GROUP_SHEET_NAMES[result.spec.group_by], columns: toXlsxColumns(groupColumns(GROUP_KEYS[result.spec.group_by]), { currency, unit }), rows: result.grouped });
   if (result.spec.group_by !== "supplier")
-    sheets.push({ name: "סיכום לפי ספק", columns: toXlsxColumns(groupColumns(["supplier_name", "item_name"]), { currency, unit: "mixed" }), rows: result.bySupplier });
+    sheets.push({ name: "סיכום לפי ספק", columns: toXlsxColumns(groupColumns(["supplier_name", "item_name"]), { currency, unit }), rows: result.bySupplier });
   return sheets;
 }
 
@@ -535,8 +563,31 @@ export function purchaseTableSummary(result: PurchaseTableResult) {
     supplierOnlyMatches: result.lines.filter((line) => line.matched_by).length || undefined,
     quantityByUnit: [...byUnit.values()],
     amountByCurrency: [...byCurrency.values()],
-    suppliers: result.bySupplier.length,
+    // Distinct suppliers, not the supplier × item rows of the "סיכום לפי ספק" sheet.
+    suppliers: new Set(result.lines.map((line) => line.supplier_name?.trim() || line.supplier_code || "")).size,
     annualGroups: result.annual ? result.annual.length : undefined,
+    // The newest invoice lines (date desc): "מתי קנינו X לאחרונה, ממי ובאיזה מחיר" is answered from these.
+    latestLines: result.lines.slice(0, 3).map((line) => ({
+      date: line.invoice_at,
+      supplier: line.supplier_name ?? line.supplier_code,
+      invoiceNo: line.invoice_no,
+      item: line.item_name,
+      quantity: line.unit ? line.quantity : null,
+      unit: line.unit ?? MISSING_UNIT,
+      unitPrice: line.unit_price,
+      amount: line.line_amount,
+      currency: line.currency ?? "ILS",
+    })),
     derivedColumns: "משפחה, גימור, רוחב, עובי ומשקל נגזרו מתיאור הפריט ואינם שדה ב-BINA.",
   };
+}
+
+/**
+ * "⤢ פתיחה כטבלה" (§5.25): the same table the answer showed (family × year, per supplier …, or the lines), all rows,
+ * with the artifact's own columns and totals, so the page never opens on a different table than the dock.
+ */
+export function purchaseTableView(result: PurchaseTableResult, saved: { id: string }) {
+  const artifact = purchaseTableArtifact(result, saved);
+  const rows = result.annual ? result.annual.map(annualRowValues) : result.grouped ?? lineRows(result);
+  return { kind: artifact.kind ?? "purchase_lines", title: artifact.title, columns: artifact.columns, rows, totals: artifact.totals ?? null, currency: currencyOf(result) };
 }

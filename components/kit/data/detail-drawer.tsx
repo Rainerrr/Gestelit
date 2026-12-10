@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { tokens } from "@/components/kit/tokens";
@@ -23,7 +23,15 @@ const subscribeWide = (listener: () => void) => {
   return () => media.removeEventListener("change", listener);
 };
 
-export function DetailDrawer({ open, onClose, title, headline, warning, facts, children, actions, className }: {
+/** The page width the shell gives its content (sidebar and dock excluded), before any drawer push. */
+const shellContentWidth = () => {
+  const node = document.querySelector<HTMLElement>("[data-shell-content]");
+  if (!node) return window.innerWidth;
+  const push = Number.parseFloat(getComputedStyle(node).paddingLeft) || 0;
+  return node.getBoundingClientRect().width - push;
+};
+
+export function DetailDrawer({ open, onClose, title, headline, warning, facts, children, actions, minContentWidth = 0, className }: {
   open: boolean;
   onClose: () => void;
   /** Accessible title (identity). */
@@ -33,11 +41,29 @@ export function DetailDrawer({ open, onClose, title, headline, warning, facts, c
   facts?: DrawerFact[];
   children?: ReactNode;
   actions?: ReactNode;
+  /**
+   * Push only when the page keeps at least this many px beside the drawer (≥1280 is still required); otherwise the
+   * drawer overlays. A wide ledger passes ~1000 so its amounts never leave the screen. Default 0 = always push ≥1280.
+   */
+  minContentWidth?: number;
   className?: string;
 }) {
   const titleId = useId();
   const panelRef = useRef<HTMLElement>(null);
-  const wide = useSyncExternalStore(subscribeWide, () => window.matchMedia(wideQuery).matches, () => false);
+  const wideViewport = useSyncExternalStore(subscribeWide, () => window.matchMedia(wideQuery).matches, () => false);
+  // Measured once per open (and on viewport class changes): does the page still fit beside a pushed drawer?
+  const [fits, setFits] = useState(true);
+  useEffect(() => {
+    if (!open || !wideViewport || minContentWidth <= 0) return;
+    const measure = () => setFits(shellContentWidth() - 480 >= minContentWidth);
+    const frame = requestAnimationFrame(measure);
+    window.addEventListener("resize", measure);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("resize", measure);
+    };
+  }, [open, wideViewport, minContentWidth]);
+  const wide = wideViewport && (minContentWidth <= 0 || fits);
 
   useEffect(() => {
     if (!open) return;
@@ -106,7 +132,8 @@ export function DetailDrawer({ open, onClose, title, headline, warning, facts, c
               ))}
             </dl>
           ) : null}
-          {children}
+          {/* Related rows scroll sideways inside the drawer, never cut at its edge. */}
+          {children ? <div className="min-w-0 overflow-x-auto">{children}</div> : null}
         </div>
         {actions ? <footer className="flex flex-wrap items-center gap-2 border-t px-5 py-3">{actions}</footer> : null}
       </aside>

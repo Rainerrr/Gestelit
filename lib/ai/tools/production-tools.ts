@@ -19,11 +19,12 @@ import type { ReportWithDetails } from "@/lib/types";
  *  - jobs: open jobs with current/next station, x/y, good/target, last report, open malfunction, due state;
  *  - sessions: gross / net / setup / stoppage hours per shift, auto-closed flag, good/scrap;
  *  - floor_reports: malfunctions, general reports and scrap reports with station, reason, open minutes, downtime;
- *  - scrap: good/scrap totals from sessions grouped by station, reason-free (the same numbers as the session pages).
+ *  - scrap: good/scrap totals from sessions grouped by station, reason-free (the same numbers as the session pages);
+ *  - job_time: gross vs net (production) time per job from the shifts in the period (§6.6, P6).
  * Rows go to the browser as a table (lib/ai/tables/registry.ts); the model sees a summary and a sample.
  */
 
-export const PRODUCTION_VIEWS = ["jobs", "sessions", "floor_reports", "scrap"] as const;
+export const PRODUCTION_VIEWS = ["jobs", "sessions", "job_time", "floor_reports", "scrap"] as const;
 export type ProductionView = (typeof PRODUCTION_VIEWS)[number];
 const DAY = 86_400_000;
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -129,6 +130,42 @@ export function scrapByStation(rows: JobRow[]): JobRow[] {
     .sort((a, b) => b.scrap - a.scrap);
 }
 
+/** Gross vs net per job (§6.6): the shifts of the period summed per job, net share of gross, newest work first. */
+export function jobTimeRows(rows: JobRow[]): JobRow[] {
+  const groups = new Map<string, { job_number: string; stations: Set<string>; sessions: number; gross: number; net: number; setup: number; stoppage: number; good: number; scrap: number; last: string }>();
+  for (const row of rows) {
+    const job = row.job_number === null || row.job_number === undefined || row.job_number === "" ? null : String(row.job_number);
+    if (!job) continue;
+    const group = groups.get(job) ?? { job_number: job, stations: new Set<string>(), sessions: 0, gross: 0, net: 0, setup: 0, stoppage: 0, good: 0, scrap: 0, last: "" };
+    group.sessions += 1;
+    if (row.station_name) group.stations.add(String(row.station_name));
+    group.gross += Number(row.gross_hours ?? 0);
+    group.net += Number(row.net_hours ?? 0);
+    group.setup += Number(row.setup_hours ?? 0);
+    group.stoppage += Number(row.stoppage_hours ?? 0);
+    group.good += Number(row.good ?? 0);
+    group.scrap += Number(row.scrap ?? 0);
+    if (String(row.started_at ?? "") > group.last) group.last = String(row.started_at ?? "");
+    groups.set(job, group);
+  }
+  const r2 = (value: number) => Math.round(value * 100) / 100;
+  return [...groups.values()]
+    .sort((a, b) => b.last.localeCompare(a.last))
+    .map((group) => ({
+      job_number: group.job_number,
+      station_list: [...group.stations].join(", ") || null,
+      sessions: group.sessions,
+      gross_hours: r2(group.gross),
+      net_hours: r2(group.net),
+      setup_hours: r2(group.setup),
+      stoppage_hours: r2(group.stoppage),
+      net_share: group.gross > 0 ? Math.round((group.net / group.gross) * 1000) / 1000 : null,
+      good: group.good,
+      scrap: group.scrap,
+      last_report_at: group.last || null,
+    }));
+}
+
 export async function runProductionTable(args: Record<string, unknown>, options: { maxRows: number; now?: Date }): Promise<AiToolResult> {
   const now = options.now ?? new Date();
   const view = (PRODUCTION_VIEWS as readonly string[]).includes(String(args.view)) ? (args.view as ProductionView) : "jobs";
@@ -154,15 +191,16 @@ export async function runProductionTable(args: Record<string, unknown>, options:
   }
 
   const span = range(args, now, 30);
-  if (view === "sessions" || view === "scrap") {
-    const sessions = await fetchRecentSessions({ since: span.since, until: span.until, limit: view === "scrap" ? 2000 : Math.max(limit, 50), jobNumber: view === "sessions" && /^\d+$/.test(search) ? search : undefined });
+  if (view === "sessions" || view === "scrap" || view === "job_time") {
+    const sessions = await fetchRecentSessions({ since: span.since, until: span.until, limit: view === "sessions" ? Math.max(limit, 50) : 2000, jobNumber: view !== "scrap" && /^\d+$/.test(search) ? search : undefined });
     let rows = sessions.map(sessionRow);
     if (station) rows = filterHebrew(rows, station, (row) => [String(row.station_name ?? "")]);
     if (search && !/^\d+$/.test(search)) rows = filterHebrew(rows, search, (row) => [String(row.worker_name ?? ""), String(row.station_name ?? "")]);
-    const output = view === "scrap" ? scrapByStation(rows) : rows.slice(0, limit);
+    const grouped = view === "scrap" ? scrapByStation(rows) : view === "job_time" ? jobTimeRows(rows) : null;
+    const output = grouped ? grouped.slice(0, view === "job_time" ? limit : grouped.length) : rows.slice(0, limit);
     return {
       name,
-      data: sanitizeToolText({ view, range: { from: span.from, to: span.to }, rows: output, totalMatching: view === "scrap" ? output.length : rows.length, truncated: view === "sessions" && rows.length > output.length, definitions: { gross_hours: "session wall time", net_hours: "production machine-state time", closed_note: "נסגרה אוטומטית = closed by the system, not by the worker" } }),
+      data: sanitizeToolText({ view, range: { from: span.from, to: span.to }, rows: output, totalMatching: grouped ? grouped.length : rows.length, truncated: (grouped ?? rows).length > output.length, definitions: { gross_hours: "session wall time", net_hours: "production machine-state time", closed_note: "נסגרה אוטומטית = closed by the system, not by the worker" } }),
       rowCount: output.length,
       sources: ["sessions", "status_events"],
       freshness: now.toISOString(),
@@ -200,6 +238,7 @@ export const productionTableTool: AiToolExtension = {
       "Read Gestelit FLOOR data (not BINA) as a table with an Excel file for the user. Views:",
       "jobs = open jobs with due state (באיחור N ימ׳ / היום / חסרה הגדרה), current and next station, route position x/y, good vs target, scrap, active sessions (use only_late for late jobs);",
       "sessions = shifts in the period with gross/net/setup/stoppage hours, good/scrap and the auto-closed flag (search = job number or worker);",
+      "job_time = gross vs net (production) hours PER JOB over the shifts in the period, with setup, stoppage, net share and good/scrap (use it for ברוטו מול נטו לפי עבודה);",
       "floor_reports = malfunctions, general and scrap reports with station, reason, status, open minutes and downtime minutes (report_type malfunction|general|scrap);",
       "scrap = good/scrap totals per station from sessions (the same numbers as the session pages).",
       "Dates YYYY-MM-DD; default last 30 days. The user sees the rows; describe the conclusion, never list rows.",

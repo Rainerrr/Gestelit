@@ -12,7 +12,9 @@ import type { AskInput } from "@/components/ai/assistant-types";
  *  - "הדוחות שלי": saved reports (an AI table the user owns) open in /admin/ask/table/[id], which re-runs the stored
  *    spec without the model (1–3 s), with ⤓ for the file;
  *  - "השאלות שלי": saved questions, re-asked through ✦;
- *  - "שאלות מוכנות": the shared list (moved here from the cut BINA AI tab).
+ *  - "שאלות מוכנות": the legacy shared list (from the cut BINA AI tab). Hidden by default (A6: never suggest what
+ *    the tools can't answer; the generic seeds were role- and screen-blind and some answered from the wrong domain).
+ *    The per-screen ✦ chips on the שיחה tab replace them. `showSeeds` brings the list back.
  * Only the user's own rows can be removed (the route scopes every write to the caller).
  */
 export type AssistantSavedProps = {
@@ -20,6 +22,8 @@ export type AssistantSavedProps = {
   onRun: (input: AskInput) => void;
   /** Close the dock when navigating to a report page (phone sheet). */
   onNavigate?: () => void;
+  /** Show the legacy shared "שאלות מוכנות" list (default false). */
+  showSeeds?: boolean;
 };
 
 export type SavedEntry = { id: string; label: string; prompt: string; owned: boolean; tableId: string | null };
@@ -63,7 +67,7 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-export function AssistantSaved({ onRun, onNavigate }: AssistantSavedProps) {
+export function AssistantSaved({ onRun, onNavigate, showSeeds = false }: AssistantSavedProps) {
   const [rows, setRows] = useState<SavedEntry[] | null>(null);
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -97,8 +101,8 @@ export function AssistantSaved({ onRun, onNavigate }: AssistantSavedProps) {
 
   const reports = rows.filter((row) => row.owned && row.tableId);
   const mine = rows.filter((row) => row.owned && !row.tableId);
-  const seeds = rows.filter((row) => !row.owned);
-  if (!rows.length) return <EmptyLine text="אין עדיין שאלות או דוחות שמורים. שמרו טבלה מתשובה עם ☆ שמירה." />;
+  const seeds = showSeeds ? rows.filter((row) => !row.owned) : [];
+  if (!reports.length && !mine.length && !seeds.length) return <EmptyLine text="אין עדיין שאלות או דוחות שמורים. שמרו טבלה מתשובה עם ☆ שמירה." />;
 
   const removeButton = (row: SavedEntry) => (
     <button type="button" onClick={() => void handleRemove(row.id)} aria-label={`מחיקה: ${row.label}`} className={cn("h-8 shrink-0 rounded px-2 text-[12px] text-muted-foreground hover:bg-sunken hover:text-foreground", tokens.focusRing)}>

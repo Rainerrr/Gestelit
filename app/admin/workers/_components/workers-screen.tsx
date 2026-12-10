@@ -6,7 +6,6 @@ import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { AppPage } from "@/components/kit/page/app-page";
 import { PageHeader } from "@/components/kit/page/page-header";
-import { Section } from "@/components/kit/page/section";
 import { ScopeSwitch } from "@/components/kit/page/scope-switch";
 import { ActiveFilterChips } from "@/components/kit/page/active-filter-chips";
 import { FigureStrip, type FigureItem } from "@/components/kit/data/figure-strip";
@@ -303,7 +302,8 @@ export function WorkersScreen() {
       cell: (row) => (activityError ? <Dash reason="לא הצלחנו לטעון את המשמרות" /> : row.weekMinutes > 0 ? <Duration minutes={Math.round(row.weekMinutes)} /> : <span className="text-ink-3">—</span>),
       exportLabel: "שעות השבוע",
       exportType: "hours",
-      exportValue: (row) => (activityError ? null : Math.round((row.weekMinutes / 60) * 100) / 100),
+      // No shift this week reads "—" on screen, so the cell is blank in Excel too (never 0).
+      exportValue: (row) => (activityError || !(row.weekMinutes > 0) ? null : Math.round((row.weekMinutes / 60) * 100) / 100),
     },
     {
       key: "menu",
@@ -358,12 +358,14 @@ export function WorkersScreen() {
   const inactiveCount = allRows.length - active.length;
 
   return (
-    <AppPage variant="fluid">
+    // lg gaps of 8: with the sticky hours total, the whole crew (11 rows) fits 1093×700 (R11).
+    <AppPage variant="fluid" className="space-y-3 lg:space-y-2">
       <PageHeader
         title="עובדים"
         context={loading ? "טוען…" : (
           <span>
             {int(active.length)} עובדים · {int(withCode)} עם קוד
+            {rows.length !== active.length ? <> · <span className="num">מוצגים {int(rows.length)}</span></> : null}
             {loadedAt ? <> · <span className="num">עודכן {time(loadedAt)}</span></> : null}
           </span>
         )}
@@ -414,14 +416,15 @@ export function WorkersScreen() {
         <ActiveFilterChips chips={chips} onClearAll={() => { setSearch(""); set({ q: null, dept: null, filter: null }); }} />
       </div>
 
-      <Section title="עובדים" count={loading ? null : rows.length} refreshing={refreshing}
-        footnote={activityError ? <p className="text-[12px] text-ink-3">לא הצלחנו לטעון את המשמרות, ולכן דיווח אחרון ושעות השבוע ריקים.</p> : null}>
+      {/* No section title: it would repeat the h1; the count sits in the context line (R12). */}
+      <div className="space-y-2">
         <DataTable
           density="compact"
           columns={columns}
           rows={rows}
           rowKey={(row) => row.worker.id}
           loading={loading}
+          refreshing={refreshing}
           error={error}
           onRetry={() => void load("initial")}
           totals={rows.length > 1}
@@ -441,7 +444,8 @@ export function WorkersScreen() {
             </div>
           )}
         />
-      </Section>
+        {activityError ? <p className="text-[12px] text-ink-3">לא הצלחנו לטעון את המשמרות, ולכן דיווח אחרון ושעות השבוע ריקים.</p> : null}
+      </div>
 
       <WorkerFormDialog
         key={editParam ?? "closed"}

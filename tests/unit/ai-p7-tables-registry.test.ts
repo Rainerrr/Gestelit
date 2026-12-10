@@ -73,7 +73,13 @@ describe("buildTable: Hebrew columns, enum words, R7-safe totals", () => {
     expect(table.columns.map((column) => column.key)).not.toContain("bina_id");
     expect(buildTable("get_open_debts", {}, { rows: [debt({ related_work_order_id: 91018 })] })!.columns.find((column) => column.key === "related_work_order_id")).toMatchObject({ label: "פק״ע", type: "id" });
     expect(table.columns.find((column) => column.key === "open_amount")).toMatchObject({ label: "יתרה פתוחה", type: "money", sum: true, currency: "ILS" });
-    expect(table.rows[0]).toMatchObject({ kind: "חשבונית לקוח", paid_status: "פתוח (הערכה)", party_type: "לקוח" });
+    // R1: no internal "צד"/"קוד" columns; "סוג", "תשלום" and "מטבע" only when the rows differ; sorted by party.
+    expect(table.columns.map((column) => column.key)).not.toEqual(expect.arrayContaining(["party_type"]));
+    expect(table.columns.map((column) => column.key)).not.toContain("kind");
+    expect(table.columns.map((column) => column.key)).not.toContain("paid_status");
+    expect(table.rows.map((row) => row.party_name)).toEqual(["גרפיקה", "דפוס כהן"]);
+    const mixed = buildTable("get_open_debts", {}, { rows: [debt(), debt({ kind: "debt", party_type: "supplier", paid_status: "open" })] })!;
+    expect(mixed.rows[0]).toMatchObject({ kind: "חשבונית לקוח", paid_status: "פתוח (הערכה)" });
     expect(table.totals).toMatchObject({ open_amount: 2000.5, total_amount: 2400 });
     expect(table.caveat).toContain(CUSTOMER_DEBT_CAVEAT_HE);
     expect(table.summaries.map((sheet) => sheet.name)).toEqual(["סיכום לפי לקוח", "סיכום לפי גיל חוב"]);
@@ -95,7 +101,9 @@ describe("buildTable: Hebrew columns, enum words, R7-safe totals", () => {
     const table = buildTable("get_landed_costs", {}, { files: [{ id: "f", reference: "IMP-7", supplier_name: "Sappi", total_tons: 25, estimated: { total_ils: 100000, per_ton_ils: 4000 }, final: { total_ils: null, per_ton_ils: null } }] })!;
     expect(table.columns.map((column) => column.label)).toEqual(expect.arrayContaining(["תיק", "ספק", "טונות", "הערכה · עלות כוללת", "הערכה · עלות לטון"]));
     expect(table.rows[0]["final.total_ils"]).toBeUndefined();
-    expect(inferColumns([{ a_b: 1, when: "2026-01-02" }]).map((column) => column.type)).toEqual(["decimal", "date"]);
+    // Unknown keys never become English headers (§1.9): they are dropped; known ones keep their types.
+    expect(inferColumns([{ a_b: 1, when: "2026-01-02" }])).toEqual([]);
+    expect(inferColumns([{ quantity: 1, invoice_at: "2026-01-02" }]).map((column) => column.type)).toEqual(["decimal", "date"]);
   });
   it("analytics: groupBy + measures become labelled columns", () => {
     const table = buildTable("query_analytics", { dataset: "finance" }, { plan: { groupBy: ["party_name", "currency"], measures: [{ op: "sum", column: "open_amount" }] }, rows: [{ party_name: "א", currency: "ILS", m0: 5 }] })!;
@@ -148,7 +156,8 @@ describe("stored generic specs and the download", () => {
     const download = await buildTableDownload({ id: TABLE_ID, format: "xlsx", kind: "purchase_table", viewer: { id: OWNER } });
     expect(mocks.runTool).toHaveBeenCalledWith("get_open_debts", { search: "כהן" }, expect.objectContaining({ identity: OWNER, role: "admin", maxRows: 500, noAttach: true }));
     expect(download.status).toBe(200);
-    expect((download as { filename: string }).filename).toMatch(/^חשבוניות פתוחות · כהן .*\.xlsx$/);
+    // §3.7: "{area} {search?} {from}–{to}.xlsx" in d.m.yyyy (no range here: today's date).
+    expect((download as { filename: string }).filename).toMatch(/^חשבוניות פתוחות כהן \d{1,2}\.\d{1,2}\.\d{4}\.xlsx$/);
     const book = new ExcelJS.Workbook();
     await book.xlsx.load((download as { body: Uint8Array }).body as unknown as ArrayBuffer);
     expect(book.worksheets.map((sheet) => sheet.name)).toEqual(["פירוט", "סיכום לפי לקוח", "סיכום לפי גיל חוב", "פרטים"]);
@@ -163,7 +172,7 @@ describe("stored generic specs and the download", () => {
   });
   it("refuses a tool the CURRENT role may not use (a demoted user)", async () => {
     mocks.session.mockResolvedValue({ id: OWNER, portal_role: "purchasing" });
-    mocks.load.mockResolvedValue({ status: "ok", id: TABLE_ID, kind: "purchase_table", spec: genericSpec("open_debts", "get_open_debts", {}), createdAt: null });
+    mocks.load.mockResolvedValue({ status: "ok", id: TABLE_ID, kind: "purchase_table", spec: genericSpec("jobs", "get_production_table", { view: "jobs" }), createdAt: null });
     expect(await buildTableDownload({ id: TABLE_ID, format: "xlsx", kind: "purchase_table", viewer: { id: OWNER } })).toEqual({ status: 403, error: "FORBIDDEN" });
     expect(mocks.runTool).not.toHaveBeenCalled();
   });
@@ -171,7 +180,7 @@ describe("stored generic specs and the download", () => {
     const table = buildTable("get_open_debts", {}, { rows: [debt()] })!;
     const spec = genericWorkbook(table, genericSpec("open_debts", "get_open_debts", { search: "כהן", from: "2026-01-01" }), { generatedBy: "הילה" });
     expect(spec.details).toMatchObject({ title: "חשבוניות פתוחות", generatedBy: "הילה", rowCount: 1 });
-    expect(spec.details?.filters).toEqual(expect.arrayContaining([["חיפוש", "כהן"], ["מתאריך", "2026-01-01"]]));
+    expect(spec.details?.filters).toEqual(expect.arrayContaining([["חיפוש", "כהן"], ["מתאריך", "1.1.2026"]]));
     expect(spec.details?.caveats?.join(" ")).toContain(CUSTOMER_DEBT_CAVEAT_HE);
     const book = new ExcelJS.Workbook();
     await book.xlsx.load((await buildWorkbookBuffer(spec)) as unknown as ArrayBuffer);

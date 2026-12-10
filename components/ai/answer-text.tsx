@@ -8,8 +8,10 @@ export function BidiText({ text }: { text: string }) {
 }
 
 function Inline({ text }: { text: string }) {
-  return <>{readableHebrewDates(text).split(/(\*\*[\s\S]+?\*\*|`[^`]+`)/g).map((part, i) =>
+  // **bold**, `code`, and _emphasis_ (only as a whole word group: snake_case identifiers stay as they are).
+  return <>{readableHebrewDates(text).split(/(\*\*[\s\S]+?\*\*|`[^`]+`|(?<![^\s(])_[^_\n]+_(?=$|[\s.,:;!?)]))/g).map((part, i) =>
     part.startsWith("**") && part.endsWith("**") ? <strong key={i} className="font-semibold text-foreground"><BidiText text={part.slice(2, -2)}/></strong> :
+    part.length > 2 && part.startsWith("_") && part.endsWith("_") ? <em key={i} className="not-italic text-muted-foreground"><BidiText text={part.slice(1, -1)}/></em> :
     part.startsWith("`") && part.endsWith("`") ? <code key={i} className="rounded bg-muted px-1 text-[0.9em]"><BidiText text={part.slice(1, -1)}/></code> : <BidiText key={i} text={part}/>)}</>;
 }
 const listLine = /^\s*(?:[-•*]|\d+[.)])\s+/;

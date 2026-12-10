@@ -32,6 +32,16 @@ export async function GET(request: Request) {
           search: p.get("search") ?? undefined,
         }),
       );
+    // Supplier capabilities and agreed prices only (the suppliers drawer, spec §5.15); purchasing may read this view.
+    if (p.get("view") === "capabilities") {
+      const { data, error } = await db
+        .from("supplier_capabilities")
+        .select("*")
+        .order("updated_at", { ascending: false })
+        .limit(500);
+      if (error) throw Error("OPERATIONS_UNAVAILABLE");
+      return NextResponse.json({ capabilities: data });
+    }
     if (p.get("view") === "procurement") {
       const isExport = p.get("export") === "xlsx";
       const data = await fetchProcurementScreen(

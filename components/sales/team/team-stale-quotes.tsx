@@ -12,7 +12,8 @@ import type { TeamQuotesResponse } from "@/lib/api/sales-work";
 
 /**
  * "הצעות בלי תגובה" (spec §4.8): team stale quotes, oldest first, 5 shown; "הכל ←" expands in place.
- * Rows are TaskRow quotes with the rep name and the three working one-taps (managers may act on any rep's quote).
+ * Rows are TaskRow quotes with the rep name; one visible action ("נכנסה עבודה") and the rest in ⋯ (H4), so a
+ * manager scanning the list sees one action per row (managers may act on any rep's quote).
  * A decided row collapses itself; the PATCH invalidates sales data, so the list and count refetch (undo brings it back).
  */
 
@@ -45,7 +46,7 @@ export function TeamStaleQuotes({ resource }: { resource: SalesResource<TeamQuot
         <ul className={cn(tokens.surface, tokens.rowDivider)}>
           {visible.map((quote) => (
             <li key={quote.id} className="px-3">
-              <TaskRow kind="quote" item={quote} showRep />
+              <TaskRow kind="quote" item={quote} showRep quoteActions="menu" />
             </li>
           ))}
         </ul>

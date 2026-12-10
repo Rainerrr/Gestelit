@@ -5,6 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { MoreHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -16,7 +17,6 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { cn } from "@/lib/utils";
-import { tokens } from "@/components/kit/tokens";
 
 /**
  * Small pieces shared by the floor-configuration screens of package P2b (דיווחי רצפה, תחנות, עובדים, מסלולים,
@@ -67,7 +67,8 @@ export function RowMenu({ items, label = "פעולות נוספות", className 
           data-row-stop
           aria-label={label}
           aria-haspopup="menu"
-          className={cn("h-11 w-11 text-ink-3 hover:text-foreground lg:h-8 lg:w-8", className)}
+          // lg: a 28px trigger with -4px block margins, so it never grows a 36px compact row (§3.2).
+          className={cn("h-11 w-11 text-ink-3 hover:text-foreground lg:-my-1 lg:h-7 lg:w-7", className)}
           onClick={(event) => event.stopPropagation()}
         >
           <MoreHorizontal className="h-4 w-4" />
@@ -172,6 +173,8 @@ export function useUrlParams() {
 }
 
 /** A plain, native select styled like the kit inputs (h-10 phone / h-8 toolbar, 16px on phone). */
+const ALL = "__all__";
+
 export function ToolbarSelect({ value, onChange, options, ariaLabel, allLabel, className }: {
   value: string;
   onChange: (value: string) => void;
@@ -181,22 +184,22 @@ export function ToolbarSelect({ value, onChange, options, ariaLabel, allLabel, c
   allLabel: string;
   className?: string;
 }) {
+  // The kit Select, the same control as the jobs board's filters (one toolbar filter style in the area).
+  // Radix Select has no empty value, so "all" travels as a sentinel and leaves as "".
   return (
-    <select
-      aria-label={ariaLabel}
-      value={value}
-      onChange={(event) => onChange(event.target.value)}
-      className={cn(
-        "h-10 max-w-[220px] rounded-md border border-input bg-card px-2.5 text-[16px] text-foreground lg:h-8 lg:text-[13px]",
-        tokens.focusRing,
-        value && "border-primary/50 text-primary",
-        className,
-      )}
-    >
-      <option value="">{allLabel}</option>
-      {options.map((option) => (
-        <option key={option.value} value={option.value}>{option.label}</option>
-      ))}
-    </select>
+    <Select value={value || ALL} onValueChange={(next) => onChange(next === ALL ? "" : next)}>
+      <SelectTrigger
+        aria-label={ariaLabel}
+        className={cn("h-10 w-auto min-w-[9rem] max-w-[220px] gap-2 lg:h-8", value && "border-primary/50 text-primary", className)}
+      >
+        <SelectValue placeholder={allLabel} />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value={ALL}>{allLabel}</SelectItem>
+        {options.map((option) => (
+          <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   );
 }

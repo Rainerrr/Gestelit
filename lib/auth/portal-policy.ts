@@ -44,7 +44,9 @@ export function canUseAdminApi(role: PortalRole, request: Request) {
   if (request.method === "GET" && url.pathname === "/api/admin/operations")
     return (
       url.searchParams.get("view") === "procurement" ||
-      url.searchParams.get("view") === "procurement-check"
+      url.searchParams.get("view") === "procurement-check" ||
+      // Read-only supplier capabilities for the suppliers drawer (spec §5.15); writes stay admin-only.
+      url.searchParams.get("view") === "capabilities"
     );
   if (request.method === "POST" && url.pathname === "/api/admin/ai/chat")
     return true;
@@ -75,6 +77,8 @@ export const PURCHASING_AI_TOOLS = new Set([
   "get_landed_costs",
   "get_paper_analysis",
   "build_purchase_table",
+  // Decision Q2: Hila sees estimated debt on חשבוניות פתוחות (she already GETs /api/admin/bina/finance).
+  "get_open_debts",
 ]);
 export function canUseAiTool(
   role: PortalRole,

@@ -294,3 +294,50 @@
     border-top: 3px double hsl(var(--rule-strong));
   }
 }
+
+/* ==========================================================================
+   FIGURES IN NARROW CONTAINERS (admin spec §3.1, §4.3)
+   The dock (400px) or a drawer can leave the page about 640px wide at 1093. Figures then shrink instead of
+   truncating money, and the owner board keeps its rows on one line with the exception on a line of its own.
+   Container queries (no plugin in Tailwind 3), so this lives here.
+   ========================================================================== */
+
+.figure-strip,
+.figure-board {
+  container-type: inline-size;
+}
+
+@container (max-width: 760px) {
+  .figure-strip .figure-cell {
+    padding-inline: 10px;
+  }
+  .figure-strip .figure-value:not(.figure-value-long) {
+    font-size: 16px;
+    line-height: 24px;
+  }
+}
+
+@container (max-width: 560px) {
+  .figure-strip .figure-value:not(.figure-value-long) {
+    font-size: 15px;
+  }
+}
+
+/* md+ viewport (the board is a row) but a narrow board: exception on its own line. */
+@media (min-width: 768px) {
+  @container (max-width: 900px) {
+    .figure-board .figure-board-row {
+      flex-wrap: wrap;
+      row-gap: 0;
+      padding-block: 6px;
+    }
+    .figure-board .figure-board-figures {
+      flex-wrap: nowrap;
+      overflow: hidden;
+    }
+    .figure-board .figure-board-exception {
+      flex-basis: 100%;
+      margin-inline-start: calc(5rem + 1rem);
+    }
+  }
+}

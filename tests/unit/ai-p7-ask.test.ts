@@ -135,7 +135,8 @@ describe("chips per screen (§4.4)", () => {
     expect(chipsForScreen("today", { role: "admin", counts: { late: 0 }, filters: {} }).map((chip) => chip.id)).not.toContain("late-why");
   });
   it("never offers what the role's tools cannot do (A6)", () => {
-    expect(chipsForScreen("finance", { role: "purchasing", counts: { rows: 5 }, filters: {} }).filter((chip) => chip.kind !== "export")).toEqual([]);
+    // Decision Q2: Hila sees estimated debt on חשבוניות פתוחות, so the finance chips are hers too.
+    expect(chipsForScreen("finance", { role: "purchasing", counts: { rows: 5 }, filters: {} }).filter((chip) => chip.kind !== "export").map((chip) => chip.requires)).toEqual(["get_open_debts", "get_open_debts"]);
     expect(chipsForScreen("attendance", { role: "purchasing", counts: {}, filters: {} })).toEqual([]);
     expect(chipsForScreen("finance", { role: "admin", counts: {}, filters: {} }).map((chip) => chip.requires)).toEqual(["get_open_debts", "get_open_debts"]);
   });
@@ -162,7 +163,8 @@ describe("nudges (§4.4)", () => {
   it("only past the threshold, for roles with the tool", () => {
     expect(nudgeForScreen("today", { role: "admin", counts: { late: 3, noShift: 1 } })?.text).toBe("3 עבודות באיחור, 1 בלי משמרת. להציג למה? ›");
     expect(nudgeForScreen("today", { role: "admin", counts: { late: 0 } })).toBeNull();
-    expect(nudgeForScreen("finance", { role: "purchasing", counts: { overdue: 4 } })).toBeNull();
+    expect(nudgeForScreen("finance", { role: "sales", counts: { overdue: 4 } })).toBeNull();
+    expect(nudgeForScreen("finance", { role: "purchasing", counts: { overdue: 4 } })?.text).toContain("4 חשבוניות עברו פירעון");
     expect(nudgeForScreen("finance", { role: "admin", counts: { overdue: 4, overdueSum: 12400 } })?.text).toContain("12,400 ₪");
     expect(nudgeForScreen("purchasing", { role: "purchasing", counts: { missingUnit: 7 } })?.text).toBe("7 שורות בלי יחידה · לייצא לבדיקה ›");
   });

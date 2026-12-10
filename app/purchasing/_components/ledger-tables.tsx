@@ -9,6 +9,7 @@ import { InCellBar } from "@/components/kit/data/in-cell-bar";
 import { Spark } from "@/components/kit/data/spark";
 import { date, int, money, money2, unitPrice } from "@/lib/format/display";
 import {
+  currencyWord,
   isKnownCurrency,
   quarterLong,
   quarterShort,
@@ -42,32 +43,43 @@ export function LineMoney({ value, currency, precision }: { value: number | null
   return <Money value={value} currency={currency} precision={precision} />;
 }
 
-/** "412,880 ₪" plus other currencies after a "·", never added together. */
-export function CurrencyTotalsText({ totals }: { totals: CurrencyTotals }) {
+/**
+ * Totals per currency, never added together. `stack` (totals rows): one currency per line, no separators, so a
+ * narrow money column never wraps into "• 2,690 $". `inline` (a sub line in a cell or a figure): "68,128 ₪ · 2,690 $"
+ * on one line. `precision="line"` keeps the agorot so the total reconciles with the lines and the Excel SUBTOTAL.
+ */
+export function CurrencyTotalsText({ totals, layout = "inline", precision = "exact" }: { totals: CurrencyTotals; layout?: "inline" | "stack"; precision?: "exact" | "line" }) {
   if (!totals.length) return <Dash />;
+  const text = (amount: number, currency: string) =>
+    isKnownCurrency(currency) ? (precision === "line" ? money2(amount, currency) : money(amount, currency)) : `${precision === "line" ? money2(amount).replace(/\s*₪$/, "") : int(amount)} (${NO_CURRENCY})`;
   return (
-    <span className="inline-flex flex-wrap items-baseline justify-end gap-x-2">
+    <span className={layout === "stack" ? "inline-flex flex-col items-end leading-tight" : "inline-flex items-baseline justify-end gap-x-1.5 whitespace-nowrap"}>
       {totals.map((total, index) => (
         <bdi key={total.currency} dir="ltr" className="num whitespace-nowrap" title={money2(total.amount, isKnownCurrency(total.currency) ? total.currency : "ILS")}>
-          {index ? "· " : ""}
-          {isKnownCurrency(total.currency) ? money(total.amount, total.currency) : `${int(total.amount)} (${NO_CURRENCY})`}
+          {layout === "inline" && index ? <span aria-hidden className="text-muted-foreground">· </span> : null}
+          {text(total.amount, total.currency)}
         </bdi>
       ))}
     </span>
   );
 }
 
+/** Width of an ID column from its longest value (IDs never truncate): ~8px a character plus the cell padding. */
+export const idColumnWidth = (values: Array<string | number | null | undefined>, min = 80) =>
+  Math.min(176, Math.max(min, 28 + 8 * Math.max(0, ...values.map((value) => (value == null ? 0 : String(value).length)))));
+
 /* ---------- שורות ---------- */
 
-export function lineColumns(options: { unit: string | null; currency: string | null; totalAmount: ReactNode; totalQty: ReactNode }): DataColumn<MatchedLine>[] {
+export function lineColumns(options: { unit: string | null; currency: string | null; totalAmount: ReactNode; totalQty: ReactNode; codeWidth?: number }): DataColumn<MatchedLine>[] {
   const { unit, currency } = options;
   return [
-    { key: "date", header: "תאריך", width: 88, sortable: true, cell: (line) => <span className="num">{date(line.invoice_at)}</span>, exportLabel: "תאריך חשבונית", exportType: "date", exportValue: (line) => line.invoice_at },
-    { key: "invoice", header: "חשבונית", width: 84, cell: (line) => <IdCell value={line.invoice_no} />, exportLabel: "מספר חשבונית", exportType: "id", exportValue: (line) => line.invoice_no },
-    { key: "supplier", header: "ספק", width: 150, sortable: true, cell: (line) => <span className="block truncate" title={line.supplier_name ?? undefined}>{line.supplier_name ?? <Dash />}</span>, exportValue: (line) => line.supplier_name },
-    { key: "code", header: "קוד", width: 96, hideBelow: "xl", cell: (line) => <IdCell value={line.item_code} />, exportLabel: "קוד פריט", exportType: "id", exportValue: (line) => line.item_code },
+    { key: "date", header: "תאריך", width: 96, sortable: true, cell: (line) => <span className="num">{date(line.invoice_at)}</span>, exportLabel: "תאריך חשבונית", exportType: "date", exportValue: (line) => line.invoice_at },
+    { key: "invoice", header: "חשבונית", width: 76, cell: (line) => <IdCell value={line.invoice_no} />, exportLabel: "מספר חשבונית", exportType: "id", exportValue: (line) => line.invoice_no },
+    { key: "supplier", header: "ספק", width: 128, sortable: true, cell: (line) => <span className="block truncate" title={line.supplier_name ?? undefined}>{line.supplier_name ?? <Dash />}</span>, exportValue: (line) => line.supplier_name },
+    { key: "code", header: "קוד", width: options.codeWidth ?? 96, hideBelow: "xl", truncate: false, cell: (line) => <IdCell value={line.item_code} />, exportLabel: "קוד פריט", exportType: "id", exportValue: (line) => line.item_code },
     {
-      key: "item", header: "פריט", sortable: true,
+      // 140px minimum keeps the row inside 1093 (sum of the fixed widths + this ≤ the 835px surface).
+      key: "item", header: "פריט", sortable: true, minWidth: 140,
       cell: (line) => (
         <span className="flex min-w-0 items-center gap-2" title={line.item_name ?? undefined}>
           <span className="truncate">{line.item_name ?? <Dash />}</span>
@@ -77,14 +89,15 @@ export function lineColumns(options: { unit: string | null; currency: string | n
       exportValue: (line) => line.item_name,
     },
     {
-      key: "qty", header: unit ? `כמות (${unit})` : "כמות", width: 88, numeric: true, sortable: true,
+      key: "qty", header: unit ? `כמות (${unit})` : "כמות", width: 80, numeric: true, sortable: true,
       cell: (line) => <Qty value={line.quantity} />, value: (line) => line.quantity, sum: Boolean(unit), formatTotal: () => options.totalQty,
       exportType: "decimal",
     },
-    { key: "unit", header: "יחידה", width: 64, cell: (line) => (line.unit ? <span className="truncate">{line.unit}</span> : <StatusMark text={NO_UNIT} tone="due" />), exportValue: (line) => line.unit },
-    { key: "price", header: "מחיר ליחידה", width: 104, numeric: true, sortable: true, hideBelow: "lg", cell: (line) => <LineMoney value={line.unit_price} currency={line.currency} precision="unit" />, value: (line) => line.unit_price, exportType: "unit_price" },
+    // "חסרה" under the header "יחידה" (the full words in the tooltip) fits the column instead of "ללא יחידה…".
+    { key: "unit", header: "יחידה", width: 84, cell: (line) => (line.unit ? <span className="truncate">{line.unit}</span> : <StatusMark text="חסרה" tone="due" title={NO_UNIT} />), exportValue: (line) => line.unit },
+    { key: "price", header: "מחיר ליחידה", width: 92, numeric: true, sortable: true, hideBelow: "lg", cell: (line) => <LineMoney value={line.unit_price} currency={line.currency} precision="unit" />, value: (line) => line.unit_price, exportType: "unit_price" },
     {
-      key: "amount", header: currency && isKnownCurrency(currency) ? "סכום" : "סכום (לפי מטבע)", width: 124, numeric: true, sortable: true,
+      key: "amount", header: currency && isKnownCurrency(currency) ? "סכום" : "סכום (לפי מטבע)", width: currency ? 124 : 132, numeric: true, sortable: true,
       cell: (line) => <LineMoney value={line.line_amount} currency={line.currency} precision="line" />, value: (line) => line.line_amount,
       sum: true, formatTotal: () => options.totalAmount, exportType: "money",
     },
@@ -117,14 +130,14 @@ export function LineMobileRow({ line }: { line: MatchedLine }) {
 export function supplierColumns(options: { store: RoleStore | null; maxAmount: number; totalAmount: ReactNode }): DataColumn<SupplierAgg>[] {
   const { store } = options;
   return [
-    { key: "supplier", header: "ספק", width: 200, cell: (row) => <span className="block truncate" title={row.supplier_name}>{row.supplier_name}</span>, exportValue: (row) => row.supplier_name },
+    { key: "supplier", header: "ספק", cell: (row) => <span className="block truncate" title={row.supplier_name}>{row.supplier_name}</span>, exportValue: (row) => row.supplier_name },
     {
       key: "role", header: "סוג", width: 148, noExport: true,
       cell: (row) => (store ? <RoleSelect code={row.supplier_code} store={store} /> : <span className="text-muted-foreground">—</span>),
     },
     { key: "origin", header: "מקור", width: 92, noExport: true, cell: (row) => (store ? <OriginSelect code={row.supplier_code} store={store} /> : <span className="text-muted-foreground">—</span>) },
     { key: "invoices", header: "חשבוניות", width: 84, numeric: true, sortable: true, cell: (row) => <Num value={row.invoices} />, value: (row) => row.invoices, sum: true },
-    { key: "lines", header: "שורות", width: 76, numeric: true, hideBelow: "lg", cell: (row) => <Num value={row.lines} />, value: (row) => row.lines, sum: true },
+    { key: "lines", header: "שורות", width: 76, numeric: true, hideBelow: "xl", cell: (row) => <Num value={row.lines} />, value: (row) => row.lines, sum: true },
     {
       key: "amount", header: "סכום (₪)", width: 132, numeric: true, sortable: true,
       cell: (row) => (
@@ -135,16 +148,16 @@ export function supplierColumns(options: { store: RoleStore | null; maxAmount: n
       ),
       value: (row) => row.amount, sum: true, formatTotal: () => options.totalAmount, exportType: "money",
     },
-    { key: "share", header: "% מהרכש", width: 80, numeric: true, hideBelow: "lg", cell: (row) => <Pct value={row.share} />, value: (row) => (row.share === null ? null : row.share / 100), exportType: "percent" },
+    { key: "share", header: "% מהרכש", width: 80, numeric: true, hideBelow: "xl", cell: (row) => <Pct value={row.share} />, value: (row) => (row.share === null ? null : row.share / 100), exportType: "percent" },
     { key: "last", header: "חשבונית אחרונה", width: 112, sortable: true, cell: (row) => (row.lastInvoice ? <span className="num">{date(row.lastInvoice)}</span> : <Dash reason="לפני השורות שנטענו" />), exportType: "date", exportValue: (row) => row.lastInvoice },
   ];
 }
 
 /* ---------- פריט ---------- */
 
-export function itemColumns(options: { linesHref: (row: ItemAgg) => string; maxAmount: number; totalAmount: ReactNode; currency: string | null }): DataColumn<ItemAgg>[] {
+export function itemColumns(options: { linesHref: (row: ItemAgg) => string; maxAmount: number; totalAmount: ReactNode; currency: string | null; codeWidth?: number }): DataColumn<ItemAgg>[] {
   return [
-    { key: "code", header: "קוד", width: 96, hideBelow: "xl", cell: (row) => <IdCell value={row.item_code} />, exportLabel: "קוד פריט", exportType: "id", exportValue: (row) => row.item_code },
+    { key: "code", header: "קוד", width: options.codeWidth ?? 96, hideBelow: "xl", truncate: false, cell: (row) => <IdCell value={row.item_code} />, exportLabel: "קוד פריט", exportType: "id", exportValue: (row) => row.item_code },
     { key: "item", header: "פריט", cell: (row) => <Link href={options.linesHref(row)} className="block truncate hover:underline" title={row.item_name ?? undefined}>{row.item_name ?? "—"}</Link>, exportValue: (row) => row.item_name },
     { key: "lines", header: "שורות", width: 72, numeric: true, sortable: true, cell: (row) => <Num value={row.lines} />, value: (row) => row.lines, sum: true },
     { key: "suppliers", header: "ספקים", width: 64, numeric: true, hideBelow: "lg", cell: (row) => <Num value={row.suppliers} />, value: (row) => row.suppliers },
@@ -152,9 +165,10 @@ export function itemColumns(options: { linesHref: (row: ItemAgg) => string; maxA
     { key: "qty", header: "כמות", width: 110, numeric: true, cell: (row) => (row.quantity === null ? <Dash reason={row.unit ? undefined : NO_UNIT} /> : <Qty value={row.quantity} unit={row.unit} />), value: (row) => row.quantity, exportType: "decimal" },
     { key: "avg", header: "מחיר ממוצע משוקלל", width: 120, numeric: true, cell: (row) => <LineMoney value={row.avgPrice} currency={row.currency} precision="unit" />, value: (row) => row.avgPrice, exportType: "unit_price" },
     {
-      key: "last", header: "מחיר אחרון", width: 128, numeric: true, sortable: true,
+      // Wide enough for "0.6397 ₪ 18.11.2026" on one line (the date never truncates).
+      key: "last", header: "מחיר אחרון", width: 160, numeric: true, sortable: true, truncate: false,
       cell: (row) => (row.lastPrice === null ? <Dash reason="אין מחיר בשורות שנטענו" /> : (
-        <span className="inline-flex items-baseline gap-1.5">
+        <span className="inline-flex items-baseline gap-1.5" title={row.lastDate ? `מחיר אחרון מ-${date(row.lastDate)}` : undefined}>
           <LineMoney value={row.lastPrice} currency={row.currency} precision="unit" />
           <span className="num text-[11px] text-muted-foreground">{date(row.lastDate)}</span>
         </span>
@@ -188,21 +202,32 @@ export function quarterColumns(rows: QuarterPivotRow[], quarters: string[], tota
       exportLabel: `מחיר ממוצע · ${quarterLong(quarter)}`, exportType: "unit_price" as const,
     },
   ]);
+  // Identity first (sticky while scrolling: item over supplier · unit, so two suppliers of one item stay apart),
+  // then the answer Hila opens this view for (price change + trend), then the quarters.
   return [
-    { key: "item", header: "פריט", width: 220, cell: (row) => <span className="block truncate" title={row.item_name ?? undefined}>{row.item_name ?? "—"}</span>, exportValue: (row) => row.item_name },
-    { key: "supplier", header: "ספק", width: 140, cell: (row) => <span className="block truncate" title={row.supplier_name ?? undefined}>{row.supplier_name ?? "—"}</span>, exportValue: (row) => row.supplier_name },
-    { key: "unit", header: "יחידה", width: 64, cell: (row) => row.unit ?? <StatusMark text={NO_UNIT} tone="due" />, exportValue: (row) => row.unit },
-    ...perQuarter,
+    {
+      key: "item", header: "פריט · ספק", width: 232,
+      cell: (row) => (
+        <span className="block min-w-0 leading-tight" title={[row.item_name, row.supplier_name, row.unit].filter(Boolean).join(" · ")}>
+          <span className="block truncate">{row.item_name ?? "—"}</span>
+          <span className="block truncate text-[12px] text-muted-foreground">
+            {row.supplier_name ?? "—"} · {row.unit ?? <span className="text-due">{NO_UNIT}</span>}
+            {currency && isKnownCurrency(currency) ? null : <> · {row.currency === "UNKNOWN" ? NO_CURRENCY : currencyWord(row.currency)}</>}
+          </span>
+        </span>
+      ),
+      exportValue: (row) => row.item_name,
+    },
     { key: "delta", header: <span title="מחיר ממוצע ברבעון האחרון מול הרבעון שלפניו">שינוי מחיר</span>, width: 88, numeric: true, cell: (row) => <Delta value={row.priceDelta} />, value: (row) => (row.priceDelta === null ? null : row.priceDelta / 100), exportLabel: "שינוי מחיר (רבעון אחרון)", exportType: "percent" },
     {
       key: "trend", header: "מגמת מחיר", width: 80, noExport: true,
       cell: (row) => <Spark values={quarters.map((quarter) => row.cells[quarter]?.price ?? null)} title={quarters.map((quarter) => `${quarterShort(quarter)}: ${row.cells[quarter]?.price != null ? unitPrice(row.cells[quarter]?.price, isKnownCurrency(row.currency) ? row.currency : "ILS") : "—"}`).join(" · ")} />,
     },
+    ...perQuarter,
     {
       key: "rate", header: <span title="כמות חיובית ליום בטווח × 91.3 ימים. אינה תחזית ביקוש או המלצת הזמנה.">קצב רבעוני ⓘ</span>, width: 104, numeric: true, hideBelow: "xl",
       cell: (row) => (row.quarterlyRate === null ? <Dash reason={row.unit ? undefined : NO_UNIT} /> : <Qty value={Math.round(row.quarterlyRate)} unit={row.unit} />),
       value: (row) => row.quarterlyRate, exportLabel: "קצב רבעוני (כמות)", exportType: "decimal",
     },
-    ...(currency && isKnownCurrency(currency) ? [] : [{ key: "currency", header: "מטבע", width: 64, cell: (row: QuarterPivotRow) => <span className="text-muted-foreground">{row.currency === "UNKNOWN" ? NO_CURRENCY : row.currency}</span>, noExport: true } as DataColumn<QuarterPivotRow>]),
   ];
 }

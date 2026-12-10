@@ -211,7 +211,21 @@ async function seedPortalUsers() {
   if (managerRoles.length === 0) {
     await must(db.from("sales_user_roles").insert({ sales_user_id: ids.manager, role_key: "sales_manager", reason: "visual_check_seed" }), "sales_user_roles insert");
   }
-  counts.sales_user_roles = 1;
+  // The owner is a portal admin. In the app, manage_portal_user (users screen) ends the default sales_rep grant
+  // and grants sales_admin to every admin, which carries sales_team_view. Mirror that here, or the owner sees
+  // sales as a rep and the team scope (dashboard, AI sales-activity table) is refused.
+  const adminRoles = await must(
+    db.from("sales_user_roles").select("id,role_key").eq("sales_user_id", ids.admin).is("valid_to", null),
+    "sales_user_roles admin read",
+  );
+  if (!adminRoles.some((row) => row.role_key === "sales_admin")) {
+    await must(db.from("sales_user_roles").insert({ sales_user_id: ids.admin, role_key: "sales_admin", reason: "visual_check_seed" }), "sales_user_roles admin insert");
+  }
+  const staleAdminRoles = adminRoles.filter((row) => row.role_key !== "sales_admin").map((row) => row.id);
+  if (staleAdminRoles.length) {
+    await must(db.from("sales_user_roles").update({ valid_to: new Date().toISOString() }).in("id", staleAdminRoles), "sales_user_roles admin end rep");
+  }
+  counts.sales_user_roles = 2;
   return ids;
 }
 
@@ -593,7 +607,9 @@ async function seedJobsAndSessions(orders, floor) {
   }
   await upsert("job_items", items, "id");
   await upsert("job_item_steps", steps, "id");
-  await upsert("job_item_progress", progress, "job_item_id");
+  // job_item_progress is written below from the terminal step's reported totals (as the v6 RPC does);
+  // `progress` still consumes the same random draws so every other seeded number stays the same.
+  void progress;
 
   // 60 sessions over the last 7 days; the first 8 are active right now.
   const sessions = [];
@@ -672,7 +688,38 @@ async function seedJobsAndSessions(orders, floor) {
   }
   await upsert("sessions", sessions, "id");
   await upsert("status_events", events, "id");
+  await deriveFloorBalances(steps, events);
   return { jobs: jobs.length, sessions: sessions.length, events: events.length };
+}
+
+/**
+ * What update_session_quantities_v6 maintains on a real floor: wip_balances per route step (good/scrap reported,
+ * updated at the last report) and job_item_progress from the terminal step. Derived from the seeded status_events
+ * so the jobs board, the drawer and the session pages reconcile. No random draws here.
+ */
+async function deriveFloorBalances(steps, events) {
+  const byStep = new Map();
+  for (const event of events) {
+    if (!event.job_item_step_id) continue;
+    const entry = byStep.get(event.job_item_step_id) ?? { good: 0, scrap: 0, at: null };
+    entry.good += event.quantity_good ?? 0;
+    entry.scrap += event.quantity_scrap ?? 0;
+    const at = event.ended_at ?? null;
+    if ((event.quantity_good || event.quantity_scrap) && at && (!entry.at || at > entry.at)) entry.at = at;
+    byStep.set(event.job_item_step_id, entry);
+  }
+  const balances = [];
+  const progress = new Map();
+  for (const step of steps) {
+    const totals = byStep.get(step.id) ?? { good: 0, scrap: 0, at: null };
+    if (totals.good || totals.scrap) {
+      balances.push({ id: uuid(`wip:${step.id}`), job_item_id: step.job_item_id, job_item_step_id: step.id, good_reported: totals.good, scrap_reported: totals.scrap, updated_at: totals.at ?? NOW.toISOString() });
+    }
+    if (step.is_terminal) progress.set(step.job_item_id, { job_item_id: step.job_item_id, completed_good: totals.good, completed_scrap: totals.scrap });
+  }
+  for (const step of steps) if (!progress.has(step.job_item_id)) progress.set(step.job_item_id, { job_item_id: step.job_item_id, completed_good: 0, completed_scrap: 0 });
+  await upsert("wip_balances", balances, "job_item_id,job_item_step_id");
+  await upsert("job_item_progress", [...progress.values()], "job_item_id");
 }
 
 async function seedSalesActivity(customers, userIds) {

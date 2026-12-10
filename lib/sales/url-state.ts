@@ -108,19 +108,42 @@ export type UrlFilters<S extends FilterSchema> = {
   activeCount: (keys?: (keyof S)[]) => number;
 };
 
+/**
+ * Outside /sales the `?ask=1&askq=…` params belong to the portal ✦ dock, not to a sales overlay: they are set aside
+ * so a page's own `q` (רכש "?q=קרטון") is still read and written as `q` while the dock is open, never as `pg_q`.
+ */
+const DOCK_PARAMS = ["ask", "askq"] as const;
+function splitDockParams(query: string, salesRoute: boolean) {
+  const page = new URLSearchParams(query);
+  if (salesRoute) return { page, dock: null };
+  const dock = new URLSearchParams();
+  for (const key of DOCK_PARAMS) {
+    const value = page.get(key);
+    if (value === null) continue;
+    dock.set(key, value);
+    page.delete(key);
+  }
+  return { page, dock };
+}
+
 export function useUrlFilters<S extends FilterSchema>(schema: S): UrlFilters<S> {
   const router = useRouter();
   const pathname = usePathname() || "/sales";
   const searchParams = useSearchParams();
   const query = searchParams?.toString() ?? "";
+  const salesRoute = pathname === "/sales" || pathname.startsWith("/sales/");
 
-  const values = useMemo(() => parseFilters(schema, new URLSearchParams(query)), [schema, query]);
+  const values = useMemo(() => parseFilters(schema, splitDockParams(query, salesRoute).page), [schema, query, salesRoute]);
 
   const hrefFor = useCallback((patch: FilterPatch<S>, options?: { resetKeys?: readonly string[] }) => {
     const resetKeys = options?.resetKeys ?? ("page" in schema ? ["page"] : []);
-    const next = applyFilterPatch(schema, new URLSearchParams(query), patch, { resetKeys });
+    const { page, dock } = splitDockParams(query, salesRoute);
+    const patched = applyFilterPatch(schema, page, patch, { resetKeys });
+    const merged = new URLSearchParams(patched ?? "");
+    dock?.forEach((value, key) => merged.set(key, value));
+    const next = merged.toString();
     return next ? `${pathname}?${next}` : pathname;
-  }, [pathname, query, schema]);
+  }, [pathname, query, schema, salesRoute]);
 
   const set = useCallback((patch: FilterPatch<S>, options?: { resetKeys?: readonly string[] }) => {
     router.replace(hrefFor(patch, options), { scroll: false });
@@ -133,12 +156,12 @@ export function useUrlFilters<S extends FilterSchema>(schema: S): UrlFilters<S> 
   }, [hrefFor, router, schema]);
 
   const activeCount = useCallback((keys?: (keyof S)[]) => {
-    const params = new URLSearchParams(query);
+    const params = splitDockParams(query, salesRoute).page;
     return (keys ?? Object.keys(schema)).filter((key) => {
       const spec = schema[key as string];
       return spec && serializeField(spec, parseField(spec, pageParam(params, key as string))) !== null;
     }).length;
-  }, [query, schema]);
+  }, [query, schema, salesRoute]);
 
   return { values, set, clear, hrefFor: (patch) => hrefFor(patch), activeCount };
 }

@@ -61,9 +61,9 @@ describe("release wording on production screens", () => {
   });
   it("states that the PKA itself is unchanged in BINA and that every route station sees it", () => {
     const release = releaseFiles.map((file) => readFileSync(file, "utf8")).join("\n");
-    expect(release).toContain("הפק״ע קיימת ב-BINA ואינה משתנה; כאן רק בוחרים מסלול תחנות ומשחררים לעובדים");
+    // One context line (spec §5.6): every route station sees the job, BINA is not changed.
+    expect(release).toContain("ב-BINA לא משתנה דבר");
     expect(release).toContain("כל התחנות במסלול יראו את העבודה");
-    expect(release).toContain("שחרור לרצפה – העובדים יראו בתחנות");
     expect(release).not.toContain("בתחנה הראשונה");
   });
 });

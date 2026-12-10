@@ -83,6 +83,8 @@ export type ProcurementReport = {
   sourceRows: number;
   invoiceCount?: number;
   latestSync?: string | null;
+  /** The API renames the RPC's latestSync (newest synced_at among the matched rows) to this. */
+  latestRecordTimestamp?: string | null;
   quarters: ServerQuarterRow[];
   quartersTruncated?: boolean;
   items?: ServerItemRow[];
@@ -305,12 +307,25 @@ export function suppliersFromLines(lines: ProcurementLine[], roleOf: (code: numb
   return withShare(rows).sort((a, b) => (b.amount ?? -1) - (a.amount ?? -1));
 }
 
-/** From the server roll-up (whole range, every match); the last invoice comes from the loaded lines when present. */
-export function suppliersFromServer(rows: ServerSupplierRow[], lines: ProcurementLine[]): SupplierAgg[] {
+/** Every currency of a supplier roll-up: the ILS `amount` plus `other`, never added together (the totals row). */
+export function supplierAggTotals(rows: SupplierAgg[]): CurrencyTotals {
+  const flat = rows.flatMap((row) => [...(row.amount === null ? [] : [{ currency: "ILS", amount: row.amount }]), ...row.other]);
+  return totalsByCurrency(flat, (row) => row.amount, (row) => row.currency);
+}
+
+/**
+ * From the server roll-up (whole range, every match); the last invoice comes from the loaded lines when present.
+ * The roll-up has one row per supplier AND currency, so an invoice with an ILS and a USD line sits in two rows. When
+ * the loaded lines are the complete set (`linesComplete`), invoices are counted from them (distinct number + supplier
+ * + year, the same rule as the ledger's figure). Otherwise the per-currency counts are summed, an upper bound.
+ */
+export function suppliersFromServer(rows: ServerSupplierRow[], lines: ProcurementLine[], options: { linesComplete?: boolean } = {}): SupplierAgg[] {
   const lastByCode = new Map<string, string>();
+  const linesByCode = new Map<string, ProcurementLine[]>();
   for (const line of lines) {
     const key = text(line.supplier_code);
     if (line.invoice_at && (!lastByCode.has(key) || line.invoice_at > (lastByCode.get(key) ?? ""))) lastByCode.set(key, line.invoice_at);
+    linesByCode.set(key, [...(linesByCode.get(key) ?? []), line]);
   }
   const map = new Map<string, ServerSupplierRow[]>();
   for (const row of rows) {
@@ -326,8 +341,9 @@ export function suppliersFromServer(rows: ServerSupplierRow[], lines: Procuremen
       supplier_name: group[0].supplier_name ?? text(group[0].supplier_code),
       role: group[0].supplier_role ?? null,
       origin: group[0].origin_region ?? null,
-      // An invoice in two currencies would count twice; BINA invoices carry one currency.
-      invoices: group.reduce((sum, row) => sum + (row.invoice_count ?? 0), 0),
+      invoices: options.linesComplete && linesByCode.has(text(group[0].supplier_code))
+        ? invoiceCount(linesByCode.get(text(group[0].supplier_code)) ?? [])
+        : group.reduce((sum, row) => sum + (row.invoice_count ?? 0), 0),
       lines: group.reduce((sum, row) => sum + (row.line_count ?? 0), 0),
       amount: ils ? ils.amount : null,
       other: totals.filter((total) => total.currency !== "ILS"),

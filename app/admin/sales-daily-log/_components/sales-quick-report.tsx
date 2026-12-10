@@ -232,14 +232,15 @@ export function SalesQuickReport({ open, onOpenChange, onSaved }: { open: boolea
             value={form.event_type}
             onChange={(event_type) => patch({ event_type })}
           />
-          <div className="grid gap-3 sm:grid-cols-2">
+          {/* "מתי" gets the wider column so the Hebrew date ("10 בדצמבר 2026") stays on one line next to the time. */}
+          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
             <Field label="איש מכירות" htmlFor="qr-salesperson">
               <Input id="qr-salesperson" value={form.salesperson} onChange={(event) => patch({ salesperson: event.target.value })} placeholder="שם איש המכירות" />
             </Field>
             <Field label="מתי">
               <div className="flex gap-2">
-                <div className="min-w-0 flex-1 rounded-md border border-input bg-card"><DatePicker value={day} onChange={setDay} allowFuture={false} label="תאריך הפעילות" clearable={false} /></div>
-                <Input aria-label="שעה" type="time" dir="ltr" value={time} onChange={(event) => setTime(event.target.value)} className="w-24 num" />
+                <DatePicker value={day} onChange={setDay} allowFuture={false} label="תאריך הפעילות" clearable={false} className="flex-1 rounded-md [&_button]:rounded-md [&_span]:whitespace-nowrap" />
+                <Input aria-label="שעה" type="time" dir="ltr" value={time} onChange={(event) => setTime(event.target.value)} className="w-[88px] shrink-0 num" />
               </div>
             </Field>
             <Field label="לקוח" htmlFor="qr-customer">

@@ -148,8 +148,11 @@ export function due(value: DateInput, now: Date = new Date()): DueResult {
   if (days === null) return { text: DASH, tone: "neutral", days: null };
   if (days < 0) return { text: `באיחור ${-days} ימ׳`, tone: "late", days };
   if (days === 0) return { text: "היום", tone: "due", days };
-  if (days < 7) return { text: weekdayDate(value), tone: "neutral", days };
-  return { text: date(value), tone: "neutral", days };
+  // One format per column: "ה׳ 11.12" in the current year; the year only when it differs ("ה׳ 4.1.2027").
+  const year = date(value).split(".")[2];
+  const thisYear = date(now).split(".")[2];
+  if (year && year !== thisYear) return { text: `${weekdayDate(value).split(" ")[0]} ${date(value)}`, tone: "neutral", days };
+  return { text: weekdayDate(value), tone: "neutral", days };
 }
 
 /** IDs without grouping ("91018"). Render inside <bdi dir="ltr">, never mono. */
@@ -157,6 +160,14 @@ export function id(value: unknown) {
   if (value === null || value === undefined || value === "") return DASH;
   const n = toNumber(value);
   return n === null ? String(value) : String(Math.trunc(n));
+}
+
+/**
+ * A count with its noun, singular for 1: countNoun(1, "שורה אחת", "שורות") → "שורה אחת";
+ * countNoun(12, "שורה אחת", "שורות") → "12 שורות". Never "1 שורות".
+ */
+export function countNoun(value: number, one: string, many: string) {
+  return value === 1 ? one : `${int(value)} ${many}`;
 }
 
 /** BINA status without the numeric prefix: "17 . נשלח" → "נשלח". */
@@ -181,6 +192,20 @@ export function freshness(value: DateInput, now: Date = new Date()): FreshnessRe
   const text = minutes < 1 ? `עודכן עכשיו (${clock})` : minutes < 24 * 60 ? `עודכן ${ago} (${clock})` : `עודכן ${ago} (${date(at)})`;
   const tone: DisplayTone = minutes >= 360 ? "late" : minutes >= 120 ? "due" : "neutral";
   return { text, tone, minutes };
+}
+
+const CURRENCY_LABELS: Record<string, string> = { ILS: "ש״ח", NIS: "ש״ח", USD: "דולר", EUR: "אירו", GBP: "ליש״ט" };
+
+/** Hebrew currency name for a code column ("ILS" → "ש״ח", "USD" → "דולר"). Never a raw English code on screen. */
+export function currencyLabel(value: unknown) {
+  if (value === null || value === undefined || value === "") return DASH;
+  const code = String(value).trim().toUpperCase();
+  return CURRENCY_LABELS[code] ?? String(value);
+}
+
+/** Is this a known ISO currency code (so a row's own currency can format its money cells)? */
+export function isCurrencyCode(value: unknown): value is string {
+  return typeof value === "string" && Object.prototype.hasOwnProperty.call(CURRENCY_LABELS, value.trim().toUpperCase());
 }
 
 /** Badge counts: "9+" above nine. Render inside <bdi>. */

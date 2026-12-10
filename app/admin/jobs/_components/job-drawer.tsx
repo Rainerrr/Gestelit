@@ -83,27 +83,29 @@ const toSessionRow = (session: ActiveSession | CompletedSession, active: boolean
   active,
 });
 
+// Fits the 480px drawer (≈437px inside): start | station | worker | duration. The row itself opens the shift, and a
+// force-closed shift is a muted dot on its duration (legend under the table), so the duration never leaves the canvas.
 const sessionColumns: DataColumn<SessionRow>[] = [
   {
     key: "start",
     header: "התחלה",
-    width: 104,
+    width: 96,
     cell: (row) => <span className="num" title={dateTime(row.startedAt)}>{relative(row.startedAt)}</span>,
   },
-  { key: "station", header: "תחנה", cell: (row) => row.station },
-  { key: "worker", header: "עובד", cell: (row) => row.worker, hideBelow: "lg" },
+  { key: "station", header: "תחנה", minWidth: 96, cell: (row) => row.station },
+  { key: "worker", header: "עובד", minWidth: 96, cell: (row) => row.worker, hideBelow: "lg" },
   {
     key: "minutes",
     header: "משך (ש:ד)",
-    width: 76,
+    width: 88,
     numeric: true,
-    cell: (row) => (row.active ? <StatusMark tone="neutral" text="פעילה" /> : <Duration minutes={row.minutes} />),
-  },
-  {
-    key: "mark",
-    header: "",
-    width: 96,
-    cell: (row) => <StatusMark tone="muted" text={row.forced ? "נסגרה אוטומטית" : null} />,
+    cell: (row) => (row.active ? <StatusMark tone="neutral" text="פעילה" /> : row.forced ? (
+      <span className="inline-flex items-center gap-1.5" title="נסגרה אוטומטית: המשך נמדד עד הסגירה האוטומטית">
+        <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-ink-3" />
+        <span className="sr-only">נסגרה אוטומטית, </span>
+        <Duration minutes={row.minutes} />
+      </span>
+    ) : <Duration minutes={row.minutes} />),
   },
 ];
 
@@ -217,15 +219,11 @@ export function JobDrawer({ row, open, onClose, onChanged }: {
         ? `${int(row.openMalfunctions)} תקלות פתוחות`
         : null;
 
-  const headline = (
-    <span className="flex flex-wrap items-baseline gap-x-2">
-      <bdi dir="ltr">{row.number}</bdi>
-      {row.customer ? <span>· {row.customer}</span> : null}
-      {dueResult && dueResult.tone !== "neutral" ? (
-        <span className={dueResult.tone === "late" ? "text-late" : "text-due"}>· {dueResult.text}</span>
-      ) : null}
-    </span>
-  );
+  // Identity once: the drawer title carries "91018 · לקוח"; the headline is only the decision word (late / due).
+  const drawerTitle = `${row.number}${row.customer ? ` · ${row.customer}` : ""}`;
+  const headline = dueResult && dueResult.tone !== "neutral" ? (
+    <span className={dueResult.tone === "late" ? "text-late" : "text-due"}>{dueResult.text}</span>
+  ) : undefined;
 
   const facts = [
     { label: "מוצר", value: row.product },
@@ -234,7 +232,11 @@ export function JobDrawer({ row, open, onClose, onChanged }: {
       label: "תקינות / יעד",
       value: row.planned ? <span className="num"><bdi dir="ltr">{int(row.good)} / {int(row.planned)}</bdi></span> : <Dash reason="לא הוגדר יעד" />,
     },
-    { label: "פסולים", value: row.scrap ? <bdi dir="ltr" className="num">{int(row.scrap)}</bdi> : null },
+    // The board counts good and scrap at the final station; the route timeline below lists every station's own scrap.
+    {
+      label: "פסולים בתחנה הסופית",
+      value: row.scrap ? <span title="תקינות ופסולים נספרים בתחנה הסופית של כל מוצר. הפסולים בכל תחנה מופיעים במסלול שלמטה."><bdi dir="ltr" className="num">{int(row.scrap)}</bdi></span> : null,
+    },
     {
       label: "סטטוס BINA",
       value: bina.state === "loaded"
@@ -297,18 +299,19 @@ export function JobDrawer({ row, open, onClose, onChanged }: {
       <DetailDrawer
         open={open}
         onClose={onClose}
-        title={`עבודה ${row.number}`}
+        title={drawerTitle}
         headline={headline}
         warning={warning}
         facts={facts}
         actions={
           <>
+            {/* One primary (DetailDrawer anatomy): the last shift when there is one, else the floor message. */}
             {lastSession ? (
-              <Button asChild variant="outline" size="sm">
+              <Button asChild size="sm">
                 <Link href={`/admin/session/${lastSession.id}`}>פתיחת משמרת אחרונה</Link>
               </Button>
             ) : null}
-            <Button asChild variant="outline" size="sm">
+            <Button asChild variant={lastSession ? "outline" : "default"} size="sm">
               <Link href={messageHref} scroll={false}>הודעה לרצפה</Link>
             </Button>
             {late ? (
@@ -380,6 +383,12 @@ export function JobDrawer({ row, open, onClose, onChanged }: {
               </div>
             )}
           />
+          {sessions?.some((session) => session.forced) ? (
+            <p className="hidden items-center gap-1.5 text-[12px] text-ink-3 md:flex">
+              <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-ink-3" />
+              נסגרה אוטומטית: המשך נמדד עד הסגירה האוטומטית.
+            </p>
+          ) : null}
         </section>
 
         <DeliveriesSection bina={bina} />

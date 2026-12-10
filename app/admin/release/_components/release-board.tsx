@@ -25,7 +25,7 @@ import { binaStatus, date, int, time } from "@/lib/format/display";
 import { xlsxFilename } from "@/lib/export/xlsx-filename";
 import type { XlsxSheet } from "@/lib/export/xlsx";
 import { fetchBinaWorkOrderDetailApi, fetchBinaWorkOrdersApi } from "@/lib/api/bina";
-import { BINA_OPERATIONAL_START } from "@/lib/bina/operational-scope";
+import { BINA_OPERATIONAL_START_LABEL } from "@/lib/bina/operational-scope";
 import {
   blockerWord,
   compareRelease,
@@ -45,7 +45,8 @@ import { ReleaseSheet } from "./release-sheet";
 
 /**
  * שחרור מ-BINA (admin spec §5.6): release PKAs to the floor (P1, P3, K3). Moved out of the "BINA data" screen.
- * PageHeader → underline tabs (?view=waiting|all|released) → FigureStrip (filters, ?f=) → search (?q=) → DataTable
+ * PageHeader → underline tabs (?tab=waiting|all|released; the old ?view= is still read) → one row of FigureStrip
+ * (filters ready · missing setup · due this week, ?f=) + search (?q=) → compact DataTable
  * with selection; the SelectionBar releases several PKAs in one pass through the release sheet.
  * ?binaId=&preset= (from מסלולים › "בניית מסלול חדש") opens the sheet for that PKA with that template.
  */
@@ -78,7 +79,8 @@ export function ReleaseBoard() {
   const searchParams = useSearchParams();
   const freshness = useBinaFreshness(hasAccess);
 
-  const viewParam = searchParams.get("view");
+  // ?tab= is the PageTabs contract (§1.7, R13); ?view= is the earlier name and is still accepted for old links.
+  const viewParam = searchParams.get("tab") ?? searchParams.get("view");
   const view: ReleaseView = isReleaseView(viewParam) ? viewParam : "waiting";
   const figureParam = searchParams.get("f");
   const figure: ReleaseFigure | null = isReleaseFigure(figureParam) ? figureParam : null;
@@ -107,6 +109,13 @@ export function ReleaseBoard() {
     const query = next.toString();
     router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
   }, [pathname, router, searchParams]);
+
+  // An old ?view= link becomes ?tab=, so the underline tab and the rows agree.
+  const legacyView = searchParams.get("view");
+  useEffect(() => {
+    if (legacyView === null || searchParams.get("tab") !== null) return;
+    setParams({ view: null, tab: isReleaseView(legacyView) && legacyView !== "waiting" ? legacyView : null });
+  }, [legacyView, searchParams, setParams]);
 
   useEffect(() => {
     if (searchText === q) return;
@@ -187,13 +196,14 @@ export function ReleaseBoard() {
   const figureHref = (key: ReleaseFigure | null) => {
     const next = new URLSearchParams(searchParams.toString());
     next.delete("view");
+    next.delete("tab");
     if (key && key !== figure) next.set("f", key);
     else next.delete("f");
     const query = next.toString();
     return query ? `${pathname}?${query}` : pathname;
   };
+  // The waiting count is the tab's own count, so the band holds only figures that filter the waiting list.
   const figures: FigureItem[] = [
-    { key: "waiting", label: RELEASE_FIGURE_LABELS.waiting, value: int(counts.waiting), href: figureHref(null), active: view === "waiting" && !figure, title: "פק״עות פתוחות ב-BINA שעוד לא שוחררו לרצפה" },
     ...RELEASE_FIGURES.map((key): FigureItem => ({
       key,
       label: RELEASE_FIGURE_LABELS[key],
@@ -212,7 +222,7 @@ export function ReleaseBoard() {
   /* ---------- Table ---------- */
   const columns: DataColumn<ReleaseRow>[] = [
     { key: "number", header: "פק״ע", width: 76, cell: (row) => <IdCell value={row.work_order_id} /> },
-    { key: "customer", header: "לקוח", width: 150, cell: (row) => <span title={row.customer_name ?? undefined}>{row.customer_name ?? <Dash />}</span> },
+    { key: "customer", header: "לקוח", width: 136, cell: (row) => <span title={row.customer_name ?? undefined}>{row.customer_name ?? <Dash />}</span> },
     { key: "title", header: "מוצר", cell: (row) => <span title={row.title ?? undefined} className="text-muted-foreground">{row.title ?? "—"}</span> },
     { key: "qty", header: "כמות", width: 84, numeric: true, cell: (row) => <Num value={row.bina_quantity} reason="לא סונכרן מ-BINA" /> },
     { key: "status", header: "סטטוס BINA", width: 120, hideBelow: "xl", cell: (row) => <span className="text-muted-foreground">{binaStatus(row.status_text) || ""}</span> },
@@ -231,7 +241,7 @@ export function ReleaseBoard() {
       : {
         key: "blockers",
         header: "חסמים",
-        width: 150,
+        width: 136,
         cell: (row) => (row.released
           ? <StatusMark tone="muted" text="שוחררה" />
           : row.blockers.length ? <StatusMark tone="due" text={row.blockers.map(blockerWord).join(" · ")} title={row.blockers.join("\n")} /> : null),
@@ -239,10 +249,11 @@ export function ReleaseBoard() {
     {
       key: "action",
       header: "",
-      width: 88,
+      width: 72,
       noExport: true,
+      // A light text action that fits a 36px compact row (H4: one visible text action).
       cell: (row) => (row.released ? null : (
-        <Button variant="outline" size="sm" onClick={() => openSheet([row])}>שחרור</Button>
+        <Button variant="ghost" size="sm" className="h-6 px-2 text-primary hover:text-primary" onClick={() => openSheet([row])}>שחרור</Button>
       )),
     },
   ];
@@ -275,7 +286,7 @@ export function ReleaseBoard() {
   }];
   const exportDetails = {
     title: "שחרור מ-BINA",
-    range: `מ-${date(BINA_OPERATIONAL_START)}`,
+    range: `מ-${BINA_OPERATIONAL_START_LABEL}`,
     filters: {
       "תצוגה": view === "released" ? "שוחררו" : view === "all" ? "כל הפק״עות הפתוחות" : "ממתינות",
       ...(figure && view !== "released" ? { "סינון": RELEASE_FIGURE_LABELS[figure] } : {}),
@@ -291,7 +302,8 @@ export function ReleaseBoard() {
   const binaTime = freshness ? `BINA ${time(freshness)}` : null;
   const context = (
     <span className="inline-flex flex-wrap items-center gap-x-2">
-      <span className="num">מ-{date(BINA_OPERATIONAL_START)}</span>
+      {/* One label for screen, tooltip and Excel (spec §5.6 P1b). The year itself is open client question Q5. */}
+      <span title={`פק״עות פתוחות ב-BINA מ-${BINA_OPERATIONAL_START_LABEL}`}>מ-{BINA_OPERATIONAL_START_LABEL}</span>
       <span className="num">· {waiting.rows ? `${int(counts.waiting)} ממתינות` : "טוען…"}</span>
       {binaTime ? <span className="num">· {binaTime}</span> : null}
       {counts.ready > 0 ? (
@@ -314,7 +326,7 @@ export function ReleaseBoard() {
   ) : view === "released" ? (
     <EmptyLine text="עוד לא שוחררו פק״עות פתוחות מ-BINA." />
   ) : (
-    <EmptyLine text={`אין פק״עות שממתינות לשחרור. כל הפק״עות הפתוחות מ-${date(BINA_OPERATIONAL_START)} כבר ברצפה.`} action={<Link href="/admin/jobs" className="text-primary underline-offset-2 hover:underline">לעבודות</Link>} />
+    <EmptyLine text={`אין פק״עות שממתינות לשחרור. כל הפק״עות הפתוחות מ-${BINA_OPERATIONAL_START_LABEL} כבר ברצפה.`} action={<Link href="/admin/jobs" className="text-primary underline-offset-2 hover:underline">לעבודות</Link>} />
   );
 
   return (
@@ -324,14 +336,14 @@ export function ReleaseBoard() {
         context={context}
         exportSlot={
           <ExportButton<ReleaseRow>
-            filename={xlsxFilename("שחרור מ-BINA", { search: q, from: BINA_OPERATIONAL_START, to: new Date() }).replace(/\.xlsx$/, "")}
+            filename={xlsxFilename("שחרור מ-BINA", { search: q, to: new Date() }).replace(/\.xlsx$/, "")}
             sheets={exportRows(shown)}
             details={exportDetails}
             disabled={!shown.length}
           />
         }
         tabs={{
-          param: "view",
+          param: "tab",
           tabs: [
             { id: "waiting", label: "ממתינות", count: waiting.rows ? counts.waiting : null },
             { id: "all", label: "כל הפק״עות", count: all.rows ? all.rows.length : null },
@@ -347,9 +359,11 @@ export function ReleaseBoard() {
         }}
       />
 
-      {view !== "released" ? <FigureStrip items={figures} loading={!waiting.rows} variant="grid" ariaLabel="פק״עות לשחרור" /> : null}
+      {/* Figures and search share one row from lg, so the first data row clears the laptop floor (R11, ≤310 with tabs). */}
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+      {view !== "released" ? <FigureStrip items={figures} loading={!waiting.rows} variant="grid" ariaLabel="פק״עות לשחרור" className="lg:min-w-0 lg:max-w-[540px] lg:flex-1" /> : null}
 
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
         <div className="relative w-full sm:w-64">
           <Search className="pointer-events-none absolute start-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-3" aria-hidden />
           <Input
@@ -358,7 +372,7 @@ export function ReleaseBoard() {
             onChange={(event) => setSearchText(event.target.value)}
             placeholder="חיפוש פק״ע, לקוח או מוצר"
             aria-label="חיפוש פק״עות"
-            className={cn("h-9 ps-8", tokens.input)}
+            className={cn("h-9 ps-8 lg:h-8", tokens.input)}
           />
           {searchText ? (
             <button type="button" aria-label="ניקוי החיפוש" onClick={() => { setSearchText(""); setParams({ q: null }); }} className={cn("absolute end-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded hover:bg-sunken", tokens.focusRing)}>
@@ -369,8 +383,9 @@ export function ReleaseBoard() {
         <ActiveFilterChips chips={chips} onClearAll={() => { setSearchText(""); setParams({ q: null, f: null }); }} />
         <span className="ms-auto hidden items-center gap-2 lg:inline-flex">
           <span className={kit.meta}><bdi dir="ltr" className="num">{int(shown.length)}</bdi> שורות</span>
-          <AskChip label="מה חוסם?" prompt="מה חוסם את הפק״עות שחסרה להן הגדרה? טבלה עם פק״ע, לקוח, החסם ומה צריך לתקן ב-BINA." requires="get_material_blockers" />
+          {counts.blocked > 0 ? <AskChip label="מה חוסם?" prompt="מה חוסם את הפק״עות שחסרה להן הגדרה? טבלה עם פק״ע, לקוח, החסם ומה צריך לתקן ב-BINA." requires="get_material_blockers" /> : null}
         </span>
+      </div>
       </div>
 
       {capped ? <p className={kit.meta}>מוצגות {int(CAP)} הפק״עות הראשונות מתוך {int(current.total)}. חפשו לפי מספר או לקוח כדי למצוא פק״ע אחרת.</p> : null}
@@ -379,7 +394,7 @@ export function ReleaseBoard() {
         columns={columns}
         rows={shown}
         rowKey={(row) => row.bina_id}
-        density="comfortable"
+        density="compact"
         loading={current.loading && !current.rows}
         error={current.error}
         onRetry={() => setReloadKey((key) => key + 1)}

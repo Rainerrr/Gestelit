@@ -1,6 +1,6 @@
 import type { XlsxCellValue, XlsxColumn, XlsxDetails, XlsxSheet } from "@/lib/export/xlsx";
 import type { DataColumn } from "@/components/kit/data/data-table";
-import { AGING_KEYS, AGING_LABEL, agingOf, daysLate, isValidDates, openAmount, toNumber, type CustomerAging, type FinanceDoc } from "./finance-model";
+import { AGING_KEYS, AGING_LABEL, STATUS_LABEL, agingOf, daysLate, inMoney, isValidDates, openAmount, toNumber, type CustomerAging, type FinanceDoc, type FinanceFilters } from "./finance-model";
 
 /**
  * Workbook for חשבוניות פתוחות (spec §3.7): פירוט (the filtered documents) → סיכום לפי לקוח (the aging table)
@@ -45,7 +45,9 @@ const docRecord = (doc: FinanceDoc, now: number): Record<string, XlsxCellValue> 
     days_late: daysLate(doc, now),
     aging: bucket ? AGING_LABEL[bucket] : null,
     total: toNumber(doc.total_amount),
-    open: openAmount(doc),
+    // Only money the screen counts (dated, in ₪) gets a value, so the SUBTOTAL equals the on-screen total; the reason
+    // for a blank stays in "הערה". Paid documents keep their 0.
+    open: inMoney(doc) || openAmount(doc) === 0 ? openAmount(doc) : null,
     pka: doc.related_work_order_id ?? null,
     delivery: doc.related_delivery_no ?? null,
     salesperson: doc.salesperson ?? null,
@@ -98,6 +100,18 @@ export function customerSheet(rows: CustomerAging[]): XlsxSheet {
       docs: row.docCount,
     })),
   };
+}
+
+/**
+ * The words the active filters add to the workbook name (§3.7), so a filtered export never shares the unfiltered
+ * file's name: "באיחור", "גיל חוב 31–60", then the customer or the search ("חשבוניות פתוחות באיחור 10.12.2026").
+ */
+export function exportFilterWords(filters: Pick<FinanceFilters, "status" | "aging" | "q">, customerName: string | null = null) {
+  return [
+    filters.status ? STATUS_LABEL[filters.status] : null,
+    filters.aging ? `גיל חוב ${AGING_LABEL[filters.aging]}` : null,
+    customerName ?? (filters.q || null),
+  ].filter(Boolean).join(" ") || null;
 }
 
 export function financeDetails(options: {

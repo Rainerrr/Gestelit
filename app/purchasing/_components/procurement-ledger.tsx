@@ -14,8 +14,9 @@ import { ExportButton } from "@/components/kit/data/export-button";
 import { EmptyLine, Footnote, RefreshingHint } from "@/components/kit/data/states";
 import { DetailDrawer } from "@/components/kit/data/detail-drawer";
 import { AskChip } from "@/components/ai/ask-chip";
+import { nudgeForScreen } from "@/lib/ai/nudges";
 import { useUrlFilters } from "@/lib/sales/url-state";
-import { date, int, money, moneyShort, time } from "@/lib/format/display";
+import { date, int, money, money2, moneyShort, time } from "@/lib/format/display";
 import { xlsxFilename } from "@/lib/export/xlsx-filename";
 import { procurementCaveats, procurementWorkbookSpec } from "@/lib/procurement/export";
 import { SUPPLIER_ROLES, type SupplierRole } from "@/lib/procurement/supplier-roles";
@@ -37,6 +38,7 @@ import {
   quarterPivot,
   quartersInRange,
   single,
+  supplierAggTotals,
   supplierOnlyCount,
   suppliersFromLines,
   suppliersFromServer,
@@ -54,8 +56,8 @@ import {
 import { useJson } from "./use-json";
 import { usePurchasingTabs } from "./purchasing-tabs";
 import { registerPurchasingBadges } from "./nav-badges";
-import { PeriodPicker, SearchBox, SearchInSelect, Toolbar, ToolbarSelect } from "./toolbar";
-import { CurrencyTotalsText, LineMobileRow, itemColumns, lineColumns, quarterColumns, supplierColumns } from "./ledger-tables";
+import { FilterPopover, PeriodPicker, SearchBox, SearchInSelect, Toolbar, ToolbarSelect } from "./toolbar";
+import { CurrencyTotalsText, LineMobileRow, idColumnWidth, itemColumns, lineColumns, quarterColumns, supplierColumns } from "./ledger-tables";
 import { useSupplierRoles } from "./supplier-role";
 import { ProcurementDataCheckPanel } from "./procurement-data-check";
 
@@ -104,11 +106,14 @@ function sortBy<R>(rows: R[], sort: SortState | null, accessors: Record<string, 
   });
 }
 
-/** "סה״כ" cell for a money column: exact in one currency, otherwise every currency on its own. */
+/**
+ * "סה״כ" cell for a money column, to the agora ("68,127.50 ₪") so it reconciles with the lines, the Excel SUBTOTAL
+ * and BINA; several currencies stack one per line (never added, never a wrapped "• 2,690 $").
+ */
 function totalNode(totals: ReturnType<typeof totalsByCurrency>): ReactNode {
   if (!totals.length) return "—";
-  if (totals.length === 1 && isKnownCurrency(totals[0].currency)) return money(totals[0].amount, totals[0].currency);
-  return <CurrencyTotalsText totals={totals} />;
+  if (totals.length === 1 && isKnownCurrency(totals[0].currency)) return money2(totals[0].amount, totals[0].currency);
+  return <CurrencyTotalsText totals={totals} layout="stack" precision="line" />;
 }
 
 export function ProcurementLedger() {
@@ -188,8 +193,16 @@ export function ProcurementLedger() {
   const others = figures?.totals.filter((total) => total.currency !== "ILS") ?? [];
   const figureItems: FigureItem[] = figures ? [
     {
-      key: "total", label: "סה״כ (₪)", value: ils ? money(ils.amount) : "—", title: ils ? money(ils.amount) : undefined,
-      sub: others.length ? <CurrencyTotalsText totals={others} /> : undefined,
+      // Other currencies sit on the value line (a sub line would make the strip 76px, past the 1093×700 budget).
+      key: "total", label: others.length ? "סה״כ (לפי מטבע)" : "סה״כ (₪)",
+      value: others.length ? (
+        <>
+          {ils ? money(ils.amount) : "—"}
+          <span className="ms-1.5 text-[12px] font-normal text-muted-foreground"><CurrencyTotalsText totals={others} /></span>
+        </>
+      ) : ils ? money(ils.amount) : "—",
+      // Whole shekels on the strip; the exact amount (as in the Excel SUBTOTAL) in the tooltip.
+      title: figures.totals.map((total) => (isKnownCurrency(total.currency) ? money2(total.amount, total.currency) : `${money2(total.amount).replace(/\s*₪$/, "")} (ללא מטבע)`)).join(" · ") || undefined,
     },
     { key: "invoices", label: "חשבוניות", value: figures.invoices === null ? "—" : int(figures.invoices) },
     { key: "suppliers", label: "ספקים", value: int(figures.suppliers), href: filters.hrefFor({ group: "supplier", sort: null }), active: group === "supplier" },
@@ -248,11 +261,24 @@ export function ProcurementLedger() {
   /* ---------- Labels, context, export ---------- */
   const rangeText = `${date(range.from)}–${date(range.to)}`;
   const supplierName = supplier ? report?.suppliers.find((row) => row.supplier_code === supplier)?.supplier_name ?? String(supplier) : null;
-  const latest = report?.latestSync ?? null;
+  // The API renames the RPC's latestSync to latestRecordTimestamp; the paper screen shows the same value.
+  const latest = report?.latestSync ?? report?.latestRecordTimestamp ?? null;
+  // §4.4 nudge, on the context line (a line of its own would push the first row past the 1093×700 budget).
+  const nudge = user?.portal_role && figures && !loading
+    ? nudgeForScreen("purchasing", { role: user.portal_role, counts: { missingUnit: figures.noUnit } })
+    : null;
   const context = (
-    <span className="num">
-      חשבוניות ספק · {rangeText}
-      {latest ? ` · BINA ${date(latest) === date(new Date()) ? time(latest) : date(latest)}` : ""}
+    <span className="inline-flex flex-wrap items-baseline gap-x-1">
+      <span className="num">
+        חשבוניות ספק · {rangeText}
+        {latest ? <span title={`עדכון אחרון מ-BINA: ${date(latest)} ${time(latest)}`}>{` · BINA ${date(latest) === date(new Date()) ? time(latest) : date(latest)}`}</span> : null}
+      </span>
+      {nudge ? (
+        <>
+          <span aria-hidden>·</span>
+          <AskChip variant="nudge" label={nudge.text} prompt={nudge.prompt} requires={nudge.requires} className="min-h-0" />
+        </>
+      ) : null}
     </span>
   );
 
@@ -306,6 +332,9 @@ export function ProcurementLedger() {
     ...(flag ? [{ key: "flag", label: QUALITY_FLAG_LABELS[flag], onRemove: () => filters.set({ flag: null }) }] : []),
   ];
 
+  const typeOptions = TYPE_VALUES.map((value) => ({ value, label: SUPPLIER_TYPE_LABELS[value] }));
+  const handleType = (value: SupplierTypeFilter | "") => filters.set({ type: (value || null) as SupplierRole | "unassigned" | null });
+
   const supplierOptions = useMemo(() => {
     const map = new Map<number, string>();
     for (const row of report?.suppliers ?? []) if (row.supplier_code != null) map.set(row.supplier_code, row.supplier_name ?? String(row.supplier_code));
@@ -335,7 +364,7 @@ export function ProcurementLedger() {
     const unit = single(lines, (line) => line.unit);
     const amountTotals = totalsByCurrency(lines, (line) => line.line_amount, (line) => line.currency);
     const qtyTotal = unit ? lines.reduce((sum, line) => sum + (line.quantity ?? 0), 0) : null;
-    const columns = lineColumns({ unit, currency: single(lines, (line) => line.currency), totalAmount: totalNode(amountTotals), totalQty: qtyTotal === null ? "—" : int(qtyTotal) });
+    const columns = lineColumns({ unit, currency: single(lines, (line) => line.currency), totalAmount: totalNode(amountTotals), totalQty: qtyTotal === null ? "—" : int(qtyTotal), codeWidth: idColumnWidth(lines.map((line) => line.item_code)) });
     table = (
       <DataTable<MatchedLine>
         {...common}
@@ -344,13 +373,13 @@ export function ProcurementLedger() {
         rows={sortedLines.slice(0, pages * PAGE)}
         rowKey={(line) => line.key}
         mobileRow={(line) => <LineMobileRow line={line} />}
-        totals={{ label: `סה״כ (${int(lines.length)} שורות)` }}
+        totals={{ label: <span title={`סה״כ ${int(lines.length)} שורות`}>סה״כ · <span className="num">{int(lines.length)}</span></span> }}
         paging={paging(lines.length)}
         screenContext={{ kind: "purchase_lines", params: { from: range.from, to: range.to, q, field, supplier, type, flag }, rowCount: lines.length }}
       />
     );
   } else if (group === "supplier") {
-    const totals = totalsByCurrency(supplierRows, (row) => row.amount, () => "ILS");
+    const totals = supplierAggTotals(supplierRows);
     const columns = supplierColumns({
       store: roles,
       maxAmount: Math.max(0, ...supplierRows.map((row) => row.amount ?? 0)),
@@ -382,6 +411,7 @@ export function ProcurementLedger() {
       maxAmount: Math.max(0, ...itemRows.map((row) => row.amount ?? 0)),
       totalAmount: totalNode(totalsByCurrency(itemRows, (row) => row.amount, (row) => row.currency)),
       currency,
+      codeWidth: idColumnWidth(itemRows.map((row) => row.item_code)),
     });
     table = (
       <DataTable<ItemAgg>
@@ -485,7 +515,7 @@ export function ProcurementLedger() {
           placeholder={field === "invoice" ? "מספר חשבונית" : field === "supplier" ? "שם ספק" : "פריט, למשל למינציה"}
           label="חיפוש ברכש"
           autoFocus
-          className="w-full sm:w-[300px]"
+          className="w-full sm:w-[220px] xl:w-[300px]"
           prefix={<SearchInSelect value={field} options={SEARCH_FIELDS.map((value) => ({ value, label: SEARCH_FIELD_LABELS[value] }))} onChange={(value) => filters.set({ in: value })} />}
         />
         <PeriodPicker<PortalPeriod>
@@ -496,9 +526,16 @@ export function ProcurementLedger() {
           to={period === "custom" ? range.to : null}
           onChange={(change) => filters.set({ period: change.period, from: change.period === "custom" ? change.from ?? null : null, to: change.period === "custom" ? change.to ?? null : null })}
         />
-        <ToolbarSelect label="ספק" placeholder="כל הספקים" value={supplier ? String(supplier) : ""} options={supplierOptions} onChange={(value) => filters.set({ supplier: value ? Number(value) : null })} className="w-[150px] lg:w-[170px]" />
-        <ToolbarSelect<SupplierTypeFilter> label="סוג ספק" placeholder="כל הסוגים" value={type ?? ""} options={TYPE_VALUES.map((value) => ({ value, label: SUPPLIER_TYPE_LABELS[value] }))} onChange={(value) => filters.set({ type: (value || null) as SupplierRole | "unassigned" | null })} className="w-[130px]" />
-        {refreshing ? <RefreshingHint /> : null}
+        <ToolbarSelect label="ספק" placeholder="כל הספקים" value={supplier ? String(supplier) : ""} options={supplierOptions} onChange={(value) => filters.set({ supplier: value ? Number(value) : null })} className="w-[140px] xl:w-[170px]" />
+        {/* The supplier type: inline from xl; below it, inside "סינון (n)" so the row stays one 44px line at 1093 (§3.5). */}
+        <ToolbarSelect<SupplierTypeFilter> label="סוג ספק" placeholder="כל הסוגים" value={type ?? ""} options={typeOptions} onChange={handleType} className="w-[130px] max-xl:hidden" />
+        <FilterPopover count={type ? 1 : 0} className="xl:hidden">
+          <label className="block space-y-1">
+            <span className="block text-[12px] text-muted-foreground">סוג ספק</span>
+            <ToolbarSelect<SupplierTypeFilter> label="סוג ספק" placeholder="כל הסוגים" value={type ?? ""} options={typeOptions} onChange={handleType} className="w-full max-w-none" />
+          </label>
+        </FilterPopover>
+        {refreshing ? <RefreshingHint className="max-xl:hidden" /> : null}
         <GroupBySwitch<GroupBy> className="ms-auto" options={GROUPS.map((value) => ({ value, label: GROUP_LABELS[value] }))} value={group} onChange={(value) => filters.set({ group: value, sort: null })} />
       </Toolbar>
       <ActiveFilterChips chips={chips} onClearAll={() => filters.clear(["supplier", "type", "flag"])} />

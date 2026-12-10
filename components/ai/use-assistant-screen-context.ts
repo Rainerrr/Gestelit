@@ -36,7 +36,14 @@ export type ScreenContext = {
   table?: TableContext;
   selection?: ScreenSelection[];
   freshness?: string;
+  /**
+   * Deterministic lists the dock shows without a model call (e.g. היום "מה השתנה מאתמול": ≤5 linked lines), keyed
+   * by the registry chip's `digest`. Client-only: lib/ai/screen-context.ts does not send it to the server.
+   */
+  digests?: Record<string, ScreenDigest>;
 };
+
+export type ScreenDigest = { title: string; lines: Array<{ key?: string; text: string; href?: string; tone?: "late" | "due" }> };
 
 type Entry = { pathname: string; context: Partial<ScreenContext> & Record<string, unknown> };
 

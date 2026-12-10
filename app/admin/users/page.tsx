@@ -91,7 +91,8 @@ function UsersBoard() {
     return [...found].sort((a, b) => Number(b.is_active) - Number(a.is_active) || a.full_name.localeCompare(b.full_name, "he"));
   }, [users, role, q]);
 
-  const pendingCount = users.filter((u) => u.is_active && (u.invitation_pending || inviteState(u)?.text === STATUS_WORDS.users.inviteExpired.text)).length;
+  // Invites not taken up: an open or expired invitation, or an active account that never signed in.
+  const pendingCount = users.filter((u) => u.is_active && (u.invitation_pending || !u.last_login_at)).length;
   const activeCount = users.filter((u) => u.is_active).length;
 
   const editing: PortalUserRow | null = sheetParam === "new" ? blank : sheetParam ? users.find((u) => u.id === sheetParam) ?? null : null;
@@ -140,22 +141,23 @@ function UsersBoard() {
     {
       key: "name",
       header: "שם",
-      width: 180,
+      width: 160,
       exportValue: (u) => u.full_name,
+      // The whole row opens the edit sheet (rowHref): the name is plain text, so no button sits inside the row link.
       cell: (u) => (
-        <button type="button" onClick={() => url.set({ user: u.id })} className="flex min-w-0 max-w-full items-baseline gap-1.5 text-start hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <span className="flex min-w-0 max-w-full items-baseline gap-1.5">
           <span className={u.is_active ? "truncate font-medium" : "truncate text-muted-foreground"}>{u.full_name}</span>
           {u.id === viewer?.id ? <span className="shrink-0 text-[12px] text-muted-foreground">(את/ה)</span> : null}
-        </button>
+        </span>
       ),
     },
     { key: "email", header: "אימייל", exportValue: (u) => u.email, cell: (u) => <bdi dir="ltr" className="block truncate text-start">{u.email}</bdi> },
-    { key: "role", header: "הרשאה", width: 112, exportValue: (u) => roleLabels[u.portal_role] ?? u.portal_role, cell: (u) => roleLabels[u.portal_role] ?? u.portal_role },
+    { key: "role", header: "הרשאה", width: 96, exportValue: (u) => roleLabels[u.portal_role] ?? u.portal_role, cell: (u) => roleLabels[u.portal_role] ?? u.portal_role },
     { key: "scope", header: "היקף", width: 120, hideBelow: "lg", exportValue: (u) => ROLE_SCOPE(u), cell: (u) => <span className="text-muted-foreground">{ROLE_SCOPE(u)}</span> },
     {
       key: "login",
       header: "כניסה אחרונה",
-      width: 120,
+      width: 108,
       exportType: "datetime",
       exportValue: (u) => u.last_login_at ?? null,
       cell: (u) => (u.last_login_at ? <span className="num" title={date(u.last_login_at)}>{relative(u.last_login_at)}</span> : <Dash reason="לא התחבר עדיין" />),
@@ -163,7 +165,7 @@ function UsersBoard() {
     {
       key: "invite",
       header: "הזמנה ומצב",
-      width: 132,
+      width: 120,
       exportValue: (u) => inviteState(u)?.text ?? "",
       cell: (u) => {
         const state = inviteState(u);
@@ -173,7 +175,7 @@ function UsersBoard() {
     {
       key: "menu",
       header: <span className="sr-only">פעולות</span>,
-      width: 48,
+      width: 56, // the 32px ⋯ button plus cell padding; narrower clips it and shows a stray ellipsis
       noExport: true,
       cell: (u) => (
         <RowMenu
@@ -209,7 +211,7 @@ function UsersBoard() {
       <PageHeader
         title="משתמשים והרשאות"
         showTitleOnPhone
-        context={data.data ? <span className="num">{int(activeCount)} משתמשים פעילים{pendingCount ? ` · ${int(pendingCount)} הזמנות לא התקבלו` : ""}</span> : "טוען…"}
+        context={data.data ? <span className="num">{int(activeCount)} משתמשים{pendingCount ? ` · ${pendingCount === 1 ? "הזמנה אחת לא מומשה" : `${int(pendingCount)} הזמנות לא מומשו`}` : ""}</span> : "טוען…"}
         primary={<Button onClick={() => { setInvitation(null); setError(null); url.set({ user: "new" }); }}>הזמנת משתמש</Button>}
         exportSlot={
           <ExportButton
@@ -247,6 +249,7 @@ function UsersBoard() {
         columns={columns}
         rows={rows}
         rowKey={(u) => u.id}
+        rowHref={(u) => url.hrefWith({ user: u.id })}
         selectedKey={sheetParam && sheetParam !== "new" ? sheetParam : null}
         loading={data.loading}
         refreshing={data.refreshing}
@@ -254,7 +257,7 @@ function UsersBoard() {
         onRetry={data.retry}
         mobileRow={(u) => (
           <div className="flex items-start justify-between gap-2">
-            <button type="button" onClick={() => url.set({ user: u.id })} className="min-w-0 flex-1 text-start">
+            <div className="min-w-0 flex-1 text-start">
               <span className="flex items-baseline justify-between gap-3 text-[15px]">
                 <span className="truncate font-medium">{u.full_name}</span>
                 <span className="shrink-0 text-[13px] text-muted-foreground">{roleLabels[u.portal_role]}</span>
@@ -263,7 +266,7 @@ function UsersBoard() {
                 <bdi dir="ltr" className="truncate">{u.email}</bdi>
                 {inviteState(u) ? <StatusMark text={inviteState(u)?.text} tone={inviteState(u)?.tone} /> : null}
               </span>
-            </button>
+            </div>
           </div>
         )}
         empty={<EmptyLine text={q || role !== "all" ? "אין משתמשים שמתאימים לחיפוש." : "עדיין אין משתמשים בפורטל."} />}

@@ -174,7 +174,8 @@ export function UnassignedClientsTable({ page, pageNumber, onPage, loading, refr
           <PhoneAssign row={row} users={users} disabled={Boolean(busy)} onAssign={(item, user) => void run([{ clientRef: item.client_ref, expectedOwner: item.owner_id }], user)} />
         </div>
       )}
-      paging={{ mode: "pager", page: pageNumber, pageSize: ASSIGN_PAGE_SIZE, total: page?.total ?? 0, onPage }}
+      // One page needs no pager line ("מציג 1–2 מתוך 2"); a second page brings it back.
+      paging={(page?.total ?? 0) > ASSIGN_PAGE_SIZE || pageNumber > 1 ? { mode: "pager", page: pageNumber, pageSize: ASSIGN_PAGE_SIZE, total: page?.total ?? 0, onPage } : undefined}
       loading={loading}
       refreshing={refreshing || Boolean(busy)}
       error={error}

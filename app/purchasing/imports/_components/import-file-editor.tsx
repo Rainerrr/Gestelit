@@ -16,6 +16,9 @@ import { Dash, Money } from "@/components/kit/data/cells";
 import { EmptyLine, InlineError, SkeletonRows } from "@/components/kit/data/states";
 import { useToast } from "@/components/kit/feedback/toast";
 import { AskChip } from "@/components/ai/ask-chip";
+import { ExportButton } from "@/components/kit/data/export-button";
+import { xlsxFilename } from "@/lib/export/xlsx-filename";
+import type { XlsxSheet } from "@/lib/export/xlsx";
 import { cn } from "@/lib/utils";
 import { tokens } from "@/components/kit/tokens";
 import { date, money, pct } from "@/lib/format/display";
@@ -166,14 +169,18 @@ export function ImportFileEditor({ id }: { id: string }) {
   if (!isNew && file.error && !file.data) return <AppPage variant="reading"><InlineError text={file.error} onRetry={file.retry} /></AppPage>;
   if (!isNew && file.data && !file.data.files?.length) return <AppPage variant="reading"><EmptyLine text="התיק לא נמצא." action={<Link className="text-primary hover:underline" href="/purchasing/imports">לכל התיקים</Link>} /></AppPage>;
 
-  const ilsTotal = costLines.filter((line) => line.kind !== "deposit" && !line.is_refundable_deposit && line.stage === "estimated").reduce<number | null>((sum, line) => {
-    const value = lineToIls(line, input);
-    return sum === null || value === null ? null : sum + value;
-  }, 0);
-  const ilsFinal = costLines.filter((line) => line.kind !== "deposit" && !line.is_refundable_deposit && line.stage === "final").reduce<number | null>((sum, line) => {
-    const value = lineToIls(line, input);
-    return sum === null || value === null ? null : sum + value;
-  }, 0);
+  // A stage with no lines is unknown ("—"), never "0 ₪" (kill list): the breakdown then uses the estimate.
+  const stageTotal = (stage: LineForm["stage"]) => {
+    const stageLines = costLines.filter((line) => line.kind !== "deposit" && !line.is_refundable_deposit && line.stage === stage);
+    if (!stageLines.length) return { value: null, reason: stage === "final" ? "אין עדיין שורות בפועל; העלות בפועל מחושבת לפי ההערכה" : "אין שורות הערכה" };
+    const value = stageLines.reduce<number | null>((sum, line) => {
+      const ils = lineToIls(line, input);
+      return sum === null || ils === null ? null : sum + ils;
+    }, 0);
+    return { value, reason: value === null ? "חסר שער בחלק מהשורות" : null };
+  };
+  const ilsTotal = stageTotal("estimated");
+  const ilsFinal = stageTotal("final");
 
   return (
     <AppPage variant="reading" className="space-y-5">
@@ -192,7 +199,7 @@ export function ImportFileEditor({ id }: { id: string }) {
         <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1 text-[13px]">
           <span><span className="text-muted-foreground">עלות לטון </span><span className="num text-[18px] font-semibold">{current.per_ton_ils == null ? "—" : money(current.per_ton_ils)}</span></span>
           <span><span className="text-muted-foreground">סה״כ </span><span className="num font-semibold">{current.total_ils == null ? "—" : money(current.total_ils)}</span></span>
-          {uplift != null ? <span className="num">+{pct(uplift)} על הסחורה</span> : null}
+          {uplift != null ? <span><bdi dir="ltr" className="num">{uplift > 0 ? "+" : ""}{pct(uplift)}</bdi> על הסחורה</span> : null}
           <span className="num text-muted-foreground">
             הערכה {preview.estimated.per_ton_ils == null ? "—" : money(preview.estimated.per_ton_ils)} ← בפועל {preview.final.per_ton_ils == null ? "—" : money(preview.final.per_ton_ils)}
           </span>
@@ -230,7 +237,7 @@ export function ImportFileEditor({ id }: { id: string }) {
         <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
           <Field label="תנאי מסירה">
             <select className={selectClass} value={form.incoterm} onChange={(event) => setField("incoterm", event.target.value)}>
-              <option value="">לא ידוע</option>
+              <option value="">—</option>
               {INCOTERMS.map((term) => <option key={term} value={term}>{term === "OTHER" ? "אחר" : term}</option>)}
             </select>
           </Field>
@@ -286,7 +293,7 @@ export function ImportFileEditor({ id }: { id: string }) {
                       </select>
                     </td>
                     <td className="px-2">
-                      <select aria-label="שלב" className={selectClass} value={line.stage} onChange={(event) => setLine(index, { stage: event.target.value as LineForm["stage"] })}>
+                      <select aria-label="שלב" className={cn(selectClass, "min-w-[84px]")} value={line.stage} onChange={(event) => setLine(index, { stage: event.target.value as LineForm["stage"] })}>
                         <option value="estimated">הערכה</option>
                         <option value="final">בפועל</option>
                       </select>
@@ -323,18 +330,33 @@ export function ImportFileEditor({ id }: { id: string }) {
             {lines.length ? (
               <tfoot className="rule-double bg-sunken font-semibold">
                 <tr className="h-9">
-                  <td className="px-3" colSpan={5}>סה״כ ללא פיקדון (הערכה · בפועל)</td>
-                  <td className="px-3 text-end num whitespace-nowrap">{ilsTotal === null ? "—" : money(ilsTotal)} · {ilsFinal === null ? "—" : money(ilsFinal)}</td>
+                  {/* Only the lines typed here: default port release / freight are added in "פירוק העלות" below. */}
+                  <td className="px-3" colSpan={5}>
+                    שורות שהוזנו <span className="font-normal text-muted-foreground">(ללא ברירות מחדל וללא פיקדון)</span>
+                  </td>
+                  <td className="px-3 text-end whitespace-nowrap">
+                    <span className="text-[11px] font-normal text-muted-foreground">הערכה </span>
+                    {ilsTotal.value === null ? <Dash reason={ilsTotal.reason ?? undefined} /> : <span className="num">{money(ilsTotal.value)}</span>}
+                    <span className="text-[11px] font-normal text-muted-foreground"> · בפועל </span>
+                    {ilsFinal.value === null ? <Dash reason={ilsFinal.reason ?? undefined} /> : <span className="num">{money(ilsFinal.value)}</span>}
+                  </td>
                   <td colSpan={2} />
                 </tr>
               </tfoot>
             ) : null}
           </table>
           {!lines.length ? <EmptyLine text="אין עדיין שורות עלות. התחילו בשורת סחורה." /> : null}
-          <div className="flex flex-wrap gap-1 border-t px-2 py-1.5">
+          <div className="flex flex-wrap items-center gap-1 border-t px-2 py-1.5">
             {(["goods", "port_release", "freight", "customs", "deposit", "other"] as CostKind[]).map((kind) => (
               <Button key={kind} type="button" variant="ghost" size="sm" onClick={() => setLines((prev) => [...prev, emptyLine(kind, form.currency)])}>+ {COST_KIND_LABELS[kind]}</Button>
             ))}
+            <ExportButton
+              className="ms-auto"
+              filename={xlsxFilename(`תיק יבוא ${form.reference || "חדש"}`, {})}
+              sheets={[costLinesSheet(costLines, input)]}
+              details={{ title: `תיק יבוא ${form.reference || "חדש"} · שורות עלות`, source: "תיק יבוא שהוזן במערכת", caveats: ["שורות שהוזנו בלבד: ברירות מחדל לשחרור והובלה מחושבות במסך בפירוק העלות.", "פיקדון מוחזר אינו עלות ומופיע בעמודה נפרדת."] }}
+              disabled={!costLines.length}
+            />
           </div>
         </div>
       </Section>
@@ -425,9 +447,11 @@ function ResultTable({ estimated, final, deposits }: { estimated: StageResult; f
   const cell = (stage: StageResult, kind: Exclude<CostKind, "deposit">) => {
     const component = stage.components[kind];
     if (component.source === "none") return <span className="text-ink-3">—</span>;
+    // One marker for a missing value: the "—" (its reason in the tooltip), never "חסר" next to it.
+    if (component.ils == null) return <Dash reason={component.source === "missing" ? "חסרה שורת סחורה" : "חסר שער או כמות"} />;
     return (
       <span className="inline-flex items-baseline justify-end gap-2">
-        {component.source !== "lines" && SOURCE_WORDS[component.source] ? <span className="text-[11px] text-muted-foreground">{SOURCE_WORDS[component.source]}</span> : null}
+        {component.source !== "lines" && component.source !== "missing" && SOURCE_WORDS[component.source] ? <span className="text-[11px] text-muted-foreground">{SOURCE_WORDS[component.source]}</span> : null}
         <Money value={component.ils} reason={component.source === "missing" ? "חסרה שורת סחורה" : "חסר שער או כמות"} />
       </span>
     );
@@ -512,4 +536,34 @@ function DefaultsSection({ defaults, onSaved }: { defaults: ImportsPayload["defa
       <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void handleAdd()}>שמירת ברירת מחדל חדשה</Button>
     </div>
   );
+}
+
+/** The cost lines as typed (⤓ on the table): ₪ per stage in its own summed column, deposits apart (never a cost). */
+function costLinesSheet(lines: CostLine[], input: ImportFileInput): XlsxSheet {
+  return {
+    name: "שורות עלות",
+    columns: [
+      { key: "kind", label: "סוג עלות", type: "text", labels: COST_KIND_LABELS },
+      { key: "stage", label: "שלב", type: "text", labels: { estimated: "הערכה", final: "בפועל" } },
+      { key: "amount", label: "סכום", type: "money", currencyKey: "currency" },
+      { key: "currency", label: "מטבע", type: "text", labels: CURRENCY_LABELS },
+      { key: "fx", label: "שער לש״ח", type: "decimal" },
+      { key: "estimated", label: "₪ הערכה", type: "money", currency: "ILS", sum: true },
+      { key: "final", label: "₪ בפועל", type: "money", currency: "ILS", sum: true },
+      { key: "deposit", label: "₪ פיקדון (לא עלות)", type: "money", currency: "ILS", sum: true },
+      { key: "note", label: "הערה", type: "text" },
+    ],
+    rows: lines.map((line) => {
+      const ils = lineToIls(line, input);
+      const deposit = line.kind === "deposit" || line.is_refundable_deposit;
+      return {
+        kind: line.kind, stage: line.stage, amount: line.amount, currency: line.currency,
+        fx: line.currency === "ILS" ? null : line.fx_rate ?? (line.currency === input.currency ? input.fx_rate : null),
+        estimated: !deposit && line.stage === "estimated" ? ils : null,
+        final: !deposit && line.stage === "final" ? ils : null,
+        deposit: deposit ? ils : null,
+        note: [line.note, ils === null ? "חסר שער" : null].filter(Boolean).join(" · ") || null,
+      };
+    }),
+  };
 }

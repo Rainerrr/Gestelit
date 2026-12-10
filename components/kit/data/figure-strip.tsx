@@ -22,7 +22,7 @@ export type FigureItem = {
   key: string;
   label: string;
   value: ReactNode;
-  /** Small line under the value (sales `sub`). */
+  /** Small line under the value (sales `sub`, 11px); it wraps, never truncates. */
   sub?: ReactNode;
   /** 11px delta under the value (e.g. <Delta value={8} good="up" />). */
   delta?: ReactNode;
@@ -105,8 +105,10 @@ export function FigureStrip({ items = [], variant = "strip", areas, loading, not
   }
 
   const columns = shown.length;
+  // Phone: always a 2×N grid of 64px cells (an odd last figure spans the row); the note is a muted line under it.
+  const phoneGrid = columns > 1;
   const tail = note || updated ? (
-    <div className="flex min-w-0 items-center gap-3 px-4 text-[12px] text-ink-3 max-md:col-span-2 max-md:border-t max-md:py-2 md:ms-auto md:shrink-0">
+    <div className="flex min-w-0 items-center gap-3 px-4 text-[12px] text-ink-3 max-md:col-span-2 max-md:border-t max-md:py-2 md:ms-auto md:shrink">
       {note ? <span className="truncate">{note}</span> : null}
       {updated ? <span className="num whitespace-nowrap">{updated}</span> : null}
     </div>
@@ -117,36 +119,42 @@ export function FigureStrip({ items = [], variant = "strip", areas, loading, not
       aria-label={ariaLabel}
       role="group"
       className={cn(
-        "overflow-hidden rounded-lg border bg-card",
+        // figure-strip: a container, so values shrink (never truncate) when the dock or a drawer narrows the page.
+        "figure-strip overflow-hidden rounded-lg border bg-card",
         // Phone: a 2×N grid of 64px cells; md+: one 56px row with 1px rules.
-        variant === "grid" || columns > 3
-          ? "grid grid-cols-2 max-md:[&>*:nth-child(odd)]:border-e max-md:[&>*:nth-child(n+3)]:border-t md:flex md:divide-x md:divide-x-reverse md:divide-border"
-          : "flex divide-x divide-x-reverse divide-border",
+        phoneGrid || variant === "grid"
+          ? "grid grid-cols-2 max-md:[&>*:nth-child(odd)]:border-e max-md:[&>*:nth-child(n+3)]:border-t md:flex md:flex-wrap md:divide-x md:divide-x-reverse md:divide-border"
+          : "flex flex-wrap divide-x divide-x-reverse divide-border",
         className,
       )}
     >
-      {shown.map((item) => (
+      {shown.map((item, index) => (
         <Interactive
           key={item.key}
           item={item}
           className={cn(
-            "relative flex min-h-16 min-w-0 flex-col justify-center px-4 py-2 md:min-h-14 md:max-w-[240px]",
-            variant === "strip" && columns <= 3 ? "flex-1" : "md:flex-1",
+            // md+: a cell never shrinks below its value (min-content), so a narrow strip wraps a figure to a second
+            // row instead of letting money overlap the next figure or cutting it with an ellipsis.
+            "figure-cell relative flex min-h-16 min-w-0 flex-col justify-center px-4 py-2 md:min-h-14 md:min-w-min md:max-w-[240px]",
+            phoneGrid ? "md:flex-1" : "flex-1",
+            phoneGrid && columns % 2 === 1 && index === columns - 1 && "max-md:col-span-2 max-md:!border-e-0",
           )}
         >
           <span className="flex items-center gap-1 text-[12px] leading-4 text-muted-foreground">
-            <span className="truncate">{item.label}</span>
+            {/* Labels wrap (never "מכירות BINA החוד…"). */}
+            <span className="min-w-0">{item.label}</span>
             {item.info ? <FigureInfo info={item.info} /> : null}
           </span>
           <span className="flex min-w-0 items-center gap-2">
             {/* Long text values ("4 ימים · שיחה 2") wrap at a smaller size instead of being cut off on the phone grid. */}
-            <span className={cn("text-[18px] font-semibold leading-[26px] num xl:text-[20px]", TONE_CLASS[item.tone ?? "neutral"], isLongValue(item.value) ? "text-[15px] leading-snug [overflow-wrap:anywhere] xl:text-[17px]" : "truncate")}>
+            <span className={cn("figure-value whitespace-nowrap text-[18px] font-semibold leading-[26px] num xl:text-[20px]", TONE_CLASS[item.tone ?? "neutral"], isLongValue(item.value) && "figure-value-long whitespace-normal text-[15px] leading-snug [overflow-wrap:anywhere] xl:text-[17px]")}>
               {loading ? "—" : item.value}
             </span>
             {item.spark && !loading ? <span className="shrink-0" dir="ltr">{item.spark}</span> : null}
           </span>
           {item.delta ? <span className="text-[11px] leading-4">{item.delta}</span> : null}
-          {item.sub ? <span className="truncate text-[12px] leading-4 text-muted-foreground">{item.sub}</span> : null}
+          {/* The meta line sits under the value (§3.1, 11px) and wraps: a number in it is never cut by an ellipsis. */}
+          {item.sub ? <span className="text-[11px] leading-4 text-muted-foreground ">{item.sub}</span> : null}
           {item.active ? <span aria-hidden className="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-primary" /> : null}
         </Interactive>
       ))}
@@ -158,15 +166,17 @@ export function FigureStrip({ items = [], variant = "strip", areas, loading, not
 /** Owner board (variant="board"): one row per area, an 80px label, 3–5 inline figures, a spark, the top exception. */
 function FigureBoard({ areas, loading, className, ariaLabel }: { areas: FigureArea[]; loading?: boolean; className?: string; ariaLabel?: string }) {
   return (
-    <div role="group" aria-label={ariaLabel} className={cn("divide-y divide-border rounded-lg border bg-card", className)}>
+    // figure-board: a container. Narrow (dock open at 1093): figures stay on one line and the exception moves to its
+    // own line under them, so a row never wraps its numbers or truncates the sentence to a stub.
+    <div role="group" aria-label={ariaLabel} className={cn("figure-board divide-y divide-border rounded-lg border bg-card", className)}>
       {areas.map((area) => (
-        <div key={area.key} className="flex flex-col gap-1 px-4 py-2.5 md:min-h-14 md:flex-row md:items-center md:gap-4">
+        <div key={area.key} className="figure-board-row flex flex-col gap-1 px-4 py-2.5 md:min-h-14 md:flex-row md:items-center md:gap-4">
           {area.href ? (
             <Link href={area.href} className={cn("w-20 shrink-0 text-[13px] font-semibold hover:underline", tokens.focusRing)}>{area.label}</Link>
           ) : (
             <span className="w-20 shrink-0 text-[13px] font-semibold">{area.label}</span>
           )}
-          <div className="flex min-w-0 flex-wrap items-baseline gap-x-5 gap-y-1">
+          <div className="figure-board-figures flex min-w-0 flex-wrap items-baseline gap-x-5 gap-y-1">
             {area.figures.slice(0, 5).map((figure) => {
               const body = (
                 <>
@@ -175,18 +185,18 @@ function FigureBoard({ areas, loading, className, ariaLabel }: { areas: FigureAr
                 </>
               );
               return figure.href ? (
-                <Link key={figure.key} href={figure.href} title={figure.title} className={cn("inline-flex items-baseline gap-1.5 rounded hover:underline", figure.active && "underline decoration-primary decoration-2", tokens.focusRing)}>{body}</Link>
+                <Link key={figure.key} href={figure.href} title={figure.title} className={cn("inline-flex items-baseline gap-1.5 whitespace-nowrap rounded hover:underline", figure.active && "underline decoration-primary decoration-2", tokens.focusRing)}>{body}</Link>
               ) : (
-                <span key={figure.key} title={figure.title} className="inline-flex items-baseline gap-1.5">{body}</span>
+                <span key={figure.key} title={figure.title} className="inline-flex items-baseline gap-1.5 whitespace-nowrap">{body}</span>
               );
             })}
           </div>
           {area.spark ? <span className="shrink-0" dir="ltr">{area.spark}</span> : null}
           {area.exception ? (
             area.exception.href ? (
-              <Link href={area.exception.href} className={cn("min-w-0 truncate text-[13px] text-foreground hover:underline md:ms-auto", tokens.focusRing)}>{area.exception.text} ›</Link>
+              <Link href={area.exception.href} className={cn("figure-board-exception min-w-0 truncate text-[13px] text-foreground hover:underline md:ms-auto", tokens.focusRing)}>{area.exception.text} ›</Link>
             ) : (
-              <span className="min-w-0 truncate text-[13px] text-muted-foreground md:ms-auto">{area.exception.text}</span>
+              <span className="figure-board-exception min-w-0 truncate text-[13px] text-muted-foreground md:ms-auto">{area.exception.text}</span>
             )
           ) : null}
         </div>

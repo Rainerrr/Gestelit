@@ -9,7 +9,7 @@ import { NotificationProvider } from "@/contexts/NotificationContext";
 import { NotificationCenter } from "@/components/notifications/notification-center";
 import { canAccessHrRole } from "@/lib/auth/hr-access";
 import { landingForRole, roleLabels, type PortalRole } from "@/lib/auth/portal-policy";
-import { activeNavKey, navGroupsForRole, navHref, navItem, phoneTabsForRole, titleForPath } from "@/lib/nav/app-nav";
+import { activeNavKey, navGroupsForRole, navHref, navItem, navItemsForRole, phoneTabsForRole, titleForPath } from "@/lib/nav/app-nav";
 import { cn } from "@/lib/utils";
 import { tokens } from "@/components/kit/tokens";
 import { useIsDesktop, useOnline } from "@/components/kit/use-breakpoint";
@@ -96,6 +96,9 @@ function useNavGroups(role: PortalRole | null | undefined, hr: boolean, badges: 
   })), [role, hr, badges]);
 }
 
+/** The last nav item the user was on (module-level: survives the shell remounting between portal sections). */
+let lastScreenKey: ReturnType<typeof activeNavKey> = null;
+
 function PortalChrome({ children, role, groups, badges }: { children: ReactNode; role: PortalRole | null; groups: SideNavGroup[]; badges: NavBadges }) {
   const pathname = usePathname() || "/admin";
   const { user } = usePortal();
@@ -106,7 +109,12 @@ function PortalChrome({ children, role, groups, badges }: { children: ReactNode;
   const pinnedRail = useSyncExternalStore(subscribeRail, readRail, () => false);
   const [moreOpen, setMoreOpen] = useState(false);
   const latest = useBinaFreshness(Boolean(role));
-  const activeKey = activeNavKey(pathname);
+  const ownKey = activeNavKey(pathname);
+  useEffect(() => {
+    if (ownKey) lastScreenKey = ownKey;
+  }, [ownKey]);
+  // "⤢ פתיחה כטבלה" keeps the screen the table came from lit (the table page is not a nav item of its own).
+  const activeKey = ownKey ?? (pathname.startsWith("/admin/ask/table") ? lastScreenKey : null);
   const routeTitle = titleForPath(pathname);
   const ownMeta = meta && meta.path === pathname ? meta : null;
   const syncHref = role === "admin" ? navHref(navItem("sync")) : null;
@@ -136,8 +144,11 @@ function PortalChrome({ children, role, groups, badges }: { children: ReactNode;
   };
 
   const userLine = user ? { name: user.full_name, roleLine: roleLabels[user.portal_role] } : null;
-  const bell = role === "admin" ? <NotificationCenter /> : (
-    <Link href="/alerts" aria-label="התראות" className={cn("flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground hover:bg-sunken hover:text-foreground", tokens.focusRing)}>
+  // /alerts and /account* have no sidebar item: their home is the bell and the footer account row.
+  const onAlerts = pathname === "/alerts" || pathname.startsWith("/alerts/");
+  const onAccount = pathname === "/account" || pathname.startsWith("/account/");
+  const bell = role === "admin" ? <NotificationCenter active={onAlerts} /> : (
+    <Link href="/alerts" aria-label="התראות" aria-current={onAlerts ? "page" : undefined} className={cn("flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground hover:bg-sunken hover:text-foreground", onAlerts && "bg-primary-tint text-primary", tokens.focusRing)}>
       <Bell className="h-[18px] w-[18px]" strokeWidth={1.75} aria-hidden />
     </Link>
   );
@@ -157,8 +168,9 @@ function PortalChrome({ children, role, groups, badges }: { children: ReactNode;
           accountLinks={PORTAL_ACCOUNT_LINKS}
           rail={rail}
           onToggleRail={toggleRail}
+          accountActive={onAccount}
         />
-        <div className="flex min-w-0 flex-1 flex-col" style={{ paddingLeft: "var(--drawer-push, 0px)" }}>
+        <div data-shell-content className="flex min-w-0 flex-1 flex-col" style={{ paddingLeft: "var(--drawer-push, 0px)" }}>
           <TopBar
             search={<GlobalSearch variant="field" />}
             freshness={<FreshnessChip latest={latest} href={syncHref} />}
@@ -167,7 +179,8 @@ function PortalChrome({ children, role, groups, badges }: { children: ReactNode;
             bell={bell}
           />
           <OfflineBar />
-          <main id="portal-main" className="min-w-0 flex-1">{children}</main>
+          {/* Clips horizontal spill (a wide table, a sticky header) so nothing paints over the dock or scrolls the page. */}
+          <main id="portal-main" className="min-w-0 flex-1 overflow-x-clip">{children}</main>
         </div>
         <AssistantDock variant="docked" />
       </div>
@@ -187,7 +200,7 @@ function PortalChrome({ children, role, groups, badges }: { children: ReactNode;
     <div className="min-h-dvh bg-background">
       <PhoneHeader title={ownMeta?.title || routeTitle} back={ownMeta?.back ?? null} userName={user?.full_name ?? ""} accountLinks={PORTAL_ACCOUNT_LINKS} />
       <OfflineBar />
-      <main id="portal-main" className="min-w-0 pb-[calc(72px+env(safe-area-inset-bottom))]">{children}</main>
+      <main id="portal-main" className="min-w-0 overflow-x-clip pb-[calc(72px+env(safe-area-inset-bottom))]">{children}</main>
       <BottomTabs tabs={tabs} activeKey={pathname === "/alerts" ? "alerts" : activeKey} ariaLabel="ניווט ראשי" />
       <MoreSheet open={moreOpen} onOpenChange={setMoreOpen} groups={groups} activeKey={activeKey} accountLinks={PORTAL_ACCOUNT_LINKS} />
       <AssistantDock variant="sheet" />
@@ -201,16 +214,20 @@ function ShellRouter({ children }: { children: ReactNode }) {
   const role = user?.portal_role ?? null;
   const hr = canAccessHrRole(role);
   const onSales = pathname === "/sales" || pathname.startsWith("/sales/");
-  const badges = useNavBadges(role, { hr, enabled: role === "admin" || role === "purchasing" });
+  // Only the badge sources of nav items this role sees are loaded (no 403s on view for other roles).
+  const badgeSources = useMemo(
+    () => navItemsForRole(role, { hr }).flatMap((item) => (item.badge ? [item.badge] : [])),
+    [role, hr],
+  );
+  const badges = useNavBadges(role, { hr, enabled: role === "admin" || role === "purchasing", sources: badgeSources });
   const groups = useNavGroups(role, hr, badges);
 
-  if (onSales) {
-    const portalNav = role === "admin"
-      ? { groups, activeKey: activeNavKey(pathname), homeHref: landingForRole("admin"), accountLinks: PORTAL_ACCOUNT_LINKS }
-      : null;
+  // Sales roles keep the sales chrome. Admin viewing /sales/* stays in the portal shell (admin spec §2.2): the same
+  // grouped sidebar, top bar (search · freshness · ✦ שאלו · bell), role line and dock; the sales overlays still mount.
+  if (onSales && role !== "admin") {
     return (
       <>
-        <SalesChrome portalNav={portalNav}>{children}</SalesChrome>
+        <SalesChrome portalNav={null}>{children}</SalesChrome>
         <SalesExtras pathname={pathname} />
       </>
     );
@@ -221,6 +238,7 @@ function ShellRouter({ children }: { children: ReactNode }) {
       {isBare(pathname) ? children : (
         <AssistantDockProvider enabled={role === "admin" || role === "purchasing"}>
           <PortalChrome role={role} groups={groups} badges={badges}>{children}</PortalChrome>
+          {onSales ? <SalesExtras pathname={pathname} /> : null}
         </AssistantDockProvider>
       )}
     </NotificationProvider>

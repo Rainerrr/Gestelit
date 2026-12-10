@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
 import { Plus } from "lucide-react";
 import { useAdminGuard } from "@/hooks/useAdminGuard";
 import { Button } from "@/components/ui/button";
@@ -56,7 +55,9 @@ const SCHEMA = {
   page: { kind: "number", default: 1 },
 } as const satisfies FilterSchema;
 
-const PAGE_SIZE = 50;
+/** The reports ledger loads up to 500 rows per "טען עוד" step, in API-sized chunks (the API caps a read at 200). */
+const LEDGER_STEP = 500;
+const API_CHUNK = 200;
 const SEARCH_DEBOUNCE_MS = 300;
 
 /** Israel-day window → the API's ISO bounds (local midnight to end of day, as before). */
@@ -113,7 +114,19 @@ export function SalesDailyLogDashboard() {
   );
   const reports = useSalesResource<{ rows: SalesActivityLog[]; count: number | null }>(
     ready && tab === "reports" ? `sales-log:reports:${filterKey}:${q}:${page}` : null,
-    () => fetchSalesActivitiesApi({ ...serverFilters, search: q || undefined, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE }) as Promise<{ rows: SalesActivityLog[]; count: number | null }>,
+    async () => {
+      // Rows 1…page×500 (a ledger, not a pager): chunks until the step is full or the filtered set ends.
+      const want = page * LEDGER_STEP;
+      const rows: SalesActivityLog[] = [];
+      let count: number | null = null;
+      while (rows.length < want) {
+        const chunk = (await fetchSalesActivitiesApi({ ...serverFilters, search: q || undefined, limit: Math.min(API_CHUNK, want - rows.length), offset: rows.length })) as { rows: SalesActivityLog[]; count: number | null };
+        rows.push(...chunk.rows);
+        count = chunk.count ?? count;
+        if (chunk.rows.length === 0 || (count !== null && rows.length >= count)) break;
+      }
+      return { rows, count };
+    },
   );
   const clientOptions = useSalesResource<SalesClientActivity[]>(
     ready ? "sales-log:clients" : null,
@@ -168,46 +181,36 @@ export function SalesDailyLogDashboard() {
 
   const moneyValue = (value: number | null | undefined) => (value === null || value === undefined ? "—" : money(value, currency));
   const figures: FigureItem[] = [
-    { key: "reports", label: "דיווחים בתקופה", value: analytics ? formatCount(analytics.filteredCount) : "—", href: hrefFor({ tab: "reports", status: null }), active: tab === "reports" && !values.status },
+    { key: "reports", label: "דיווחים בתקופה", value: analytics ? formatCount(analytics.filteredCount) : "—", href: hrefFor({ tab: "reports", status: null }) },
     {
       key: "followups",
-      label: "לחזור היום",
+      // The meta goes in the label (one 56px strip row, R11) rather than a sub-line under the value.
+      label: overdueFollowUps ? `לחזור היום · ${formatCount(overdueFollowUps)} באיחור` : "לחזור היום",
       value: followUps.data ? formatCount(dueFollowUps) : "—",
-      sub: overdueFollowUps ? `${formatCount(overdueFollowUps)} באיחור` : undefined,
       tone: overdueFollowUps ? "late" : dueFollowUps ? "due" : "neutral",
       href: hrefFor({ tab: "reports", status: "follow_up" }),
       active: values.status === "follow_up",
     },
     {
       key: "open",
-      label: "עסקאות פתוחות",
+      label: currencyRow ? `פתוחות · ${formatCount(currencyRow.openCount)}` : "עסקאות פתוחות",
       value: currencyRow ? moneyValue(currencyRow.estimatedPipeline) : "—",
-      sub: currencyRow ? `${formatCount(currencyRow.openCount)} עסקאות` : undefined,
       href: hrefFor({ tab: "reports", status: "open" }),
       active: values.status === "open",
     },
     {
       key: "won",
-      label: "נסגרו",
+      label: currencyRow ? `נסגרו · ${formatCount(currencyRow.wonCount)}` : "נסגרו",
       value: currencyRow ? moneyValue(currencyRow.wonRevenue) : "—",
-      sub: currencyRow ? `${formatCount(currencyRow.wonCount)} עסקאות` : undefined,
       href: hrefFor({ tab: "reports", status: "won" }),
       active: values.status === "won",
     },
     {
       key: "rate",
-      label: "אחוז סגירה",
+      label: funnel ? `אחוז סגירה (${formatCount(funnel.won)}/${formatCount(funnel.won + funnel.lost)})` : "אחוז סגירה",
       value: funnel && rateReliable && funnel.won + funnel.lost > 0 ? pct(funnel.winRate * 100) : "—",
-      sub: funnel ? `${formatCount(funnel.won)} מתוך ${formatCount(funnel.won + funnel.lost)}` : undefined,
+      // A ratio, not a set of reports: no link (the "נסגרו" figure next to it opens the won reports).
       title: rateReliable ? undefined : "דווחו עסקאות שנסגרו אבל לא עסקאות שלא נסגרו: אין עדיין אחוז אמיתי.",
-      href: hrefFor({ tab: "reports", status: "lost" }),
-      active: values.status === "lost",
-    },
-    {
-      key: "bina",
-      label: "מכירות BINA החודש (₪)",
-      value: summary.data ? money(summary.data.binaMonthRevenue, "ILS") : "—",
-      title: "חשבוניות BINA מתחילת החודש, לכל הלקוחות (לא לפי הסינון).",
     },
   ];
 
@@ -261,14 +264,18 @@ export function SalesDailyLogDashboard() {
   const hasFilters = Boolean(values.rep || values.client || values.type || values.status || values.owner || values.group || values.dormancy || q);
 
   return (
-    <AppPage variant="fluid">
+    <AppPage variant="fluid" className="space-y-2 lg:pt-2">
       <PageHeader
         title="יומן מכירות"
-        context={<span className="num">{rangeLabel(range.from, range.to)} · דיווחי הצוות לצד BINA</span>}
+        context={(
+          <span className="num whitespace-nowrap">
+            {rangeLabel(range.from, range.to)}
+            {/* BINA sales are not filtered by the log's filters, so they sit in the header, not among the figures. */}
+            {summary.data ? <span title="חשבוניות BINA מתחילת החודש, לכל הלקוחות (לא לפי הסינון)."> · מכירות BINA החודש {money(summary.data.binaMonthRevenue, "ILS")}</span> : null}
+          </span>
+        )}
         primary={<Button onClick={() => setSheetOpen(true)}><Plus aria-hidden />דיווח חדש</Button>}
-        actions={[
-          <Button key="assign" asChild variant="outline"><Link href="/sales/clients?view=unassigned">לקוחות לשיוך</Link></Button>,
-        ]}
+        overflow={[{ label: "לקוחות לשיוך", href: "/sales/clients?view=unassigned" }]}
         exportSlot={(
           <Button variant="ghost" size="sm" className="gap-1.5" disabled={exporting} onClick={() => void handleExport()}>
             <span aria-hidden>⤓</span>
@@ -291,7 +298,7 @@ export function SalesDailyLogDashboard() {
         }}
       />
 
-      <div className="space-y-3">
+      <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <FigureStrip items={figures} loading={summary.loading} className="min-w-0 flex-1" ariaLabel="מספרי המכירות בתקופה" />
           {currencies.length > 1 ? (
@@ -323,7 +330,7 @@ export function SalesDailyLogDashboard() {
       {tab === "reports" ? (
         <SalesReportsTable
           rows={reports.data?.rows ?? []}
-          paging={reportsTotal !== null ? { mode: "pager", page, pageSize: PAGE_SIZE, total: reportsTotal, onPage: (next) => set({ page: next }, { resetKeys: [] }) } : undefined}
+          paging={reportsTotal !== null && reportsTotal > LEDGER_STEP ? { mode: "more", page, pageSize: LEDGER_STEP, total: reportsTotal, onPage: (next) => set({ page: next }, { resetKeys: [] }) } : undefined}
           loading={!ready || reports.loading}
           refreshing={reports.refreshing}
           error={errorText(reports, "את הדיווחים")}

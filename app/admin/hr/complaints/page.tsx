@@ -18,7 +18,7 @@ import { COMPLAINT_CATEGORIES, COMPLAINT_STATUSES, complaintCategoryLabels, comp
 import { date, int } from "@/lib/format/display";
 import { xlsxFilename } from "@/lib/export/xlsx-filename";
 import { isDayKey, rangeLabel, useJson, useUrlParams } from "@/app/admin/hr/labor/_components/hr-data";
-import { categoryLabel, ComplaintStatusWord, DaysOpen, daysOpen, isOpenStatus, nativeSelect, statusLabel } from "./_components/complaint-ui";
+import { categoryLabel, ComplaintStatusWord, DaysOpen, daysOpen, isOpenStatus, statusLabel, toolbarSelect } from "./_components/complaint-ui";
 
 /**
  * תלונות עובדים (admin spec §5.20): one table, exceptions first. Figures filter (new · open > 7 days · waiting on me).
@@ -44,6 +44,8 @@ type ListItem = {
 type View = "new" | "over7" | "mine";
 const VIEWS: Record<View, string> = { new: "חדשות", over7: "פתוחות מעל 7 ימים", mine: "ממתינות לי" };
 const COMPLAINT_PERIODS: readonly PortalPeriod[] = ["month", "quarter", "ytd", "12m", "custom"];
+/** Presets in the period select; "טווח" keeps its calendar chip next to it. */
+const PERIOD_SELECT: readonly PortalPeriod[] = ["month", "quarter", "ytd", "12m"];
 
 /* ---------- One-line preview: read lazily from the case endpoint (GET, no side effects), open cases only ---------- */
 const previewCache = new Map<string, string>();
@@ -144,13 +146,18 @@ function ComplaintsBoard() {
         </span>
       ),
     },
-    { key: "received", header: "התקבלה", width: 84, exportType: "datetime", exportValue: (item) => item.created_at, cell: (item) => <span className="num" title={item.created_at}>{date(item.created_at)}</span> },
-    { key: "days", header: "ימים פתוחה", width: 88, exportType: "integer", exportValue: (item) => daysOpen(item.created_at, item.status), cell: (item) => <DaysOpen createdAt={item.created_at} status={item.status} /> },
+    { key: "received", header: "התקבלה", width: 100, exportType: "datetime", exportValue: (item) => item.created_at, cell: (item) => <span className="num whitespace-nowrap" title={item.created_at}>{date(item.created_at)}</span> },
     { key: "topic", header: "נושא", width: 140, exportValue: (item) => categoryLabel(item.category), cell: (item) => categoryLabel(item.category) },
     { key: "preview", header: "תקציר", hideBelow: "lg", noExport: true, cell: (item) => <span className="block truncate text-muted-foreground">{preview(item) ?? ""}</span> },
     { key: "identity", header: "פונה", width: 76, hideBelow: "xl", exportValue: (item) => (item.is_anonymous ? "אנונימית" : "מזוהה"), cell: (item) => (item.is_anonymous ? <span className="text-muted-foreground">אנונימית</span> : "מזוהה") },
     { key: "assignee", header: "אחראי", width: 120, exportValue: (item) => item.assigned_to_name ?? "", cell: (item) => item.assigned_to_name ?? (isOpenStatus(item.status) ? <Dash reason="לא שויך אחראי" /> : null) },
-    { key: "status", header: "מצב", width: 80, exportValue: (item) => statusLabel(item.status), cell: (item) => <ComplaintStatusWord status={item.status} /> },
+    { key: "status", header: "מצב", width: 124, exportValue: (item) => statusLabel(item.status), cell: (item) => <ComplaintStatusWord status={item.status} createdAt={item.created_at} /> },
+  ];
+  // Excel keeps the full status word and a separate days-open number (the screen shows them as one word).
+  const exportColumns: DataColumn<ListItem>[] = [
+    ...columns.slice(0, 2),
+    { key: "days", header: "ימים פתוחה", exportType: "integer", exportValue: (item) => daysOpen(item.created_at, item.status), cell: () => null },
+    ...columns.slice(2),
   ];
 
   const chips: ActiveChip[] = [
@@ -163,7 +170,7 @@ function ComplaintsBoard() {
   const exportQuery = query ? `?${query}` : "";
 
   return (
-    <AppPage variant="fluid">
+    <AppPage variant="fluid" className="space-y-2 lg:pt-2">
       <PageHeader
         title="תלונות עובדים"
         showTitleOnPhone
@@ -171,7 +178,7 @@ function ComplaintsBoard() {
         exportSlot={
           <ExportButton
             filename={xlsxFilename("תלונות עובדים", { from: range?.from, to: range?.to })}
-            columns={columns}
+            columns={exportColumns}
             rows={rows}
             disabled={!rows.length}
             details={{
@@ -194,26 +201,39 @@ function ComplaintsBoard() {
 
       <div className="flex flex-wrap items-center gap-2">
         <label className="sr-only" htmlFor="complaint-status">מצב</label>
-        <select id="complaint-status" className={`${nativeSelect} h-8 w-auto`} value={status ?? ""} onChange={(e) => url.set({ status: e.target.value || null })}>
+        <select id="complaint-status" className={toolbarSelect} value={status ?? ""} onChange={(e) => url.set({ status: e.target.value || null })}>
           <option value="">כל המצבים</option>
           {COMPLAINT_STATUSES.map((s) => <option key={s} value={s}>{complaintStatusLabels[s]}</option>)}
         </select>
         <label className="sr-only" htmlFor="complaint-category">נושא</label>
-        <select id="complaint-category" className={`${nativeSelect} h-8 w-auto`} value={category ?? ""} onChange={(e) => url.set({ category: e.target.value || null })}>
+        <select id="complaint-category" className={toolbarSelect} value={category ?? ""} onChange={(e) => url.set({ category: e.target.value || null })}>
           <option value="">כל הנושאים</option>
           {COMPLAINT_CATEGORIES.map((c) => <option key={c} value={c}>{complaintCategoryLabels[c]}</option>)}
         </select>
+        {/* One period control (the default "כל הזמן" is visible as selected); a custom range keeps its calendar chip. */}
+        <label className="sr-only" htmlFor="complaint-period">תקופה</label>
+        <select
+          id="complaint-period"
+          className={toolbarSelect}
+          value={period ?? ""}
+          onChange={(e) => url.set({ period: e.target.value || null, from: null, to: null })}
+        >
+          <option value="">כל הזמן</option>
+          {PERIOD_SELECT.map((p) => <option key={p} value={p}>{PORTAL_PERIODS[p]}</option>)}
+          {period === "custom" ? <option value="custom">טווח</option> : null}
+        </select>
         <PeriodChips
-          value={period}
-          presets={COMPLAINT_PERIODS}
+          value={period === "custom" ? "custom" : null}
+          presets={["custom"] as const}
           labels={PORTAL_PERIODS}
           from={range?.from}
           to={range?.to}
+          className="mx-0 w-auto px-0"
           onChange={(change) => url.set({ period: change.period, from: change.period === "custom" ? change.from ?? null : null, to: change.period === "custom" ? change.to ?? null : null })}
         />
+        <ActiveFilterChips chips={chips.filter((chip) => chip.key !== "period")} onClearAll={() => url.set({ status: null, category: null, period: null, from: null, to: null, view: null })} />
         {list.refreshing ? <RefreshingHint /> : null}
       </div>
-      <ActiveFilterChips chips={chips} onClearAll={() => url.set({ status: null, category: null, period: null, from: null, to: null, view: null })} />
 
       <DataTable
         density="compact"
@@ -232,12 +252,12 @@ function ComplaintsBoard() {
               <span className="truncate"><IdCell value={item.public_ref} className="font-medium" /> · {categoryLabel(item.category)}</span>
               <span className="shrink-0"><DaysOpen createdAt={item.created_at} status={item.status} /></span>
             </div>
+            {/* Two lines (§3.2 phone row): the second carries status · date · assignee, or the preview when there is one. */}
             <div className="mt-0.5 flex min-w-0 items-center gap-x-2 text-[13px] text-muted-foreground">
-              <ComplaintStatusWord status={item.status} />
-              <span className="num">· {date(item.created_at)}</span>
-              {item.assigned_to_name ? <span className="truncate">· {item.assigned_to_name}</span> : null}
+              {item.status === "new" ? <><ComplaintStatusWord status={item.status} createdAt={item.created_at} /><span aria-hidden>·</span></> : null}
+              <span className="num shrink-0">{date(item.created_at)}</span>
+              {preview(item) ? <span className="min-w-0 truncate">· {preview(item)}</span> : item.assigned_to_name ? <span className="truncate">· {item.assigned_to_name}</span> : null}
             </div>
-            {preview(item) ? <div className="mt-0.5 truncate text-[13px] text-muted-foreground">{preview(item)}</div> : null}
           </div>
         )}
         empty={<EmptyLine text={filtered ? "אין פניות שמתאימות לסינון." : "עדיין לא התקבלו פניות. פניות מגיעות מטופס ה-QR שעל הפוסטר."} action={filtered ? undefined : <Link href="/admin/hr/complaints/poster" className="text-primary hover:underline">פוסטר QR</Link>} />}

@@ -9,8 +9,8 @@ import {
   sortCustomers,
   type FinanceDoc,
 } from "@/app/purchasing/finance/_components/finance-model";
-import { customerSheet, documentsSheet } from "@/app/purchasing/finance/_components/finance-export";
-import { contextLine, labelFor, notSynced, syncStatus, tableState } from "@/app/admin/settings/sync/_components/sync-model";
+import { customerSheet, documentsSheet, exportFilterWords } from "@/app/purchasing/finance/_components/finance-export";
+import { contextLine, dockVerdict, labelFor, notSynced, syncStatus, tableState, when } from "@/app/admin/settings/sync/_components/sync-model";
 
 const NOW = Date.parse("2026-12-10T10:00:00Z");
 const DAY = 86_400_000;
@@ -98,6 +98,21 @@ describe("open invoices model (spec §5.16)", () => {
     expect(summary.name).toBe("סיכום לפי לקוח");
     expect(summary.rows[0]["1-30"]).toBe(1000);
   });
+
+  it("the sheet's open-money SUBTOTAL equals the on-screen total: suspicious-date and non-₪ rows are blank", () => {
+    const docs = [
+      doc({ bina_id: "a", open_amount: 100 }),
+      doc({ bina_id: "b", due_at: null, open_amount: 10 }),
+      doc({ bina_id: "c", date_quality: "suspicious", open_amount: 999 }),
+      doc({ bina_id: "d", currency_group: "USD", open_amount: 7 }),
+      doc({ bina_id: "e", open_amount: 0, paid_status: "paid" }),
+    ];
+    const rows = documentsSheet(docs, NOW).rows;
+    expect(rows.map((row) => row.open)).toEqual([100, 10, null, null, 0]);
+    const sheetSum = rows.reduce((sum, row) => sum + (typeof row.open === "number" ? row.open : 0), 0);
+    expect(sheetSum).toBe(computeFigures(docs, NOW).total);
+    expect(String(rows[3].note)).toContain("USD");
+  });
 });
 
 describe("BINA sync model (spec §5.17)", () => {
@@ -130,6 +145,46 @@ describe("BINA sync model (spec §5.17)", () => {
     expect(notSynced(payload)[0].what).toBe("קבלות מחשבשבת");
     expect(tableState({ freshness_status: "ok" })).toBeNull();
     expect(labelFor("Hovot")).toBe("חובות ויתרות");
-    expect(contextLine(payload, now).text).toContain("(כל שעה)");
+    // The context line carries the cadence only; the verdict and its tone stay in the status line.
+    expect(contextLine(payload, now).text).toMatch(/^סנכרון כל שעה · ריצה אחרונה /);
+    expect(contextLine(payload, now).text).not.toMatch(/מאחר|בזמן/);
+    expect(contextLine(payload, now).tone).toBe("neutral");
+  });
+
+  it("groups never-sent tables into one business line after the known gaps; no log → 'נתונים עד', not a run", () => {
+    const empty = ["SqlLogins", "MishloahRashi", "DFHazmMontage", "DFMlay", "TnuotMlay", "HeshbonitNigrar"].map((source_table) => ({
+      source_table, row_count: 0, last_row_synced_at: null, freshness_status: "empty",
+    }));
+    const items = notSynced({ tables: empty });
+    expect(items).toHaveLength(5);
+    const grouped = items[4];
+    expect(grouped.what).toBe("6 נתונים לא נשלחו מ-BINA");
+    // Business data first; logins and per-stage / line tables last.
+    expect(grouped.meaning.startsWith("משלוחים, מלאי ועוד 4")).toBe(true);
+    expect(grouped.tech).toBe(true);
+    const latest = new Date(NOW - 30 * 60_000).toISOString();
+    const fallback = contextLine({ tables: [], logs: [], summary: { latest } }, now).text;
+    expect(fallback).toContain("נתונים עד");
+    expect(fallback).not.toContain("ריצה אחרונה");
+  });
+
+  it("writes BINA times like finance and weekly (9.12 20:34), and gives the dock the page's own words", () => {
+    expect(when("2026-12-09T18:34:00Z", now)).toBe("9.12 20:34");
+    expect(when("2025-12-09T18:34:00Z", now)).toBe("9.12.2025 20:34");
+    const empty = Array.from({ length: 18 }, (_, index) => ({ source_table: `T${index}`, row_count: 0, last_row_synced_at: null, freshness_status: "empty" }));
+    const late = dockVerdict({ tables: empty, summary: { latest: new Date(NOW - 4 * 3_600_000 - 60_000).toISOString() } }, now);
+    expect(late).toBe("מאחר 4 שע׳");
+    expect(dockVerdict({ tables: empty, summary: { latest: new Date(NOW - 10 * 60_000).toISOString() } }, now)).toBe("18 נתונים לא נשלחו");
+    expect(dockVerdict({ tables: [], summary: { latest: new Date(NOW - 10 * 60_000).toISOString() } }, now)).toBeNull();
+    expect(dockVerdict({ tables: [] }, now)).toBe("BINA לא מסונכרן");
+  });
+});
+
+describe("open invoices export name (§3.7)", () => {
+  it("adds the active filters to the file name, so a filtered export never shares the unfiltered name", () => {
+    expect(exportFilterWords({ status: null, aging: null, q: "" })).toBeNull();
+    expect(exportFilterWords({ status: "overdue", aging: null, q: "" })).toBe("באיחור");
+    expect(exportFilterWords({ status: null, aging: "31-60", q: "" }, "דפוס א")).toBe("גיל חוב 31–60 דפוס א");
+    expect(exportFilterWords({ status: "week", aging: null, q: "9101" })).toBe("לפירעון השבוע 9101");
   });
 });

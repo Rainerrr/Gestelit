@@ -3,6 +3,7 @@ import type { PortalRole } from "@/lib/auth/portal-policy";
 import { productionTableTool } from "@/lib/ai/tools/production-tools";
 import { labourTableTool } from "@/lib/ai/tools/labour-tools";
 import { salesActivityTableTool } from "@/lib/ai/tools/sales-table-tool";
+import { salesPeriodComparisonTool } from "@/lib/ai/tools/sales-compare-tool";
 import { purchaseTableTool } from "@/lib/ai/tools/purchase-table-tool";
 import { procurementAiTools } from "@/lib/ai/tools/procurement-tools";
 import {
@@ -55,6 +56,8 @@ export const aiToolExtensions: AiToolExtension[] = [
   productionTableTool,
   labourTableTool,
   salesActivityTableTool,
+  // Admin spec §4.4 (היום): sales this month vs last month as a 2-row table, admin only.
+  salesPeriodComparisonTool,
 ];
 
 export function findAiToolExtension(name: string) {

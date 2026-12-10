@@ -8,20 +8,19 @@ import { PageHeader } from "@/components/kit/page/page-header";
 import { DataTable, type DataColumn } from "@/components/kit/data/data-table";
 import { EmptyLine } from "@/components/kit/data/states";
 import { ExportButton } from "@/components/kit/data/export-button";
-import { useBinaFreshness } from "@/components/kit/shell/freshness-chip";
 import { usePortal } from "@/contexts/PortalContext";
 import { useNotification } from "@/contexts/NotificationContext";
-import { ACTIONABLE_TYPES, isActionable, notificationHref } from "@/components/notifications/notification-item";
+import { useAlertRows } from "@/components/notifications/alert-rows";
 import { xlsxFilename } from "@/lib/export/xlsx-filename";
-import { dateTime, freshness, int, relative } from "@/lib/format/display";
+import { dateTime, int, relative } from "@/lib/format/display";
 import { cn } from "@/lib/utils";
 import { alertAge, alertTab, areaLabel, ALERT_TAB_LABELS, ALERT_TABS, type AlertRow, type AlertTab } from "./alerts-data";
 
 /**
  * התראות (admin spec §5.23): the actionable alerts inbox. PageHeader "{n} פתוחות" + tabs הכל · ייצור · מכירות ·
  * רכש · אנשים (?tab=) → one DataTable: מתי · אזור · מה (a sentence link) · פתוחה · one action. Unread rows are bold.
- * Source: the shell's NotificationProvider (GET /api/admin/notifications, the bell's own list) filtered to the
- * actionable types, plus the computed "BINA לא עודכן" line from the freshness check. Nothing is fetched or written on view.
+ * Source: useAlertRows, shared with the bell: computed late jobs, new complaints, attendance days to check and
+ * "BINA לא עודכן", plus the stored actionable notifications. Nothing is fetched or written on view.
  */
 
 export function AlertsView() {
@@ -29,48 +28,14 @@ export function AlertsView() {
   const { user } = usePortal();
   const role = user?.portal_role ?? null;
   const isAdmin = role === "admin";
-  const { notifications, isLoading, markAsRead, markAllAsRead } = useNotification();
-  const latestSync = useBinaFreshness(role === "admin" || role === "purchasing");
+  const { markAsRead, markAllAsRead } = useNotification();
+  // One source with the bell (computed late jobs / complaints / attendance / BINA + stored notifications).
+  const { rows, openCount, loading } = useAlertRows();
   const tabParam = params?.get("tab");
   const tab: AlertTab = ALERT_TABS.includes(tabParam as AlertTab) ? (tabParam as AlertTab) : "all";
 
-  const rows: AlertRow[] = [];
-  const sync = latestSync === undefined ? null : freshness(latestSync);
-  if (sync && sync.tone !== "neutral") {
-    const hours = sync.minutes === null ? null : Math.floor(sync.minutes / 60);
-    rows.push({
-      id: "bina-sync",
-      area: "sync",
-      title: hours === null ? "BINA לא מסונכרן" : `BINA לא עודכן ${hours} שע׳`,
-      message: sync.text,
-      href: "/admin/settings/sync",
-      createdAt: latestSync ?? null,
-      unread: true,
-      tone: sync.tone === "late" ? "late" : "due",
-      notification: null,
-    });
-  }
-  if (isAdmin) {
-    for (const notification of notifications.filter(isActionable)) {
-      const meta = ACTIONABLE_TYPES[notification.notification_type];
-      rows.push({
-        id: notification.id,
-        area: meta?.area ?? "production",
-        title: notification.title,
-        message: notification.message,
-        href: notificationHref(notification),
-        createdAt: notification.created_at,
-        unread: !notification.is_read,
-        tone: meta?.tone ?? "neutral",
-        notification,
-      });
-    }
-  }
-
   const visible = rows.filter((row) => tab === "all" || alertTab(row.area) === tab);
-  const openCount = rows.filter((row) => row.unread).length;
   const tabCount = (id: AlertTab) => rows.filter((row) => row.unread && (id === "all" || alertTab(row.area) === id)).length;
-  const loading = isAdmin && isLoading && notifications.length === 0;
 
   const handleOpen = (row: AlertRow) => {
     if (row.notification && row.unread) void markAsRead(row.notification.id);

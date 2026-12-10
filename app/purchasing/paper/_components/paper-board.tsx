@@ -1,9 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { AppPage } from "@/components/kit/page/app-page";
 import { PageHeader } from "@/components/kit/page/page-header";
+import { ActiveFilterChips, type ActiveChip } from "@/components/kit/page/active-filter-chips";
 import { ScopeSwitch } from "@/components/kit/page/scope-switch";
 import { portalPeriodRange } from "@/components/kit/page/period-chips";
 import { DataTable, type DataColumn } from "@/components/kit/data/data-table";
@@ -12,17 +14,17 @@ import { ExportButton } from "@/components/kit/data/export-button";
 import { Dash, Delta, IdCell, Money, Num } from "@/components/kit/data/cells";
 import { StatusMark } from "@/components/kit/data/status-mark";
 import { Spark } from "@/components/kit/data/spark";
-import { EmptyLine, Footnote, InlineError, RefreshingHint, SkeletonRows } from "@/components/kit/data/states";
+import { EmptyLine, Footnote, RefreshingHint } from "@/components/kit/data/states";
 import { Section } from "@/components/kit/page/section";
 import { AskChip } from "@/components/ai/ask-chip";
 import { useUrlFilters } from "@/lib/sales/url-state";
 import { date, int, money, qty, unitPrice } from "@/lib/format/display";
 import { xlsxFilename } from "@/lib/export/xlsx-filename";
 import { defaultPaperRange, type PaperAnalysis } from "@/lib/paper/summary";
-import { PAPER_ORIGIN_LABELS, originResolver, paperBoard, paperYearFigures, yearsBetween, type BoardRow } from "@/lib/paper/board";
+import { PAPER_ORIGIN_LABELS, originResolver, paperBoard, paperYearFigures, yearsBetween, type BoardRow, type PaperOrigin } from "@/lib/paper/board";
 import { paperWorkbookSpec } from "@/lib/paper/export";
-import { deriveFamily, deriveFinish } from "@/lib/ai/tables/item-derivations";
-import { israelDay, type ProcurementReport } from "@/lib/procurement/ledger";
+import { isLaminationFamily, laminationBoard, laminationFamilies, laminationLines, laminationSupplierRows, laminationUnit, perUnitLabel, type LaminationRow } from "@/lib/paper/lamination";
+import type { ProcurementReport } from "@/lib/procurement/ledger";
 import type { SupplierRoleRow } from "@/lib/procurement/supplier-roles";
 import { useJson } from "../../_components/use-json";
 import { usePurchasingTabs } from "../../_components/purchasing-tabs";
@@ -32,8 +34,36 @@ import { PeriodPicker, Toolbar, ToolbarSelect } from "../../_components/toolbar"
 /**
  * נייר (admin spec §5.13, §6.4, R6): tons and ₪ per ton by family × origin × year, five years by default, a price
  * spark per row (time left → right, gaps kept), suppliers and the last price. Lamination is not paper in the paper
- * catalog, so its matte / gloss families come from the invoice lines in their own section (Yuval's ask).
+ * catalog, so its matte / gloss families come from the invoice lines (Yuval's ask) and get their own table right
+ * under the paper one, with unit-safe headers ("2026 · מטר", "₪ למטר"): no column labelled טון ever holds metres,
+ * and lamination stays out of the ton totals. Older years collapse first when the table is narrower than all of
+ * them; the trend spark and the Excel keep every year.
  */
+
+// Column widths (spec §6.4, widened where the header text needs it; cells truncate). Years get what is left.
+// "מחיר אחרון" hides below xl (it repeats the latest year's price), which leaves two years at 1093.
+const W = { family: 152, origin: 64, tons: 80, price: 80, trend: 88, suppliers: 120, last: 112 };
+const PER_YEAR = W.tons + W.price;
+const fixedWidth = (wide: boolean) => W.family + W.origin + W.trend + W.suppliers + (wide ? W.last : 0);
+
+/** How many of the most recent years fit the table's width (null before the first measure). */
+function useYearsThatFit(total: number) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [fit, setFit] = useState<number | null>(null);
+  useEffect(() => {
+    const node = ref.current;
+    if (!node || typeof ResizeObserver === "undefined") return;
+    const measure = () => {
+      const wide = window.matchMedia("(min-width: 1280px)").matches;
+      setFit(Math.max(1, Math.floor((node.clientWidth - fixedWidth(wide) - 4) / PER_YEAR)));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [total]);
+  return { ref, fit };
+}
 
 type PaperPeriod = "ytd" | "12m" | "5y" | "custom";
 const PERIODS: readonly PaperPeriod[] = ["ytd", "12m", "5y", "custom"];
@@ -67,15 +97,18 @@ export function PaperBoard() {
   }, [period, v.from, v.to]);
   const years = useMemo(() => yearsBetween(range.from, range.to), [range]);
 
-  const paper = useJson<PaperAnalysis>(`/api/admin/paper?${new URLSearchParams({ from: range.from, to: range.to, type: family })}`, { errorText: "לא הצלחנו לטעון את נתוני הנייר." });
+  // A lamination family is not a paper type: the paper call then loads every family and the board shows none.
+  const laminationFamily = isLaminationFamily(family);
+  const paper = useJson<PaperAnalysis>(`/api/admin/paper?${new URLSearchParams({ from: range.from, to: range.to, type: laminationFamily ? "" : family })}`, { errorText: "לא הצלחנו לטעון את נתוני הנייר." });
   const roles = useJson<{ roles: SupplierRoleRow[] }>("/api/admin/supplier-roles");
-  const lamination = useJson<ProcurementReport>(family ? null : `/api/admin/operations?${new URLSearchParams({ view: "procurement", from: range.from, to: range.to, search: "למינציה" })}`);
+  // Always loaded (one call): the family filter applies to lamination rows on the client, like every other row.
+  const lamination = useJson<ProcurementReport>(`/api/admin/operations?${new URLSearchParams({ view: "procurement", from: range.from, to: range.to, search: "למינציה" })}`);
 
   const originOf = useMemo(() => originResolver(roles.data?.roles ?? []), [roles.data]);
-  const board = useMemo(() => {
-    const rows = paperBoard(paper.data?.rows ?? [], originOf, years);
-    return origin === "all" ? rows : rows.filter((row) => row.origin === origin);
-  }, [paper.data, originOf, years, origin]);
+  const keepRow = (row: { family: string; origin: PaperOrigin }) => (origin === "all" || row.origin === origin) && (!family || row.family === family);
+  const board = useMemo(() => paperBoard(paper.data?.rows ?? [], originOf, years).filter(keepRow),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [paper.data, originOf, years, origin, family]);
 
   const thisYear = years[years.length - 1];
   const now = thisYear !== undefined ? paperYearFigures(board, thisYear) : null;
@@ -83,12 +116,19 @@ export function PaperBoard() {
   const priceDelta = now?.pricePerTon != null && before?.pricePerTon ? ((now.pricePerTon - before.pricePerTon) / before.pricePerTon) * 100 : null;
   const missingUnit = paper.data?.coverage.missingUnitLines ?? 0;
   const noUnitHref = `/purchasing?${new URLSearchParams({ flag: "nounit", period: "custom", from: range.from, to: range.to })}`;
+  const familyNoUnitHref = (name: string) => `/purchasing?${new URLSearchParams({ flag: "nounit", q: name, in: "item", period: "custom", from: range.from, to: range.to })}`;
 
   const figures: FigureItem[] = paper.data ? [
     { key: "tons", label: `טון ${thisYear}`, value: now?.tons == null ? "—" : qty(Math.round(now.tons * 10) / 10) },
     {
-      key: "price", label: `₪ לטון ${thisYear}`, value: now?.pricePerTon == null ? "—" : money(now.pricePerTon),
-      delta: priceDelta === null ? undefined : <Delta value={priceDelta} good="down" title={`מול ${thisYear - 1}`} />,
+      // The Δ sits on the value line: a line of its own makes the strip 76px, past the 1093×700 budget.
+      key: "price", label: `₪ לטון ${thisYear}`,
+      value: now?.pricePerTon == null ? "—" : priceDelta === null ? money(now.pricePerTon) : (
+        <>
+          {money(now.pricePerTon)}
+          <span className="ms-1.5 text-[12px] font-normal"><Delta value={priceDelta} good="down" title={`מול ${thisYear - 1}`} /></span>
+        </>
+      ),
     },
     { key: "import", label: "יבוא מהטונאז׳", value: now?.importShare == null ? "—" : `${Math.round(now.importShare)}%`, href: filters.hrefFor({ origin: origin === "import" ? null : "import" }), active: origin === "import" },
     { key: "nounit", label: "שורות ללא יחידה", value: int(missingUnit), tone: missingUnit > 0 ? "due" : "neutral", href: noUnitHref, title: "פתיחת השורות ברכש" },
@@ -97,46 +137,134 @@ export function PaperBoard() {
   /* ---------- Pivot columns ---------- */
   const tonsTotal = (year: number) => board.reduce((sum, row) => sum + (row.cells[year]?.tons ?? 0), 0);
   const priceTotal = (year: number) => paperYearFigures(board, year).pricePerTon;
-  const yearColumns: DataColumn<BoardRow>[] = years.flatMap((year) => [
+  /* ---------- Lamination (from invoice lines): its own table, in its own unit ---------- */
+  const lamLines = useMemo(() => laminationLines(lamination.data?.invoiceLines?.lines), [lamination.data]);
+  const laminationRows = useMemo(() => laminationBoard(lamLines, years, originOf).filter(keepRow),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [lamLines, years, originOf, origin, family]);
+  const lamUnit = laminationUnit(laminationRows);
+  const showPaper = !laminationFamily;
+  const showLamination = !family || laminationFamily;
+
+  // Older years collapse first; "כל השנים" brings them back with a horizontal scroll.
+  const { ref: tableRef, fit } = useYearsThatFit(years.length);
+  const [allYears, setAllYears] = useState(false);
+  const shownYears = allYears ? years : years.slice(-Math.min(fit ?? 2, years.length));
+  const hiddenYears = years.length - shownYears.length;
+
+  const yearColumns: DataColumn<BoardRow>[] = shownYears.flatMap((year) => [
     {
-      key: `t:${year}`, header: <span className="num whitespace-nowrap">{year} · טון</span>, width: 76, numeric: true,
+      key: `t:${year}`, header: <span className="num whitespace-nowrap">{year} · טון</span>, width: W.tons, numeric: true,
       cell: (row: BoardRow) => <TonsCell row={row} year={year} />, value: (row: BoardRow) => row.cells[year]?.tons ?? null,
       sum: true, formatTotal: () => qty(Math.round(tonsTotal(year) * 10) / 10),
     },
     {
-      key: `p:${year}`, header: <span className="whitespace-nowrap">₪ לטון</span>, width: 84, numeric: true,
+      key: `p:${year}`, header: <span className="whitespace-nowrap">₪ לטון</span>, width: W.price, numeric: true,
       cell: (row: BoardRow) => <Money value={row.cells[year]?.pricePerTon ?? null} reason="אין שורות בש״ח ביחידת טון או ק״ג" />,
       value: (row: BoardRow) => row.cells[year]?.pricePerTon ?? null, sum: true, formatTotal: () => { const price = priceTotal(year); return price == null ? "—" : money(price); },
     },
   ]);
   const columns: DataColumn<BoardRow>[] = [
-    { key: "family", header: "משפחה", width: 140, cell: (row) => <span className="block truncate font-medium" title={row.family}>{row.family}</span> },
-    { key: "origin", header: "מקור", width: 68, cell: (row) => (row.origin === "unknown" ? <StatusMark text="לא סווג" tone="muted" title="סווגו את הספק במסך ספקים" /> : PAPER_ORIGIN_LABELS[row.origin]) },
-    ...yearColumns,
-    { key: "trend", header: "מגמת ₪ לטון", width: 80, cell: (row) => <Spark values={years.map((year) => row.cells[year]?.pricePerTon ?? null)} title={years.map((year) => `${year}: ${row.cells[year]?.pricePerTon != null ? money(row.cells[year].pricePerTon) : "—"}`).join(" · ")} /> },
     {
-      key: "suppliers", header: "ספקים", width: 150,
-      cell: (row) => (row.suppliers.length ? <span className="block truncate" title={row.suppliers.map((supplier) => supplier.name).join(", ")}><span className="num">{row.suppliers.length}</span> · {row.suppliers[0].name}</span> : <Dash />),
+      key: "family", header: "משפחה", width: W.family, truncate: false,
+      cell: (row) => {
+        // §5.13: a family with lines but no ton unit says so on its own row, with the way to fix it.
+        const missing = years.reduce((sum, year) => sum + (row.cells[year]?.missingUnitLines ?? 0), 0);
+        return (
+          <span className="block min-w-0 leading-tight">
+            <span className="block max-w-[128px] truncate font-medium" title={row.family}>{row.family}</span>
+            {missing ? <Link href={familyNoUnitHref(row.family)} className="block whitespace-nowrap text-[11px] text-primary hover:underline" title="פתיחת השורות ברכש"><bdi className="num">{int(missing)}</bdi> שורות ללא יחידה ›</Link> : null}
+          </span>
+        );
+      },
     },
-    { key: "last", header: "מחיר אחרון", width: 112, numeric: true, cell: (row) => (row.lastPrice ? <span title={`₪ לטון ב-${row.lastPrice.year}`}><Money value={row.lastPrice.value} /> <span className="num text-[11px] text-muted-foreground">{row.lastPrice.year}</span></span> : <Dash />) },
-    { key: "lead", header: "זמן אספקה", width: 84, hideBelow: "xl", cell: () => <Dash reason={NOT_SYNCED_R2} /> },
+    { key: "origin", header: "מקור", width: W.origin, cell: (row) => <OriginCell origin={row.origin} /> },
+    ...yearColumns,
+    {
+      key: "trend", header: "מגמה", width: W.trend,
+      cell: (row) => <Spark values={years.map((year) => row.cells[year]?.pricePerTon ?? null)} title={years.map((year) => `${year}: ${row.cells[year]?.pricePerTon != null ? `${money(row.cells[year].pricePerTon)} לטון` : "—"}`).join(" · ")} />,
+    },
+    { key: "suppliers", header: "ספקים", width: W.suppliers, cell: (row) => <SuppliersCell suppliers={row.suppliers} /> },
+    { key: "last", header: "מחיר אחרון", width: W.last, numeric: true, hideBelow: "xl", cell: (row) => (row.lastPrice ? <span title={`₪ לטון ב-${row.lastPrice.year}`}><Money value={row.lastPrice.value} /> <span className="num text-[11px] text-muted-foreground">{row.lastPrice.year}</span></span> : <Dash />) },
   ];
 
-  /* ---------- Lamination (from invoice lines) ---------- */
-  const laminationRows = useMemo(() => laminationBoard(lamination.data, years), [lamination.data, years]);
+  /* ---------- Lamination columns: the unit in every header (or in every cell when units differ) ---------- */
+  const lamPriceLabel = perUnitLabel(lamUnit);
+  const lamQtyText = (row: LaminationRow, value: number) => (lamUnit ? qty(Math.round(value)) : qty(Math.round(value), row.unit ?? "יח׳"));
+  const lamPriceText = (row: LaminationRow, value: number) => (lamUnit ? unitPrice(value) : `${unitPrice(value)} ל${row.unit ?? "יחידה"}`);
+  // Same 160px per year as the paper table (so the years line up), split 76 + 84: "0.6397 ₪" needs the wider half.
+  const lamUnitShort = lamUnit === "מטר" ? "מ׳" : lamUnit ?? "כמות";
+  const lamYearColumns: DataColumn<LaminationRow>[] = shownYears.flatMap((year) => [
+    {
+      key: `q:${year}`, header: <span className="num whitespace-nowrap" title={`${year} · ${lamUnit ?? "כמות ביחידה שבחשבונית"}`}>{year} · {lamUnitShort}</span>, width: PER_YEAR - 84, numeric: true,
+      cell: (row: LaminationRow) => {
+        const cell = row.cells[year];
+        if (!cell || cell.quantity == null) return <Dash reason={cell ? "ללא יחידה" : "אין רכישות בשנה הזו"} />;
+        return <span className="num whitespace-nowrap" title={`${qty(Math.round(cell.quantity))} ${row.unit ?? ""}`}>{lamQtyText(row, cell.quantity)}</span>;
+      },
+      value: (row: LaminationRow) => row.cells[year]?.quantity ?? null,
+      // A quantity total only in one unit (R7).
+      sum: Boolean(lamUnit), formatTotal: (total: number) => qty(Math.round(total)),
+    },
+    {
+      key: `u:${year}`, header: <span className="whitespace-nowrap">{lamPriceLabel}</span>, width: 84, numeric: true,
+      cell: (row: LaminationRow) => {
+        const price = row.cells[year]?.price ?? null;
+        if (price == null) return <Dash reason="אין מחיר חיובי ביחידה" />;
+        return <bdi dir="ltr" className="num whitespace-nowrap">{lamPriceText(row, price)}</bdi>;
+      },
+      value: (row: LaminationRow) => row.cells[year]?.price ?? null,
+    },
+  ]);
+  const lamColumns: DataColumn<LaminationRow>[] = [
+    { key: "family", header: "משפחה", width: W.family, cell: (row) => <span className="block max-w-[128px] truncate font-medium" title={row.family}>{row.family}</span> },
+    { key: "origin", header: "מקור", width: W.origin, cell: (row) => <OriginCell origin={row.origin} /> },
+    ...lamYearColumns,
+    {
+      key: "trend", header: "מגמה", width: W.trend,
+      cell: (row) => <Spark values={years.map((year) => row.cells[year]?.price ?? null)} title={years.map((year) => `${year}: ${row.cells[year]?.price != null ? `${unitPrice(row.cells[year].price)} ל${row.unit ?? "יחידה"}` : "—"}`).join(" · ")} />,
+    },
+    { key: "suppliers", header: "ספקים", width: W.suppliers, cell: (row) => <SuppliersCell suppliers={row.suppliers} /> },
+    {
+      key: "last", header: "מחיר אחרון", width: W.last, numeric: true, hideBelow: "xl",
+      cell: (row) => {
+        const year = [...years].reverse().find((candidate) => row.cells[candidate]?.price != null);
+        if (year === undefined) return <Dash />;
+        return <span title={`₪ ל${row.unit ?? "יחידה"} ב-${year}`}><bdi dir="ltr" className="num">{lamPriceText(row, row.cells[year].price as number)}</bdi> <span className="num text-[11px] text-muted-foreground">{year}</span></span>;
+      },
+    },
+  ];
 
   /* ---------- Export ---------- */
-  const familyOptions = (paper.data?.paperTypes ?? []).map((value) => ({ value, label: value }));
+  const familyOptions = [...(paper.data?.paperTypes ?? []), ...laminationFamilies(lamLines)].map((value) => ({ value, label: value }));
   const hebrewFilters: Record<string, string> = { ...(origin !== "all" ? { "מקור": PAPER_ORIGIN_LABELS[origin] } : {}), ...(family ? { "משפחה": family } : {}) };
   const exportSpec = useMemo(() => {
     if (!paper.data) return null;
-    const rows = origin === "all" ? paper.data.rows : paper.data.rows.filter((row) => originOf(row.supplier_code) === origin);
-    return paperWorkbookSpec(paper.data, originOf, { rows, filters: hebrewFilters });
+    // Exactly the rows on screen (R8): the paper rows and the lamination rows through the same filters.
+    const rows = showPaper ? paper.data.rows.filter((row) => (origin === "all" || originOf(row.supplier_code) === origin) && (!family || row.paper_type === family)) : [];
+    const lamKept = showLamination ? lamLines.filter((line) => origin === "all" || originOf(line.supplier_code) === origin) : [];
+    const lamSuppliers = laminationSupplierRows(lamKept, years).filter((row) => !family || row.paper_type === family);
+    return paperWorkbookSpec(paper.data, originOf, { rows, filters: hebrewFilters, lamination: { rows: laminationRows, suppliers: lamSuppliers, truncated: Boolean(lamination.data?.invoiceLines?.truncated) } });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paper.data, originOf, origin, family]);
+  }, [paper.data, originOf, origin, family, lamLines, laminationRows, years, showPaper, showLamination]);
+  const chips: ActiveChip[] = [
+    ...(origin !== "all" ? [{ key: "origin", label: `מקור: ${PAPER_ORIGIN_LABELS[origin]}`, onRemove: () => filters.set({ origin: null }) }] : []),
+    ...(family ? [{ key: "family", label: `משפחה: ${family}`, onRemove: () => filters.set({ family: null }) }] : []),
+  ];
 
   const unconfirmed = paper.data?.coverage.unconfirmedLines ?? 0;
   const rangeText = `${date(range.from)}–${date(range.to)}`;
+  const laminationTruncated = Boolean(lamination.data?.invoiceLines?.truncated);
+
+  // One footnote line; the rest sits behind its ⓘ and in the Excel "פרטים" sheet.
+  const footnoteInfo = (
+    <ul className="list-disc space-y-1 ps-4">
+      <li>טונות רק משורות ביחידת טון או ק״ג; ₪ לטון רק משורות בש״ח. * = טונות חלקיים (חלק מהשורות ללא יחידת טון).</li>
+      <li>למינציה: משפחה וגימור נגזרו משם הפריט (לא משם הספק), רק שורות בש״ח, כמות ומחיר ביחידה שבחשבונית ולא בטון. לא נכללת בסה״כ הטונות.{laminationTruncated ? " נטענו 2,000 השורות האחרונות בלבד." : ""}</li>
+      {missingUnit ? <li><Link className="text-primary hover:underline" href={noUnitHref}>{int(missingUnit)} שורות נייר ללא יחידה ›</Link></li> : null}
+      <li>זמן אספקה וצריכה: {NOT_SYNCED_R2}.</li>
+    </ul>
+  );
 
   return (
     <AppPage variant="fluid" className="space-y-2 lg:pt-2">
@@ -146,7 +274,7 @@ export function PaperBoard() {
         tabs={tabs}
         actions={[<AskChip key="ask" label="מחיר לטון: יבוא מול מקומי" prompt={`השוואת מחיר לטון נייר: יבוא מול מקומי, לפי משפחה ושנה, ${rangeText}.`} requires="get_paper_analysis" />]}
         exportSlot={exportSpec ? <ExportButton filename={xlsxFilename("נייר", { search: family || null, from: range.from, to: range.to })} sheets={exportSpec.sheets} details={exportSpec.details} /> : <ExportButton filename="נייר" sheets={[]} disabled />}
-        screen={{ screen: "paper", filters: { ...hebrewFilters, "טווח": rangeText }, counts: { rows: board.length, missingUnit, unconfirmed }, freshness: paper.data?.latestSync ?? undefined }}
+        screen={{ screen: "paper", filters: { ...hebrewFilters, "טווח": rangeText }, counts: { rows: board.length + laminationRows.length, missingUnit, unconfirmed }, freshness: paper.data?.latestSync ?? undefined }}
       />
       <FigureStrip items={figures} loading={paper.loading} ariaLabel="סיכום נייר" note={roles.error ? "מקור הספקים לא נטען" : undefined} />
       <Toolbar>
@@ -160,8 +288,16 @@ export function PaperBoard() {
         />
         <ScopeSwitch<OriginFilter> size="sm" ariaLabel="מקור" value={origin} onChange={(value) => filters.set({ origin: value })} options={[{ value: "all", label: "הכל" }, { value: "local", label: "מקומי" }, { value: "import", label: "יבוא" }]} />
         <ToolbarSelect label="משפחה" placeholder="כל המשפחות" value={family} options={familyOptions} onChange={(value) => filters.set({ family: value || null })} className="w-[160px]" />
-        {paper.refreshing ? <RefreshingHint /> : null}
+        {paper.refreshing || lamination.refreshing ? <RefreshingHint /> : null}
+        {hiddenYears > 0 || allYears ? (
+          <Button type="button" variant="ghost" size="sm" className="ms-auto h-8 px-2 text-[13px] font-normal max-md:hidden" onClick={() => setAllYears((value) => !value)} aria-pressed={allYears}>
+            {allYears ? "השנים האחרונות בלבד" : hiddenYears === 1 ? "עוד שנה קודמת" : <>עוד <span className="num">{hiddenYears}</span> שנים קודמות</>}
+          </Button>
+        ) : null}
       </Toolbar>
+      <ActiveFilterChips chips={chips} onClearAll={() => filters.clear(["origin", "family"])} />
+      <div ref={tableRef}>
+      {showPaper ? (
       <DataTable<BoardRow>
         density="compact"
         scrollX
@@ -186,19 +322,41 @@ export function PaperBoard() {
         }}
         screenContext={{ kind: "analytics", params: { dataset: "paper", from: range.from, to: range.to, origin, family }, rowCount: board.length }}
       />
-      <Footnote>
-        <span className="block">טונות רק משורות ביחידת טון או ק״ג; ₪ לטון רק משורות בש״ח. * = טונות חלקיים (חלק מהשורות ללא יחידת טון).</span>
-        {missingUnit ? <span className="block"><Link className="text-primary hover:underline" href={noUnitHref}>{int(missingUnit)} שורות נייר ללא יחידה ›</Link></span> : null}
-        {unconfirmed ? <span className="block">הסיווג למשפחות נעשה לפי שם הפריט וממתין לאישור רכש (<bdi className="num">{int(unconfirmed)}</bdi> שורות). האישור עצמו עוד לא זמין במסך.</span> : null}
-        <span className="block">זמן אספקה וצריכה: {NOT_SYNCED_R2}.</span>
-      </Footnote>
-      {!family ? (
-        <Section title="למינציה לפי גימור" count={laminationRows.length || null} refreshing={lamination.refreshing}>
-          {lamination.loading ? <SkeletonRows count={3} variant="row" /> : lamination.error ? <InlineError text="לא הצלחנו לטעון את שורות הלמינציה." onRetry={lamination.retry} /> : (
-            <LaminationTable rows={laminationRows} years={years} truncated={Boolean(lamination.data?.invoiceLines?.truncated)} />
-          )}
+      ) : null}
+      </div>
+      {showLamination ? (
+        <Section title={`למינציה (${lamUnit ?? "ביחידה שבחשבונית"}, לא טון)`} count={lamination.data ? laminationRows.length : null} compact>
+          <DataTable<LaminationRow>
+            density="compact"
+            scrollX
+            caption="למינציה לפי גימור, מקור ושנה"
+            columns={lamColumns}
+            rows={laminationRows}
+            rowKey={(row) => row.key}
+            loading={lamination.loading}
+            refreshing={lamination.refreshing}
+            error={lamination.error ? "שורות הלמינציה לא נטענו." : null}
+            onRetry={lamination.retry}
+            totals={lamUnit ? { label: "סה״כ" } : undefined}
+            empty={<EmptyLine text={`לא נרשמו רכישות למינציה ב-${rangeText}.`} />}
+            mobileRow={(row) => {
+              const cell = thisYear !== undefined ? row.cells[thisYear] : undefined;
+              return (
+                <div className="min-w-0">
+                  <div className="flex items-baseline justify-between gap-3 text-[15px]"><span className="truncate">{row.family} · <span className="text-muted-foreground">{PAPER_ORIGIN_LABELS[row.origin]}</span></span><span className="num shrink-0">{cell?.quantity != null ? qty(Math.round(cell.quantity), row.unit) : "—"}</span></div>
+                  <div className="mt-0.5 truncate text-[13px] text-muted-foreground">{cell?.price != null ? `${unitPrice(cell.price)} ל${row.unit ?? "יחידה"}` : "—"}{row.suppliers[0] ? ` · ${row.suppliers[0].name}` : ""}</div>
+                </div>
+              );
+            }}
+            screenContext={{ kind: "analytics", params: { dataset: "lamination", from: range.from, to: range.to, origin, family }, rowCount: laminationRows.length }}
+          />
         </Section>
       ) : null}
+      <Footnote info={footnoteInfo}>
+        {unconfirmed
+          ? <>הסיווג למשפחות לפי שם הפריט ממתין לאישור רכש (<bdi className="num">{int(unconfirmed)}</bdi> שורות).</>
+          : "טונות רק משורות ביחידת טון או ק״ג; ₪ לטון רק משורות בש״ח."}
+      </Footnote>
       <Section title="פריטים שסווגו כנייר" count={paper.data?.items.length ?? null} collapsible>
         <DataTable
           density="compact"
@@ -231,72 +389,11 @@ function TonsCell({ row, year }: { row: BoardRow; year: number }) {
   );
 }
 
-/* ---------- Lamination ---------- */
-
-type LaminationRow = {
-  key: string;
-  finish: string;
-  unit: string | null;
-  cells: Record<number, { quantity: number | null; amount: number; price: number | null }>;
-  suppliers: string[];
-};
-
-function laminationBoard(report: ProcurementReport | null, years: number[]): LaminationRow[] {
-  const lines = (report?.invoiceLines?.lines ?? []).filter((line) => deriveFamily(line.item_name) === "למינציה" && line.currency === "ILS");
-  const map = new Map<string, LaminationRow & { priced: Record<number, { amount: number; qty: number }>; supplierSet: Map<string, number> }>();
-  for (const line of lines) {
-    const year = Number(israelDay(line.invoice_at)?.slice(0, 4));
-    if (!years.includes(year)) continue;
-    const finish = deriveFinish(line.item_name) ?? "ללא גימור מזוהה";
-    const key = `${finish}|${line.unit ?? ""}`;
-    const row = map.get(key) ?? { key, finish, unit: line.unit, cells: {}, suppliers: [], priced: {}, supplierSet: new Map<string, number>() };
-    const cell = row.cells[year] ?? { quantity: null, amount: 0, price: null };
-    if (typeof line.quantity === "number" && line.unit) cell.quantity = (cell.quantity ?? 0) + line.quantity;
-    cell.amount += line.line_amount ?? 0;
-    if (Number(line.quantity) > 0 && Number(line.unit_price) > 0) {
-      const priced = row.priced[year] ?? { amount: 0, qty: 0 };
-      priced.amount += Number(line.unit_price) * Number(line.quantity);
-      priced.qty += Number(line.quantity);
-      row.priced[year] = priced;
-    }
-    row.cells[year] = cell;
-    if (line.supplier_name) row.supplierSet.set(line.supplier_name, (row.supplierSet.get(line.supplier_name) ?? 0) + (line.line_amount ?? 0));
-    map.set(key, row);
-  }
-  return [...map.values()].map(({ priced, supplierSet, ...row }) => {
-    for (const year of Object.keys(row.cells).map(Number)) row.cells[year].price = row.unit && priced[year]?.qty ? priced[year].amount / priced[year].qty : null;
-    return { ...row, suppliers: [...supplierSet.entries()].sort((a, b) => b[1] - a[1]).map(([name]) => name) };
-  }).sort((a, b) => rowAmount(b) - rowAmount(a));
+function OriginCell({ origin }: { origin: PaperOrigin }) {
+  return origin === "unknown" ? <StatusMark text="לא סווג" tone="muted" title="סווגו את הספק במסך ספקים" /> : <>{PAPER_ORIGIN_LABELS[origin]}</>;
 }
 
-const rowAmount = (row: LaminationRow) => Object.values(row.cells).reduce((sum, cell) => sum + cell.amount, 0);
-
-function LaminationTable({ rows, years, truncated }: { rows: LaminationRow[]; years: number[]; truncated: boolean }): ReactNode {
-  const columns: DataColumn<LaminationRow>[] = [
-    { key: "finish", header: "גימור", width: 140, cell: (row) => <span className="font-medium">למינציה {row.finish}</span> },
-    { key: "unit", header: "יחידה", width: 64, cell: (row) => row.unit ?? <StatusMark text="ללא יחידה" tone="due" /> },
-    ...years.flatMap((year) => [
-      { key: `q:${year}`, header: <span className="num whitespace-nowrap">{year} · כמות</span>, width: 88, numeric: true, cell: (row: LaminationRow) => <Num value={row.cells[year]?.quantity ?? null} /> },
-      { key: `p:${year}`, header: <span className="whitespace-nowrap">₪ ליחידה</span>, width: 84, numeric: true, cell: (row: LaminationRow) => (row.cells[year]?.price != null ? <bdi dir="ltr" className="num">{unitPrice(row.cells[year].price)}</bdi> : <Dash />) },
-    ]),
-    { key: "trend", header: "מגמת מחיר", width: 80, cell: (row) => <Spark values={years.map((year) => row.cells[year]?.price ?? null)} /> },
-    { key: "suppliers", header: "ספקים", width: 150, cell: (row) => (row.suppliers.length ? <span className="block truncate" title={row.suppliers.join(", ")}><span className="num">{row.suppliers.length}</span> · {row.suppliers[0]}</span> : <Dash />) },
-  ];
-  return (
-    <div className="space-y-2">
-      <DataTable<LaminationRow>
-        density="compact"
-        scrollX
-        caption="למינציה לפי גימור ושנה"
-        columns={columns}
-        rows={rows}
-        rowKey={(row) => row.key}
-        empty={<EmptyLine text="לא נמצאו שורות למינציה בש״ח בטווח." />}
-      />
-      <Footnote>
-        משפחה וגימור נגזרו משם הפריט (לא לפי שם הספק), רק שורות בש״ח. כמויות ביחידה שבחשבונית, לא בטון.
-        {truncated ? " נטענו 2,000 השורות האחרונות בלבד; צמצמו את הטווח לתמונה מלאה." : ""}
-      </Footnote>
-    </div>
-  );
+function SuppliersCell({ suppliers }: { suppliers: Array<{ name: string }> }) {
+  if (!suppliers.length) return <Dash />;
+  return <span className="block max-w-[96px] truncate" title={suppliers.map((supplier) => supplier.name).join(", ")}><span className="num">{suppliers.length}</span> · {suppliers[0].name}</span>;
 }

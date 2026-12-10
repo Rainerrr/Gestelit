@@ -30,7 +30,7 @@ export const PORTAL_PERIODS: Record<PortalPeriod, string> = {
   quarter: "רבעון",
   ytd: "מתחילת השנה",
   "12m": "12 חודשים",
-  custom: "טווח…",
+  custom: "טווח תאריכים",
 };
 export const PORTAL_PERIOD_PRESETS: readonly PortalPeriod[] = ["today", "7d", "month", "quarter", "ytd", "12m", "custom"];
 
@@ -65,7 +65,7 @@ export function portalPeriodRange(period: PortalPeriod, now: Date = new Date(), 
 
 const parse = (value?: string | null) => (value ? new Date(`${value}T12:00:00`) : undefined);
 
-export function PeriodChips<P extends string = Period>({ value, presets = DEFAULT_PERIOD_PRESETS as unknown as readonly P[], labels = PERIODS as unknown as Record<P, string>, from, to, onChange, className }: {
+export function PeriodChips<P extends string = Period>({ value, presets = DEFAULT_PERIOD_PRESETS as unknown as readonly P[], labels = PERIODS as unknown as Record<P, string>, from, to, onChange, className, disabledPresets, allLabel, onAll, size }: {
   /** null = no chip selected (e.g. a due link with no date window). */
   value: P | null;
   presets?: readonly P[];
@@ -75,6 +75,16 @@ export function PeriodChips<P extends string = Period>({ value, presets = DEFAUL
   to?: string | null;
   onChange: (change: PeriodChange<P>) => void;
   className?: string;
+  /**
+   * Presets the page's data cannot serve: shown disabled with the reason as a tooltip, never dropped, so the set
+   * stays identical app-wide (§1.7). { today: "התלונות נספרות לפי חודש" }.
+   */
+  disabledPresets?: Partial<Record<P, string>>;
+  /** An explicit "הכל" chip before the presets (selected when value is null), e.g. an all-time list. */
+  allLabel?: string;
+  onAll?: () => void;
+  /** compact = 32px chips for the 44px toolbar row (default for the portal presets); default = sales size. */
+  size?: "default" | "compact";
 }) {
   const isDesktop = useIsDesktop();
   const [open, setOpen] = useState(false);
@@ -122,6 +132,10 @@ export function PeriodChips<P extends string = Period>({ value, presets = DEFAUL
   );
 
   const customLabel = value === "custom" && from ? `${shortDate(from)}–${shortDate(to ?? from)}` : labels["custom" as P] ?? PERIODS.custom;
+  const compact = (size ?? (labels === (PORTAL_PERIODS as unknown) ? "compact" : "default")) === "compact";
+  const chipClass = compact
+    ? "inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-3 text-[14px] lg:h-8 lg:px-2.5 lg:text-[13px]"
+    : tokens.chip;
 
   return (
     <Popover open={Boolean(isDesktop) && open} onOpenChange={setOpen}>
@@ -129,18 +143,36 @@ export function PeriodChips<P extends string = Period>({ value, presets = DEFAUL
         ref={rowRef}
         role="radiogroup"
         aria-label="תקופה"
-        className={cn("-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none] lg:mx-0 lg:flex-wrap lg:overflow-visible lg:px-0", className)}
+        className={cn(
+          "-mx-4 flex overflow-x-auto px-4 pb-1 [scrollbar-width:none] lg:mx-0 lg:px-0",
+          compact ? "gap-1.5 lg:pb-0" : "gap-2 lg:flex-wrap lg:overflow-visible",
+          className,
+        )}
       >
+        {allLabel && onAll ? (
+          <button
+            type="button"
+            role="radio"
+            aria-checked={value === null}
+            onClick={onAll}
+            className={cn(chipClass, tokens.focusRing, value === null ? tokens.chipSelected : tokens.chipIdle)}
+          >
+            {allLabel}
+          </button>
+        ) : null}
         {presets.map((preset) => {
           const selected = preset === value;
+          const disabledReason = disabledPresets?.[preset];
           const chip = (
             <button
               key={preset}
               type="button"
               role="radio"
               aria-checked={selected}
+              disabled={Boolean(disabledReason)}
+              title={disabledReason || undefined}
               onClick={() => (preset === "custom" ? openCustom() : onChange({ period: preset }))}
-              className={cn(tokens.chip, tokens.focusRing, selected ? tokens.chipSelected : tokens.chipIdle)}
+              className={cn(chipClass, tokens.focusRing, selected ? tokens.chipSelected : tokens.chipIdle, disabledReason && "cursor-not-allowed opacity-50 hover:bg-background")}
             >
               {preset === "custom" ? customLabel : labels[preset]}
             </button>

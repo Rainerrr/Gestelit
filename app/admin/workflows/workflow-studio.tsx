@@ -46,7 +46,7 @@ import { JobCreationWizard } from "../manage/_components/job-creation-wizard";
 /**
  * מסלולים `/admin/workflows` (admin spec §5.8): the one place to edit station routes (the old ניהול › תבניות
  * תהליך tab is merged in here). ≥1280: library (280) | editor side by side; below: [ספרייה] [עורך] tabs (`?pane=`).
- * URL state: ?preset=<id>|new · ?pane=library|editor · ?q · ?binaId (coming from a PKA release).
+ * URL state: ?preset=<id>|new · ?tab=library (editor is the default; old ?pane= still read) · ?q · ?binaId (coming from a PKA release).
  * "הוספת עבודה ידנית" is an admin-only ⋯ item with a confirm. Agents live in a collapsed "סוכנים (ניסיוני)" section.
  */
 
@@ -73,7 +73,8 @@ export const WorkflowStudio = ({ binaId }: { binaId?: string }) => {
   const { get, set } = useUrlParams();
   const isWide = useIsWide();
   const presetParam = get("preset");
-  const pane = get("pane") === "editor" ? "editor" : "library";
+  // ?tab=library|editor (R13); the old ?pane= still works. Below 1280 the editor opens by default (§5.8: editor above the fold).
+  const pane = (get("tab") ?? get("pane")) === "library" ? "library" : "editor";
   const q = get("q") ?? "";
 
   const [sourceOrder, setSourceOrder] = useState<Record<string, unknown> | null>(null);
@@ -169,8 +170,8 @@ export const WorkflowStudio = ({ binaId }: { binaId?: string }) => {
   useEffect(() => {
     if (loading || loadError) return;
     if (!presetParam) {
-      // Wide screens open the first route so the editor is never empty above the fold (§5.8 acceptance).
-      if (isWide && presets[0] && appliedRef.current === null) set({ preset: presets[0].id });
+      // Open the first route so the editor is never empty above the fold (§5.8 acceptance), unless the library tab is open.
+      if (isWide !== null && (isWide || pane === "editor") && presets[0] && appliedRef.current === null) set({ preset: presets[0].id });
       return;
     }
     if (appliedRef.current === presetParam) return;
@@ -178,14 +179,14 @@ export const WorkflowStudio = ({ binaId }: { binaId?: string }) => {
     if (!target) return;
     appliedRef.current = presetParam;
     applySelection(target);
-  }, [loading, loadError, presetParam, presets, isWide, applySelection, set]);
+  }, [loading, loadError, presetParam, presets, isWide, pane, applySelection, set]);
 
   const choose = (preset: PipelinePresetWithSteps | "new") => {
     if (dirty) {
       setPendingSelection(preset);
       return;
     }
-    set({ preset: preset === "new" ? "new" : preset.id, pane: "editor" });
+    set({ preset: preset === "new" ? "new" : preset.id, tab: null, pane: null });
   };
 
   const handleSave = async (continueToOrder = false) => {
@@ -256,12 +257,8 @@ export const WorkflowStudio = ({ binaId }: { binaId?: string }) => {
     {
       key: "name",
       header: "מסלול",
-      cell: (row) => (
-        <span className="block min-w-0">
-          <span className="block truncate">{row.name}</span>
-          <span className="block truncate text-[12px] text-ink-3">{orderedSteps(row).map((s) => s.station?.name).filter(Boolean).join(" ← ")}</span>
-        </span>
-      ),
+      // One line, so the compact row stays 36px; the route is the tooltip (and the editor, one click away).
+      cell: (row) => <span className="block truncate" title={orderedSteps(row).map((s) => s.station?.name).filter(Boolean).join(" ← ")}>{row.name}</span>,
       exportValue: (row) => row.name,
     },
     { key: "route", header: "תחנות במסלול", noExport: false, hideBelow: "xl", width: 0, cell: () => null, exportValue: (row) => orderedSteps(row).map((s) => s.station?.name).filter(Boolean).join(" ← ") },
@@ -285,7 +282,8 @@ export const WorkflowStudio = ({ binaId }: { binaId?: string }) => {
       cell: (row) => <RowMenu items={[{ label: "עריכה", onSelect: () => choose(row) }, { label: "מחיקה…", danger: true, onSelect: () => setDeleting(row) }]} />,
     },
   ];
-  const tableColumns = columns.filter((column) => column.key !== "route");
+  // The 280px library shows name · stations · ⋯; the route text and approvals stay in the Excel.
+  const tableColumns = columns.filter((column) => column.key !== "route" && column.key !== "approvals");
 
   if (hasAccess === false) return null;
 
@@ -308,7 +306,7 @@ export const WorkflowStudio = ({ binaId }: { binaId?: string }) => {
         columns={tableColumns}
         rows={visible}
         rowKey={(row) => row.id}
-        rowHref={(row) => `/admin/workflows?${new URLSearchParams({ ...(binaId ? { binaId } : {}), preset: row.id, pane: "editor", ...(q ? { q } : {}) })}`}
+        rowHref={(row) => `/admin/workflows?${new URLSearchParams({ ...(binaId ? { binaId } : {}), preset: row.id, ...(q ? { q } : {}) })}`}
         selectedKey={selectedId}
         loading={loading}
         error={loadError ? "לא הצלחנו לטעון את המסלולים." : null}
@@ -414,8 +412,9 @@ export const WorkflowStudio = ({ binaId }: { binaId?: string }) => {
 
       {isWide === false ? (
         <PageTabs
-          param="pane"
           ariaLabel="תצוגה"
+          value={pane}
+          onChange={(id) => set({ tab: id === "editor" ? null : id, pane: null })}
           tabs={[{ id: "library", label: "ספרייה", count: loading ? null : presets.length }, { id: "editor", label: selectedId ? name || "עורך" : "עורך" }]}
         />
       ) : null}
@@ -445,7 +444,7 @@ export const WorkflowStudio = ({ binaId }: { binaId?: string }) => {
                 if (!pendingSelection) return;
                 appliedRef.current = pendingSelection === "new" ? "new" : pendingSelection.id;
                 applySelection(pendingSelection);
-                set({ preset: pendingSelection === "new" ? "new" : pendingSelection.id, pane: "editor" });
+                set({ preset: pendingSelection === "new" ? "new" : pendingSelection.id, tab: null, pane: null });
               }}
             >
               מעבר ללא שמירה

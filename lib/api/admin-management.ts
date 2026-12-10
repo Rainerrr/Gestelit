@@ -411,12 +411,11 @@ export async function fetchRecentSessionsAdminApi(params?: {
 export async function fetchStatusEventsAdminApi(
   sessionIds: string[],
 ): Promise<{ events: SessionStatusEvent[] }> {
+  // GET, not POST: opening a page never POSTs (R14).
+  const query = new URLSearchParams({ sessionIds: sessionIds.join(",") });
   const response = await fetch(
-    "/api/admin/dashboard/status-events",
-    createAdminRequestInit({
-      method: "POST",
-      body: JSON.stringify({ sessionIds }),
-    })
+    `/api/admin/dashboard/status-events?${query.toString()}`,
+    createAdminRequestInit()
   );
   return handleResponse(response);
 }

@@ -176,7 +176,7 @@ export const WorkflowAiPanel = ({
               aria-live="polite"
             >
               <div>
-                <p className="text-xs text-primary">
+                <p className="text-xs text-muted-foreground">
                   {result.mode === "draft" ? "טיוטה מוצעת" : "סקירת התהליך"}
                 </p>
                 <h4 className="mt-1 font-semibold">{result.plan.name}</h4>
@@ -190,7 +190,7 @@ export const WorkflowAiPanel = ({
                     <strong>{i + 1}. </strong>
                     {s.reason}
                     {s.requiresFirstProductApproval && (
-                      <span className="mr-2 text-xs text-primary">
+                      <span className="mr-2 text-xs text-muted-foreground">
                         אישור מוצר ראשון
                       </span>
                     )}

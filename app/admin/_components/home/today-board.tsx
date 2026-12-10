@@ -10,12 +10,15 @@ import { PageHeader } from "@/components/kit/page/page-header";
 import { FigureStrip, type FigureArea, type FigureItem } from "@/components/kit/data/figure-strip";
 import { EmptyLine, SkeletonRows } from "@/components/kit/data/states";
 import { ExportButton } from "@/components/kit/data/export-button";
+import { Spark } from "@/components/kit/data/spark";
 import { useBinaFreshness } from "@/components/kit/shell/freshness-chip";
 import { portalPeriodRange } from "@/components/kit/page/period-chips";
 import { AskChip } from "@/components/ai/ask-chip";
 import { usePortal } from "@/contexts/PortalContext";
 import { useNotification } from "@/contexts/NotificationContext";
 import { canAccessHrRole } from "@/lib/auth/hr-access";
+import { chipsForScreen } from "@/lib/ai/screen-registry";
+import { nudgeForScreen } from "@/lib/ai/nudges";
 import { israelDate } from "@/lib/manufacturing/overview";
 import { xlsxFilename } from "@/lib/export/xlsx-filename";
 import { DASH, UNAVAILABLE, date, freshness, int, shortDate, time, weekdayDate } from "@/lib/format/display";
@@ -36,6 +39,7 @@ import {
   loadReportCounts,
   loadSales,
   productionFigures,
+  sparkDays,
   type ChangeLine,
 } from "./today-data";
 
@@ -73,7 +77,26 @@ function RowRetry({ text = "לא הצלחנו לטעון", onRetry }: { text?: s
   );
 }
 
+/** "משמרות שהסתיימו ביום · 14 יום: סה״כ 41 · שיא 9 · היום 0" for the spark's title and label. */
+const sparkTitle = (what: string, values: Array<number | null> | null | undefined) => {
+  const known = (values ?? []).filter((value): value is number => typeof value === "number");
+  if (!known.length) return `${what} · 14 יום: ${UNAVAILABLE}`;
+  const last = values?.[values.length - 1];
+  return `${what} · 14 יום: סה״כ ${int(known.reduce((sum, value) => sum + value, 0))} · שיא ${int(Math.max(...known))} · היום ${typeof last === "number" ? int(last) : DASH}`;
+};
+
+/** The 64px 14-day spark of an area row (§6.1). An unknown series keeps the empty 64px slot so the column aligns. */
+const areaSpark = (what: string, values: Array<number | null> | null | undefined, today: string) => {
+  const title = sparkTitle(what, values);
+  return (
+    <span title={title} className="max-md:hidden">
+      <Spark values={values ?? sparkDays(today).map(() => null)} width={64} height={16} min={0} title={title} label={title} />
+    </span>
+  );
+};
+
 function useChangesOpen() {
+  // Open by default (§5.2 / §6.1 wireframe); closed only after the viewer collapsed it (remembered per browser).
   const [open, setOpen] = useState(true);
   useEffect(() => {
     let stored: string | null = null;
@@ -82,9 +105,7 @@ function useChangesOpen() {
     } catch {
       stored = null;
     }
-    // Remembered choice first; otherwise open only when the viewport leaves room for the queue (1093×700 floor).
-    const next = stored === "1" ? true : stored === "0" ? false : window.innerHeight >= 820;
-    if (next !== true) queueMicrotask(() => setOpen(next));
+    if (stored === "0") queueMicrotask(() => setOpen(false));
   }, []);
   const change = (next: boolean) => {
     setOpen(next);
@@ -105,6 +126,7 @@ export function TodayBoard() {
   const week = useMemo(() => portalPeriodRange("7d"), []);
 
   const production = useSource(loadProduction, "production", { pollMs: POLL_MS });
+  // Sales figures come from the team adapters; a role without team view gets 401/403 once, then no row and no poll.
   const incoming = useSource(loadIncoming, "incoming", { pollMs: POLL_MS * 5 });
   const reports = useSource(loadReportCounts, "reports", { pollMs: POLL_MS });
   const sales = useSource(loadSales, "sales", { pollMs: POLL_MS * 5 });
@@ -140,6 +162,7 @@ export function TodayBoard() {
   })();
 
   const salesFigures = sales.data;
+  const salesHidden = sales.forbidden && !salesFigures;
   const people_ = people.data;
   const floorData = floor.data;
   const lastShiftDay = israelDayOf(floorData?.lastShift ?? null);
@@ -151,38 +174,46 @@ export function TodayBoard() {
       label: "ייצור",
       href: "/admin/jobs",
       figures: [
-        figure("late", "באיחור", prod?.late, { loading: production.loading, tone: "late", href: "/admin/jobs?due=late" }),
-        figure("today", "להיום", prod?.dueToday, { loading: production.loading, tone: "due", href: "/admin/jobs?due=today" }),
+        // עבודות reads ?f= (floor-data FloorFigure): the same open, non-test jobs and the same late/today rule.
+        figure("late", "באיחור", prod?.late, { loading: production.loading, tone: "late", href: "/admin/jobs?f=late" }),
+        figure("today", "להיום", prod?.dueToday, { loading: production.loading, tone: "due", href: "/admin/jobs?f=today" }),
         figure("release", "ממתינות לשחרור", toRelease, { loading: incoming.loading, href: "/admin/release" }),
         figure("malfunctions", "תקלות פתוחות", openMalfunctions, { loading: reports.loading, tone: "late", href: "/admin/reports?type=malfunction&status=open" }),
       ],
+      spark: areaSpark("משמרות שהסתיימו ביום", floorData?.shiftsPerDay, today),
       exception: productionException,
     },
-    {
+    ...(salesHidden ? [] : [{
       key: "sales",
       label: "מכירות",
       href: "/sales/team",
       figures: [
-        figure("followups", "פולואפים באיחור", salesFigures?.overdueFollowUps, { loading: sales.loading, tone: "late", href: "/sales/activity?scope=team&followup=late" }),
+        // The activity feed reads ?due=overdue (no period): the open follow-up statuses past their date, the same set
+        // the team summary counts (sales team "באיחור" uses the same link).
+        figure("followups", "פולואפים באיחור", salesFigures?.overdueFollowUps, { loading: sales.loading, tone: "late", href: "/sales/activity?scope=team&due=overdue" }),
         figure("quotes", "הצעות ללא תגובה", salesFigures?.staleQuotes, { loading: sales.loading, tone: "due", href: "/sales/team#quotes" }),
-        figure("reports", "דיווחים היום", salesFigures?.reportsToday, { loading: sales.loading, href: "/sales/activity?period=today&scope=team" }),
+        figure("reports", "דיווחים היום", salesFigures?.reportsToday, { loading: sales.loading, href: "/sales/activity?scope=team&period=today" }),
       ],
+      spark: areaSpark("דיווחי מכירות ביום", salesFigures?.reportsPerDay, today),
       exception: sales.error && !salesFigures
         ? { text: <RowRetry text="נתוני המכירות לא זמינים" onRetry={sales.retry} /> }
         : salesFigures?.topStale
           ? { text: `${salesFigures.topStale.customer}: הצעה ממתינה ${salesFigures.topStale.days} ימים`, href: "/sales/team#quotes" }
           : null,
-    },
+    } satisfies FigureArea]),
     {
       key: "purchasing",
       label: "רכש וכספים",
       href: "/purchasing",
       figures: [
         figure("invoiceLines", "שורות חשבונית ספק · 7 ימים", purchasing.data?.linesThisWeek, { loading: purchasing.loading, href: `/purchasing?period=7d` }),
-        figure("missingUnit", "שורות בלי יחידה", purchasing.data?.missingUnit, { loading: purchasing.loading, tone: "due", href: "/purchasing?quality=no_unit" }),
+        // The ledger reads ?flag=nounit (its "שורות ללא יחידה" figure), over its default period, as this count does.
+        figure("missingUnit", "שורות בלי יחידה", purchasing.data?.missingUnit, { loading: purchasing.loading, tone: "due", href: "/purchasing?flag=nounit" }),
         // Decision Q2: never a debt figure on היום; the estimate lives on חשבוניות פתוחות.
         { key: "debt", label: "חוב לקוחות", value: DASH, title: "הערכה בלבד, ראו חשבוניות פתוחות", href: "/purchasing/finance" },
       ],
+      // No daily series for supplier lines yet: the empty slot keeps the spark column aligned.
+      spark: areaSpark("שורות חשבונית ספק ביום", null, today),
       exception: purchasing.error && !purchasing.data ? { text: <RowRetry onRetry={purchasing.retry} /> } : { text: "תשלומים לספקים: לא מסונכרן" },
     },
     ...(hr
@@ -191,13 +222,15 @@ export function TodayBoard() {
           label: "אנשים",
           href: "/admin/hr/attendance",
           figures: [
+            // The attendance board's "לבדיקה" filter over the same Sunday-first week (it reads ?week=, not from/to).
             figure("attendance", "לבדיקה בנוכחות", people_?.toCheck, {
               loading: people.loading,
               tone: "due",
-              href: `/admin/hr/attendance?status=flagged${people_?.range ? `&from=${people_.range.from}&to=${people_.range.to}` : ""}`,
+              href: `/admin/hr/attendance?status=flagged${people_?.week ? `&week=${people_.week}` : ""}`,
             }),
             figure("complaints", "פניות חדשות", people_?.newComplaints, { loading: people.loading, tone: "due", href: "/admin/hr/complaints?status=new" }),
           ],
+          spark: areaSpark("ימי עבודה לבדיקה", people_?.flaggedPerDay, today),
           exception: people.error && !people_ ? { text: <RowRetry onRetry={people.retry} /> } : null,
         } satisfies FigureArea]
       : []),
@@ -208,15 +241,17 @@ export function TodayBoard() {
       figures: floorReporting
         ? [
             figure("shifts", "משמרות פתוחות עכשיו", prod?.activeShifts, { loading: production.loading, href: "/admin/jobs" }),
+            // Plain text: no workers filter shows "ever opened a shift" (עובדים' "בלי דיווח" is a 30-day window), so
+            // a link would open a list with a different count (§8.3 every figure is a filter of the same count).
             {
               key: "workers",
               label: "עובדים שדיווחו",
               value: floorData?.reporting != null && floorData.workers != null ? `${int(floorData.reporting)}/${int(floorData.workers)}` : DASH,
-              title: floorData ? undefined : UNAVAILABLE,
-              href: "/admin/workers",
+              title: floorData ? "עובדים פעילים שפתחו משמרת ברצפה לפחות פעם אחת, מתוך כל העובדים הפעילים" : UNAVAILABLE,
             },
           ]
         : [],
+      spark: areaSpark("עובדים שדיווחו ביום", floorData?.workersPerDay, today),
       exception: floor.error && !floorData
         ? { text: <RowRetry onRetry={floor.retry} /> }
         : floor.loading
@@ -257,12 +292,38 @@ export function TodayBoard() {
   if (typeof toRelease === "number") counts.toRelease = toRelease;
   if (typeof openMalfunctions === "number") counts.openMalfunctions = openMalfunctions;
   if (typeof salesFigures?.overdueFollowUps === "number") counts.overdueFollowUps = salesFigures.overdueFollowUps;
+  // 0 = the sales source is not readable for this role (403): lets the registry hide the sales chip in search/dock too.
+  if (salesHidden) counts.salesReadable = 0;
+  else if (salesFigures) counts.salesReadable = 1;
   if (typeof purchasing.data?.missingUnit === "number") counts.missingUnit = purchasing.data.missingUnit;
   if (typeof people_?.toCheck === "number") counts.attendanceToCheck = people_.toCheck;
   if (typeof people_?.newComplaints === "number") counts.newComplaints = people_.newComplaints;
 
-  const late = prod?.late ?? 0;
   const [changesOpen, setChangesOpen] = useChangesOpen();
+
+  // ✦ one chip set per screen (lib/ai/screen-registry.ts), in the order search and the dock show it. The ⤓ export
+  // chip is the queue's own "⤓ ייצוא" on the table title row. The sales chip is dropped while sales is not readable.
+  // The "מה השתנה מאתמול" chip is dropped here: the section of the same name sits right under the chips (search and
+  // the dock still offer it).
+  const nudge = role ? nudgeForScreen("today", { role, counts }) : null;
+  const chips = role
+    ? chipsForScreen("today", { role, counts, filters: {} }).filter(
+        (chip) => chip.kind !== "export" && chip.id !== "since-yesterday" && !(chip.id === "sales-month" && salesHidden),
+      )
+    : [];
+  const changesToggle = (
+    <button
+      type="button"
+      aria-expanded={changesOpen}
+      aria-controls="today-changes"
+      onClick={() => setChangesOpen(!changesOpen)}
+      className={cn("inline-flex min-h-7 shrink-0 items-center gap-1 rounded text-[13px] font-semibold", tokens.focusRing)}
+    >
+      {changesOpen ? <ChevronDown className="h-4 w-4" aria-hidden /> : <ChevronLeft className="h-4 w-4" aria-hidden />}
+      מה השתנה מאתמול
+      {!changesLoading ? <span className="num font-normal text-muted-foreground">({changes.length})</span> : null}
+    </button>
+  );
 
   return (
     <AppPage variant="fluid" className="space-y-3">
@@ -277,65 +338,62 @@ export function TodayBoard() {
         screen={{ screen: "today", filters: {}, counts, freshness: syncFresh?.text }}
       />
 
-      {/* 5 rows × 40px at ≥md (spec §6.1); the kit's 56px default would push the queue below the laptop fold. */}
-      <FigureStrip variant="board" areas={areas} ariaLabel="תמונת העסק" className="md:[&>div]:min-h-10 md:[&>div]:py-1.5" />
+      {/*
+        5 rows × 40px at ≥md (spec §6.1). The figures column is a fixed 380px so the 64px sparks line up as a column;
+        on the phone an area block shows its first 2 figures, then the exception link (§6.1 phone).
+        The kit moves the exception to its own line under a 900px-wide board (the dock open). At the client laptop
+        (1093, board ≈836px) that doubled every row and pushed the queue below the fold (§5.2: ≥5 queue rows), so a
+        board ≥800px keeps label · figures · spark · exception on one 40px line, the sentence truncated.
+      */}
+      <FigureStrip
+        variant="board"
+        areas={areas}
+        ariaLabel="תמונת העסק"
+        className={cn(
+          "md:[&>div]:min-h-10 md:[&>div]:py-1.5 md:[&>div>div]:w-[380px] md:[&>div>div]:shrink-0 max-md:[&>div>div>*:nth-child(n+3)]:hidden",
+          "md:[@container_(min-width:800px)]:[&>div]:!flex-nowrap md:[@container_(min-width:800px)]:[&_.figure-board-exception]:!basis-auto md:[@container_(min-width:800px)]:[&_.figure-board-exception]:!ms-auto",
+        )}
+      />
 
-      {/* Nudge + ✦ chips + the "מה השתנה מאתמול" disclosure: one 36px row at the laptop width (spec §6.1). */}
-      <div className="-mx-4 flex min-h-9 items-center gap-2 overflow-x-auto px-4 [scrollbar-width:none] lg:mx-0 lg:flex-wrap lg:overflow-visible lg:px-0">
-        {late > 0 && prod ? (
-          <AskChip
-            variant="nudge"
-            label={`${int(late)} עבודות באיחור${prod.noShift ? `, ${int(prod.noShift)} בלי משמרת` : ""}. להציג למה? ›`}
-            prompt="אילו עבודות באיחור, למה, ובאיזו תחנה כל אחת תקועה? טבלה עם פק״ע, לקוח, תאריך אספקה, ימי איחור ותחנה נוכחית."
-            requires="get_late_or_risky_work_orders"
-            className="shrink-0 lg:me-2"
-          />
-        ) : null}
-        {changes.length > 0 ? (
-          <AskChip
-            label="מה מזה דחוף?"
-            prompt={`אלה השינויים מאתמול במסך היום:\n${changes.map((line) => `- ${line.text}`).join("\n")}\nמה מזה דחוף ולמה? תשובה קצרה.`}
-            requires="get_late_or_risky_work_orders"
-          />
-        ) : null}
-        <AskChip
-          label="מכירות החודש מול חודש שעבר"
-          prompt="מה סך החשבוניות ללקוחות מתחילת החודש עד היום, מול אותה תקופה בחודש שעבר? טבלה לפי לקוח עם שני הסכומים וההפרש."
-          requires="get_sales_invoice_summary"
-          roles={["admin"]}
-        />
-        <button
-          type="button"
-          aria-expanded={changesOpen}
-          aria-controls="today-changes"
-          onClick={() => setChangesOpen(!changesOpen)}
-          className={cn("inline-flex min-h-9 shrink-0 items-center gap-1 rounded text-[13px] font-semibold lg:ms-auto", tokens.focusRing)}
-        >
-          {changesOpen ? <ChevronDown className="h-4 w-4" aria-hidden /> : <ChevronLeft className="h-4 w-4" aria-hidden />}
-          מה השתנה מאתמול
-          {!changesLoading ? <span className="num font-normal text-muted-foreground">({changes.length})</span> : null}
-        </button>
-      </div>
-
-      {changesOpen ? (
-        <section id="today-changes" aria-label="מה השתנה מאתמול" className="border-b pb-2">
-          {changesLoading ? (
-            <SkeletonRows count={3} variant="line" className="py-1" />
-          ) : changes.length === 0 ? (
-            <EmptyLine className="px-0 py-1" text="לא השתנה דבר מאתמול: אין פק״עות חדשות, עבודות שעברו לאיחור, תקלות או פניות חדשות." />
-          ) : (
-            <ul className="space-y-0.5">
-              {changes.map((line) => (
-                <li key={line.key}>
-                  <Link href={line.href} className={cn("inline-flex min-h-6 items-center text-[13px] hover:underline", line.tone === "late" ? "text-late" : line.tone === "due" ? "text-due" : "text-foreground")}>
-                    {line.text} ›
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+      {/*
+        Nudge + ✦ chips: one 36px row at the laptop width (§6.1). Below xl the chips scroll inside their own strip
+        (faded at the end) rather than wrap, so the queue keeps its rows above the fold.
+      */}
+      {nudge || chips.length ? (
+        <div className="-mx-4 flex min-h-9 min-w-0 items-center gap-2 overflow-x-auto px-4 [scrollbar-width:none] md:mx-0 md:px-0 max-xl:md:[mask-image:linear-gradient(to_left,#000_calc(100%_-_32px),transparent)] xl:flex-wrap xl:overflow-visible">
+          {nudge ? <AskChip variant="nudge" label={nudge.text} prompt={nudge.prompt} requires={nudge.requires} className="shrink-0 md:me-2" /> : null}
+          {chips.map((chip) => (
+            <AskChip key={chip.id} label={chip.label} prompt={chip.prompt} requires={chip.requires} roles={chip.roles} />
+          ))}
+        </div>
       ) : null}
+
+      {/*
+        "מה השתנה מאתמול": open by default, collapse remembered. md+: the title and its linked lines share one wrapping
+        line (the §5.2 wireframe), so the queue keeps ≥5 rows above the fold at 1093×700. Phone: a heading, then a list.
+      */}
+      <section aria-label="מה השתנה מאתמול" className="flex flex-col gap-x-4 md:flex-row md:flex-wrap md:items-center">
+        {changesToggle}
+        {changesOpen ? (
+          <div id="today-changes" className="min-w-0 md:flex-1">
+            {changesLoading ? (
+              <SkeletonRows count={1} variant="line" className="py-1 md:max-w-md" />
+            ) : changes.length === 0 ? (
+              <EmptyLine className="px-0 py-1" text="לא השתנה דבר מאתמול: אין פק״עות חדשות, עבודות שעברו לאיחור, תקלות או פניות חדשות." />
+            ) : (
+              <ul className="space-y-0.5 md:flex md:flex-wrap md:items-center md:gap-x-4 md:space-y-0">
+                {changes.map((line) => (
+                  <li key={line.key}>
+                    <Link href={line.href} className={cn("inline-flex min-h-6 items-center text-[13px] hover:underline", tokens.focusRing, line.tone === "late" ? "text-late" : line.tone === "due" ? "text-due" : "text-foreground")}>
+                      {line.text} ›
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ) : null}
+      </section>
 
       {/* Phone: no work queue (it sits behind the עבודות tab). */}
       <div className="hidden md:block">

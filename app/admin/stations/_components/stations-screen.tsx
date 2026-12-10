@@ -372,12 +372,13 @@ export function StationsScreen() {
   ];
 
   return (
-    <AppPage variant="fluid">
+    <AppPage variant="fluid" className="space-y-3 lg:space-y-2.5">
       <PageHeader
         title="תחנות"
         context={loading ? "טוען…" : (
           <span>
             {int(activeCount)} תחנות פעילות{inactiveCount ? ` · ${int(inactiveCount)} מושבתות` : ""}
+            {view === "stations" && rows.length !== activeCount ? <> · <span className="num">מוצגות {int(rows.length)}</span></> : null}
             {loadedAt ? <> · <span className="num">עודכן {time(loadedAt)}</span></> : null}
           </span>
         )}
@@ -427,14 +428,15 @@ export function StationsScreen() {
             ) : null}
             <ActiveFilterChips chips={chips} onClearAll={() => { setSearch(""); set({ q: null, type: null }); }} />
           </div>
-          <Section title="תחנות" count={loading ? null : rows.length} refreshing={refreshing}
-            footnote={maintenanceError ? <p className="text-[12px] text-ink-3">לא הצלחנו לטעון את מעקב הטיפולים, ולכן עמודת טיפול הבא ריקה.</p> : null}>
+          {/* No section title: "תחנות" is already the h1 and the tab; the count is in the tab (R12). */}
+          <div className="space-y-2">
             <DataTable
               density="compact"
               columns={tableColumns}
               rows={rows}
               rowKey={(row) => row.station.id}
               loading={loading}
+              refreshing={refreshing}
               error={error}
               onRetry={() => void load("initial")}
               selectedKey={editParam ?? checklistParam}
@@ -452,7 +454,8 @@ export function StationsScreen() {
                 </div>
               )}
             />
-          </Section>
+          {maintenanceError ? <p className="text-[12px] text-ink-3">לא הצלחנו לטעון את מעקב הטיפולים, ולכן עמודת טיפול הבא ריקה.</p> : null}
+          </div>
         </>
       ) : (
         <Section title="טיפולים" count={loading ? null : serviceRows.length} refreshing={refreshing} error={maintenanceError ? "לא הצלחנו לטעון את מעקב הטיפולים." : null} onRetry={() => void load("refresh")}>

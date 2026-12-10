@@ -3,7 +3,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Loader2, Lock, Plus, Search, Sparkles, X } from "lucide-react";
+import { ArrowRight, Loader2, Lock, Plus, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useSalesSession } from "@/lib/sales/use-sales-session";
@@ -150,8 +150,8 @@ function ResultsList({
               </div>
             ) : option.kind === "ask" ? (
               <div id={optionId} role="option" aria-selected={active} className={cn(rowClass, "text-[14px]")} onMouseEnter={() => setActiveIndex(index)} onClick={() => onSelect(option)}>
-                <Sparkles className="h-4 w-4 text-primary" aria-hidden />
-                שאלו את הנתונים: &quot;{option.q}&quot;
+                <span aria-hidden className="text-primary">✦</span>
+                שאלו: &quot;{option.q}&quot;
               </div>
             ) : (
               <div id={optionId} role="option" aria-selected={active} className={cn(rowClass, "text-[14px] text-primary")} onMouseEnter={() => setActiveIndex(index)} onClick={() => onSelect(option)}>
@@ -274,7 +274,7 @@ function SearchField({ className }: { className?: string }) {
       />
       <span className="pointer-events-none absolute end-2 top-1/2 flex -translate-y-1/2 items-center gap-1">
         {model.search.searching ? <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" aria-label="מחפש…" /> : null}
-        {!query ? <kbd className="rounded border bg-muted px-1.5 text-[11px] text-muted-foreground">/</kbd> : null}
+        {!query ? <kbd className="rounded border bg-sunken px-1.5 font-sans text-[11px] text-muted-foreground">Ctrl K</kbd> : null}
       </span>
       {showDropdown ? (
         <div

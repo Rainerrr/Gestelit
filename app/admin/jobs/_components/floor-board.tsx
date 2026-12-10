@@ -52,6 +52,7 @@ import {
   findFloorRow,
   floorCounts,
   isFloorFigure,
+  routeDisplay,
   sortFloorRows,
   stuckCount,
   type FloorFigure,
@@ -94,10 +95,11 @@ function RouteCell({ row }: { row: FloorRow }) {
 function openColumns(): DataColumn<FloorRow>[] {
   return [
     { key: "number", header: "פק״ע", width: 72, sortable: true, cell: (row) => <span data-job={row.number}><IdCell value={row.number} /></span> },
-    { key: "customer", header: "לקוח", width: 150, sortable: true, cell: (row) => <span title={row.customer ?? undefined}>{row.customer ?? <Dash />}</span> },
-    { key: "product", header: "מוצר", cell: (row) => <span title={row.product ?? undefined} className="text-muted-foreground">{row.product ?? "—"}</span> },
+    { key: "customer", header: "לקוח", width: 140, sortable: true, cell: (row) => <span title={row.customer ?? undefined}>{row.customer ?? <Dash />}</span> },
+    // Widths sum to ≤ the 1093 surface (~835px) with "דיווח אחרון" hidden below xl: no sideways scroll (§5.4).
+    { key: "product", header: "מוצר", minWidth: 140, cell: (row) => <span title={row.product ?? undefined} className="text-muted-foreground">{row.product ?? "—"}</span> },
     { key: "due", header: "אספקה", width: 104, sortable: true, cell: (row) => <DueCell value={row.due?.slice(0, 10)} /> },
-    { key: "route", header: "תחנה נוכחית", width: 176, cell: (row) => <RouteCell row={row} /> },
+    { key: "route", header: "תחנה נוכחית", width: 160, cell: (row) => <RouteCell row={row} /> },
     {
       key: "good",
       header: "תקינות / יעד",
@@ -129,12 +131,12 @@ function doneColumns(): DataColumn<FloorRow>[] {
   return [
     { key: "number", header: "פק״ע", width: 72, sortable: true, cell: (row) => <span data-job={row.number}><IdCell value={row.number} /></span> },
     { key: "customer", header: "לקוח", width: 150, sortable: true, cell: (row) => row.customer ?? <Dash /> },
-    { key: "product", header: "מוצר", hideBelow: "lg", cell: (row) => <span title={row.product ?? undefined} className="text-muted-foreground">{row.product ?? "—"}</span> },
+    { key: "product", header: "מוצר", hideBelow: "xl", cell: (row) => <span title={row.product ?? undefined} className="text-muted-foreground">{row.product ?? "—"}</span> },
     { key: "closedAt", header: "הושלמה", width: 104, sortable: true, cell: (row) => (row.closedAt ? <span className="num" title={dateTime(row.closedAt)}>{date(row.closedAt)}</span> : <Dash reason="אין משמרת בתקופה" />) },
     { key: "good", header: "תקינות / יעד", width: 124, numeric: true, sortable: true, cell: (row) => (goodText(row) ? <bdi dir="ltr" className="num">{goodText(row)}</bdi> : <Dash />) },
     { key: "gross", header: "ברוטו (ש:ד)", width: 92, numeric: true, sortable: true, value: (row) => row.grossMinutes, sum: true, formatTotal: hours, cell: (row) => <Duration minutes={row.grossMinutes} reason="אין משמרות בתקופה" /> },
     { key: "net", header: "נטו (ש:ד)", width: 88, numeric: true, sortable: true, value: (row) => row.netMinutes, sum: true, formatTotal: hours, cell: (row) => <Duration minutes={row.netMinutes} reason="אין משמרות בתקופה" /> },
-    { key: "setup", header: "הכנה (ש:ד)", width: 88, numeric: true, hideBelow: "lg", value: (row) => row.setupMinutes, sum: true, formatTotal: hours, cell: (row) => <Duration minutes={row.setupMinutes} reason="אין משמרות בתקופה" /> },
+    { key: "setup", header: "הכנה (ש:ד)", width: 88, numeric: true, hideBelow: "xl", value: (row) => row.setupMinutes, sum: true, formatTotal: hours, cell: (row) => <Duration minutes={row.setupMinutes} reason="אין משמרות בתקופה" /> },
     { key: "scrap", header: "פסולים", width: 76, numeric: true, cell: (row) => (row.scrap ? <Num value={row.scrap} /> : null) },
   ];
 }
@@ -167,7 +169,7 @@ function exportSheets(rows: FloorRow[], status: "open" | "done"): XlsxSheet[] {
         due: row.due?.slice(0, 10) ?? null,
         closedAt: row.closedAt,
         good: row.good,
-        planned: row.planned,
+        planned: row.planned || null,
         scrap: row.scrap,
         gross: row.grossMinutes === null ? null : row.grossMinutes / 60,
         net: row.netMinutes === null ? null : row.netMinutes / 60,
@@ -190,7 +192,7 @@ function exportSheets(rows: FloorRow[], status: "open" | "done"): XlsxSheet[] {
       { key: "note", label: "הערה", type: "text" },
     ],
     rows: rows.map((row) => {
-      const doneSteps = row.route.filter((step) => step.state === "done").length;
+      const shown = row.scheduledFor || row.missingSetup || row.routeState === "failed" ? { station: null, position: null } : routeDisplay(row.route);
       const note = row.scheduledFor
         ? `מתוזמן ל-${date(row.scheduledFor)}`
         : row.missingSetup
@@ -202,10 +204,12 @@ function exportSheets(rows: FloorRow[], status: "open" | "done"): XlsxSheet[] {
         product: row.product,
         due: row.due?.slice(0, 10) ?? null,
         late: row.dueDays !== null && row.dueDays < 0 ? -row.dueDays : null,
-        station: row.currentStation?.name ?? null,
-        position: row.route.length ? `${Math.max(doneSteps, row.route.findIndex((step) => step.state === "current") + 1)}/${row.route.length}` : null,
-        good: row.good,
-        planned: row.planned,
+        station: shown.station,
+        position: shown.position,
+        // The board shows "—" for good/target without a target; a 0 there would read as a real count.
+        good: row.planned || row.good ? row.good : null,
+        // Unknown target is blank, never 0 (R5): the board shows "—" for it.
+        planned: row.planned || null,
         scrap: row.scrap,
         lastReport: row.lastReportAt,
         malfunctions: row.openMalfunctions || null,
@@ -450,7 +454,7 @@ export function FloorBoard() {
   };
 
   return (
-    <AppPage variant="fluid" className="space-y-3">
+    <AppPage variant="fluid" className="space-y-3 lg:space-y-2.5">
       <PageHeader
         title="עבודות"
         context={
@@ -501,6 +505,8 @@ export function FloorBoard() {
           counts: {
             late: counts.late ?? 0,
             dueToday: counts.today ?? 0,
+            // For the ✦ registry: "זמן ברוטו מול נטו … שהושלמו" is hidden when no job finished in 30 days (§4.4).
+            ...(doneLast30 === null ? {} : { done30: doneLast30 }),
             week: counts.week ?? 0,
             noShift: counts.noShift ?? 0,
             missingSetup: counts.missingSetup ?? 0,
@@ -521,7 +527,7 @@ export function FloorBoard() {
             onChange={(event) => setSearchText(event.target.value)}
             placeholder="חיפוש פק״ע, לקוח או מוצר"
             aria-label="חיפוש עבודות"
-            className={cn("h-9 ps-8", tokens.input)}
+            className={cn("h-9 ps-8 lg:h-8", tokens.input)}
           />
           {searchText ? (
             <button type="button" aria-label="ניקוי החיפוש" onClick={() => { setSearchText(""); setParams({ q: null }); }} className={cn("absolute end-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded hover:bg-sunken", tokens.focusRing)}>
@@ -530,7 +536,7 @@ export function FloorBoard() {
           ) : null}
         </div>
         <Select value={customer ?? "all"} onValueChange={(value) => setParams({ customer: value === "all" ? null : value })}>
-          <SelectTrigger className="h-9 w-[calc(50%-4px)] sm:w-44" aria-label="לקוח">
+          <SelectTrigger className="h-9 w-[calc(50%-4px)] sm:w-44 lg:h-8" aria-label="לקוח">
             <SelectValue placeholder="כל הלקוחות" />
           </SelectTrigger>
           <SelectContent>
@@ -539,7 +545,7 @@ export function FloorBoard() {
           </SelectContent>
         </Select>
         <Select value={station ?? "all"} onValueChange={(value) => setParams({ station: value === "all" ? null : value })}>
-          <SelectTrigger className="h-9 w-[calc(50%-4px)] sm:w-40" aria-label="תחנה">
+          <SelectTrigger className="h-9 w-[calc(50%-4px)] sm:w-40 lg:h-8" aria-label="תחנה">
             <SelectValue placeholder="כל התחנות" />
           </SelectTrigger>
           <SelectContent>
@@ -626,14 +632,12 @@ export function FloorBoard() {
 /** Phone: "91018 · דפוס לוי" / "באיחור 5 ימ׳ · כריכה 3/5 · 1,200/2,500". */
 function FloorMobileRow({ row, status }: { row: FloorRow; status: "open" | "done" }) {
   const dueResult = row.due ? due(row.due.slice(0, 10)) : null;
-  const doneSteps = row.route.filter((step) => step.state === "done").length;
-  const currentIndex = row.route.findIndex((step) => step.state === "current");
-  const position = row.route.length ? `${Math.max(doneSteps, currentIndex + 1)}/${row.route.length}` : null;
+  const shown = routeDisplay(row.route);
   const facts = status === "done"
     ? [row.closedAt ? `הושלמה ${date(row.closedAt)}` : null, row.grossMinutes !== null ? `ברוטו ${hm(row.grossMinutes)}` : null, row.netMinutes !== null ? `נטו ${hm(row.netMinutes)}` : null]
     : [
       row.scheduledFor ? `מתוזמן ל-${date(row.scheduledFor)}` : row.missingSetup ? "חסרה הגדרה" : null,
-      row.currentStation && position ? `${row.currentStation.name} ${position}` : null,
+      !row.scheduledFor && !row.missingSetup && row.routeState !== "failed" && shown.station ? `${shown.station} ${shown.position}` : null,
       goodText(row),
       row.openMalfunctions ? `${int(row.openMalfunctions)} תקלות` : null,
     ];

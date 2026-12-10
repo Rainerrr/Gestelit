@@ -1,6 +1,5 @@
 "use client";
 
-import { Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SalesNotificationsBell } from "@/components/sales/sales-notifications-bell";
 import { usePathname } from "next/navigation";
@@ -21,9 +20,10 @@ export function TopBar() {
       <GlobalSearch variant="field" className="flex-1" />
       <div className="ms-auto flex items-center gap-1">
         {session.canAskAi ? (
-          <Button type="button" variant="ghost" className="h-9 gap-1.5 text-[14px]" aria-label="שאלו את הנתונים" onClick={() => overlay.open("ask", askContextForPath(pathname))}>
-            <Sparkles className="text-primary" aria-hidden />
-            שאלו את הנתונים
+          // Same anatomy as the portal top bar (A1): the typographic ✦ and the short label "שאלו".
+          <Button type="button" variant="ghost" className="h-9 gap-1.5 px-3 text-[14px]" aria-label="שאלו את הנתונים" onClick={() => overlay.open("ask", askContextForPath(pathname))}>
+            <span aria-hidden className="text-primary">✦</span>
+            שאלו
           </Button>
         ) : null}
         <SalesNotificationsBell />

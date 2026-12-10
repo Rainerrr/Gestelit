@@ -42,11 +42,13 @@ export const FIELD_DEFS: Record<string, FieldDef> = {
   party_code: { label: "קוד", type: "id" },
   worker_code: { label: "קוד עובד", type: "id" },
   reference: { label: "תיק", type: "id" },
+  customer_order_ref: { label: "הזמנת לקוח", type: "id" },
   // names
   customer_name: { label: "לקוח" },
   supplier_name: { label: "ספק" },
   party_name: { label: "שם" },
   party_type: { label: "צד", labels: ENUM_LABELS.party_type },
+  finance_direction: { label: "כיוון", labels: ENUM_LABELS.finance_direction },
   worker_name: { label: "עובד" },
   station_name: { label: "תחנה" },
   current_station: { label: "תחנה נוכחית" },
@@ -75,6 +77,11 @@ export const FIELD_DEFS: Record<string, FieldDef> = {
   work_date: { label: "תאריך", type: "date" },
   event_at: { label: "תאריך", type: "date" },
   next_action_date: { label: "מועד חזרה", type: "date" },
+  first_invoice_date: { label: "חשבונית ראשונה", type: "date" },
+  last_invoice_date: { label: "חשבונית אחרונה", type: "date" },
+  latest_at: { label: "תאריך מחיר אחרון", type: "date" },
+  period_from: { label: "מתאריך", type: "date" },
+  period_to: { label: "עד תאריך", type: "date" },
   started_at: { label: "התחלה", type: "datetime" },
   ended_at: { label: "סיום", type: "datetime" },
   clock_in_at: { label: "כניסה", type: "datetime" },
@@ -96,6 +103,13 @@ export const FIELD_DEFS: Record<string, FieldDef> = {
   aging_bucket: { label: "גיל חוב" },
   currency: { label: "מטבע" },
   unit: { label: "יחידה" },
+  period: { label: "תקופה" },
+  year: { label: "שנה", type: "id" },
+  quarter: { label: "רבעון" },
+  family: { label: "משפחה" },
+  finish: { label: "גימור" },
+  size: { label: "גודל/עובי" },
+  supplier: { label: "ספק" },
   // money
   total_amount: { label: "סכום", type: "money", sum: true },
   open_amount: { label: "יתרה פתוחה", type: "money", sum: true },
@@ -111,6 +125,12 @@ export const FIELD_DEFS: Record<string, FieldDef> = {
   labour_cost: { label: "עלות עבודה", type: "money", sum: true },
   total_ils: { label: "עלות כוללת", type: "money", sum: true },
   per_ton_ils: { label: "עלות לטון", type: "unit_price" },
+  avg_price: { label: "מחיר ממוצע משוקלל", type: "unit_price" },
+  latest_price: { label: "מחיר אחרון", type: "unit_price" },
+  weighted_unit_price: { label: "מחיר ממוצע משוקלל", type: "unit_price" },
+  min_unit_price: { label: "מחיר מינימלי", type: "unit_price" },
+  max_unit_price: { label: "מחיר מקסימלי", type: "unit_price" },
+  change_pct: { label: "שינוי", type: "percent" },
   // quantities
   bina_quantity: { label: "כמות BINA", type: "integer" },
   quantity: { label: "כמות", type: "decimal" },
@@ -127,6 +147,13 @@ export const FIELD_DEFS: Record<string, FieldDef> = {
   overdue_days: { label: "ימי איחור", type: "integer" },
   days_late: { label: "ימי איחור", type: "integer" },
   count: { label: "מספר", type: "integer", sum: true },
+  invoice_count: { label: "חשבוניות", type: "integer", sum: true },
+  line_count: { label: "שורות", type: "integer", sum: true },
+  lines: { label: "שורות", type: "integer", sum: true },
+  invoices: { label: "חשבוניות", type: "integer" },
+  supplier_count: { label: "ספקים", type: "integer" },
+  unknown_quantity_lines: { label: "שורות בלי כמות", type: "integer", sum: true },
+  activities: { label: "פעילויות", type: "integer", sum: true },
   sessions: { label: "משמרות", type: "integer", sum: true },
   session_count: { label: "משמרות", type: "integer", sum: true },
   total_tons: { label: "טונות", type: "decimal", sum: true },
@@ -146,14 +173,20 @@ export const FIELD_DEFS: Record<string, FieldDef> = {
 
 /** Fields that never become a column: internal keys, hashes, scores, sync stamps. */
 // Business numbers that end in "_id" (work_order_id = the PKA) stay; database keys go.
-const INTERNAL = /(^id$|^(?:bina|gestelit_job|job|job_item|worker|station|session|status_event|user|sales_user|supplier_role|file|risk)_id$|hash|^synced_at$|^last_synced_at$|^updated_at$|risk_score|_confidence$|^confidence$|date_quality|currency_group|^ref$|^is_test|_slugs?$|coverage_scope|document_type_label)/;
+const INTERNAL = /(^id$|^(?:bina|gestelit_job|job|job_item|worker|station|session|status_event|user|sales_user|supplier_role|file|risk)_id$|hash|^synced_at$|^last_synced_at$|^updated_at$|risk_score|_confidence$|^confidence$|date_quality|currency_group|^ref$|^is_test|_slugs?$|coverage_scope|document_type_label|^status_code$|^gestelit_item_count$|^bina_production_row_count$|^gestelit_due_date$|^source_table$|^work_year$|_count_raw$)/;
 
 const looksDate = (value: unknown) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}(?:$|T|\s)/.test(value);
 
-/** Label for an unknown key: snake_case → words; still Hebrew-first via FIELD_DEFS when known. */
-export function fieldLabel(key: string): string {
-  return FIELD_DEFS[key]?.label ?? key.replace(/_/g, " ");
+/**
+ * The Hebrew label of a known field, or null. An unknown key never becomes an English header (§1.9 kill list,
+ * §3.7 enums): callers drop it instead (or a kind gives it a label).
+ */
+export function fieldLabel(key: string): string | null {
+  return FIELD_DEFS[key]?.label ?? null;
 }
+
+/** A header a reader may see: Hebrew, no snake_case / raw English words (Latin brand words such as BINA are fine). */
+export const isReadableHeader = (label: string) => /[\u0590-\u05FF]/.test(label) && !/_/.test(label) && !/\b[a-z]{3,}\b/.test(label);
 
 /** Flatten one level of nested objects ({ estimated: { total_ils } } → estimated.total_ils), drop arrays. */
 export function flattenRow(row: Record<string, unknown>): Record<string, unknown> {
@@ -170,16 +203,31 @@ export function flattenRow(row: Record<string, unknown>): Record<string, unknown
 
 const NESTED_PREFIX: Record<string, string> = { estimated: "הערכה", final: "סופי" };
 
-/** Columns inferred from rows: known fields keep their definitions; unknown numeric → decimal, ISO → date. */
-export function inferColumns(rows: Array<Record<string, unknown>>, preferred: string[] = []): AiTableColumn[] {
+/** The Hebrew label of a (possibly nested "estimated.total_ils") key, or null when any part is unknown. */
+function knownLabel(key: string, labels: Record<string, Partial<AiTableColumn>>): string | null {
+  if (labels[key]?.label) return labels[key].label!;
+  if (!key.includes(".")) return fieldLabel(key);
+  const [head, tail] = key.split(".", 2);
+  const inner = fieldLabel(tail);
+  return NESTED_PREFIX[head] && inner ? `${NESTED_PREFIX[head]} · ${inner}` : null;
+}
+
+/**
+ * Columns inferred from rows: known fields keep their definitions; unknown numeric → decimal, ISO → date.
+ * A key with no Hebrew label (FIELD_DEFS or the kind's `labels`) is dropped, never shown as an English header.
+ */
+export function inferColumns(rows: Array<Record<string, unknown>>, preferred: string[] = [], labels: Record<string, Partial<AiTableColumn>> = {}): AiTableColumn[] {
   const keys: string[] = [];
   for (const row of rows.slice(0, 50)) for (const key of Object.keys(row)) if (!keys.includes(key)) keys.push(key);
-  const visible = keys.filter((key) => !INTERNAL.test(key.split(".").at(-1) ?? key) && rows.some((row) => row[key] !== null && row[key] !== undefined && row[key] !== ""));
+  const visible = keys.filter((key) =>
+    !INTERNAL.test(key.split(".").at(-1) ?? key)
+    && knownLabel(key, labels) !== null
+    && rows.some((row) => row[key] !== null && row[key] !== undefined && row[key] !== ""));
   const ordered = [...preferred.filter((key) => visible.includes(key)), ...visible.filter((key) => !preferred.includes(key))].slice(0, 16);
   return ordered.map((key) => {
-    const [head, tail] = key.includes(".") ? key.split(".", 2) : [null, key];
+    const tail = key.includes(".") ? key.split(".", 2)[1] : key;
     const def = FIELD_DEFS[tail];
-    const label = head ? `${NESTED_PREFIX[head] ?? head.replace(/_/g, " ")} · ${fieldLabel(tail)}` : fieldLabel(key);
+    const label = knownLabel(key, labels)!;
     const sample = rows.find((row) => row[key] !== null && row[key] !== undefined)?.[key];
     const type: AiTableColumnType = def?.type ?? (typeof sample === "number" ? "decimal" : looksDate(sample) ? "date" : "text");
     return { key, label, type, ...(def?.sum ? { sum: true } : {}) };
@@ -194,6 +242,8 @@ export function normalizeCell(key: string, value: unknown): AiTableCell {
   if (typeof value === "string" && labels?.[value]) return labels[value];
   if (typeof value === "boolean") return value ? "כן" : "לא";
   if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  // A BINA stage by its name only: "3 . גרפיקה" → "גרפיקה" (same as display.binaStatus on the screens).
+  if (typeof value === "string" && tail === "status_text") return value.replace(/^\s*\d+\s*\.\s*/, "").slice(0, 500);
   if (typeof value === "string") return value.slice(0, 500);
   return String(value).slice(0, 500);
 }
@@ -241,19 +291,27 @@ export function computeTotals(rows: Array<Record<string, AiTableCell>>, columns:
   return any ? totals : null;
 }
 
-/** Table columns → xlsx columns (same types; money gets the table currency; sums follow R7). */
+/**
+ * Table columns → xlsx columns (same types; money gets the table currency; sums follow R7). In a mixed-currency
+ * table with a currency column, each money cell takes its row's currency and the totals come one row per currency
+ * (xlsx `currencyKey`), so shekels are never added to dollars; without a currency column money is not totalled.
+ * A year is a plain number (General format: "2026", never "2,026").
+ */
 export function toXlsxColumns(columns: AiTableColumn[], options: { currency?: string | null | "mixed"; unit?: string | null | "mixed" } = {}): XlsxColumn[] {
+  const currencyKey = columns.some((column) => column.key === "currency") ? "currency" : null;
   return columns.map((column) => {
     const money = column.type === "money" || column.type === "unit_price";
     const mixedMoney = money && options.currency === "mixed";
+    const perRow = mixedMoney && currencyKey !== null;
     const mixedUnit = column.key === "quantity" && options.unit === "mixed";
-    const type = mixedMoney ? (column.type === "unit_price" ? "decimal" : "decimal") : column.type;
+    const type = column.key === "year" ? undefined : mixedMoney && !perRow ? "decimal" : column.type;
     return {
       key: column.key,
       label: column.derived ? `${column.label} *` : column.label,
       ...(type ? { type } : {}),
       ...(money && !mixedMoney ? { currency: column.currency ?? (options.currency && options.currency !== "mixed" ? options.currency : "ILS") } : {}),
-      ...(column.sum && isNumericType(column.type) && !mixedMoney && !mixedUnit ? { sum: true } : {}),
+      ...(perRow ? { currencyKey: currencyKey! } : {}),
+      ...(column.sum && isNumericType(column.type) && (!mixedMoney || (perRow && column.type === "money")) && !mixedUnit ? { sum: true } : {}),
     };
   });
 }

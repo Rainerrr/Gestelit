@@ -19,7 +19,13 @@ export type ScreenChip = {
   label: string;
   /** What is sent to the model. Empty for export chips. */
   prompt: string;
-  kind?: "ask" | "export";
+  /**
+   * ask = sends to the model · export = the page's table to Excel (no AI) · digest = a deterministic list the page
+   * publishes in ScreenContext.digests[digest], shown in the dock without a model call (§4.4 "מה השתנה מאתמול").
+   */
+  kind?: "ask" | "export" | "digest";
+  /** digest chips: the ScreenContext.digests key. */
+  digest?: string;
   /** The tool the answer needs (A6). */
   requires?: string;
   roles?: PortalRole[];
@@ -31,6 +37,11 @@ export type ScreenChipContext = {
   filters: Record<string, string>;
   /** The page search text, when the page has one (e.g. רכש "q"). */
   q?: string | null;
+  /**
+   * Digest keys the page published with at least one line. Undefined = unknown (the chip shows); the dock and search
+   * pass the real list, so a digest chip never shows on a page that has nothing to list.
+   */
+  digests?: string[];
 };
 
 type ChipDef = {
@@ -45,21 +56,47 @@ type ChipDef = {
   hideWhenZero?: string;
   /** Only with / without a page search. */
   search?: "with" | "without";
-  kind?: "ask" | "export";
+  kind?: "ask" | "export" | "digest";
+  digest?: string;
 };
 
 const ADMIN: PortalRole[] = ["admin"];
+
+/** The היום board's "מה השתנה מאתמול" list: ScreenContext.digests["sinceYesterday"]. */
+export const SINCE_YESTERDAY_DIGEST = "sinceYesterday";
+
+/** "✦ מה מזה דחוף?" after a digest: the list goes to the model as context. */
+export function urgentFromDigest(title: string, lines: Array<{ text: string }>): { label: string; prompt: string } {
+  return {
+    label: "מה מזה דחוף?",
+    prompt: `מה מזה דחוף ולמה? אלה השורות של "${title}" כפי שהן במסך:\n${lines.slice(0, 5).map((line) => `- ${line.text}`).join("\n")}\nתשובה קצרה: מה לטפל בו קודם, בשורה אחת לכל דבר.`,
+  };
+}
 const int = (value: number) => new Intl.NumberFormat("he-IL").format(value);
 const fill = (text: string, counts: Record<string, number>, key?: string) => (key ? text.replace(/\{n\}/g, int(counts[key] ?? 0)) : text);
-const searchText = (context: ScreenChipContext) => (context.q ?? context.filters.q ?? context.filters.search ?? "").trim().slice(0, 60);
+/**
+ * The page search in a published filter set: `q` / `search`, or a Hebrew label that starts with "חיפוש"
+ * (רכש publishes { "חיפוש בפריט": "קרטון" }). Empty when the page has no search.
+ */
+export function searchFromFilters(filters: Record<string, string> | null | undefined): string {
+  if (!filters) return "";
+  const direct = filters.q ?? filters.search;
+  if (typeof direct === "string" && direct.trim()) return direct.trim();
+  for (const [key, value] of Object.entries(filters)) {
+    if (key.startsWith("חיפוש") && typeof value === "string" && value.trim()) return value.trim();
+  }
+  return "";
+}
+const searchText = (context: ScreenChipContext) => (context.q?.trim() || searchFromFilters(context.filters)).slice(0, 60);
 
 const exportChip = (label = "טבלת המסך לאקסל", prompt = "טבלה של הרשומות שבמסך הזה, עם אותם סינונים, לאקסל"): ChipDef => ({ id: "export", label, prompt, kind: "export", hideWhenZero: "rows" });
 
 const REGISTRY: Partial<Record<NavKey, ChipDef[]>> = {
   today: [
     { id: "late-why", count: "late", label: "{n} עבודות באיחור: למה ואיפה תקועות", prompt: "טבלה של העבודות באיחור: לכל אחת התחנה הנוכחית, התחנה הבאה, כמה תקינות מול היעד והדיווח האחרון, ולמה היא תקועה.", requires: "get_production_table" },
-    { id: "since-yesterday", label: "מה השתנה מאתמול", prompt: "מה השתנה מאתמול: פק״עות חדשות מ-BINA, עבודות שנכנסו לאיחור, תקלות חדשות, חשבוניות שעברו פירעון ומצב הסנכרון. רשימה קצרה של עד 5 שורות.", requires: "get_production_table" },
-    { id: "sales-month", label: "מכירות החודש מול חודש שעבר", prompt: "סכום חשבוניות המכירה מתחילת החודש מול אותה תקופה בחודש שעבר, לפי מטבע.", requires: "query_analytics" },
+    // Deterministic (§4.4): the page's own ≤5 linked lines, no model call. "✦ מה מזה דחוף?" then sends them.
+    { id: "since-yesterday", kind: "digest", digest: SINCE_YESTERDAY_DIGEST, label: "מה השתנה מאתמול", prompt: "" },
+    { id: "sales-month", label: "מכירות החודש מול חודש שעבר", prompt: "סכום חשבוניות המכירה מתחילת החודש מול אותה תקופה בחודש שעבר (get_sales_period_comparison).", requires: "get_sales_period_comparison" },
     exportChip("תור העבודה לאקסל", "טבלה של כל העבודות הפתוחות (תור העבודה) עם תאריך אספקה, תחנה נוכחית ותקינות מול יעד, לאקסל"),
   ],
   weekly: [
@@ -75,7 +112,7 @@ const REGISTRY: Partial<Record<NavKey, ChipDef[]>> = {
   jobs: [
     { id: "late-where", count: "late", label: "איפה עומדת כל עבודה באיחור", prompt: "טבלה של העבודות באיחור: לכל אחת התחנה הנוכחית ומיקום במסלול, התחנה הבאה, תקינות מול יעד ותקלה פתוחה אם יש.", requires: "get_production_table" },
     { id: "today-no-shift", hideWhenZero: "noShift", label: "עבודות להיום בלי משמרת", prompt: "אילו עבודות מתוכננות לאספקה היום ואין עליהן משמרת פעילה? טבלה.", requires: "get_production_table" },
-    { id: "gross-net", label: "זמן ברוטו מול נטו בעבודות שהושלמו החודש", prompt: "טבלה של המשמרות החודש: זמן ברוטו מול זמן נטו (ייצור), הכנה והשבתה, לפי עבודה ותחנה.", requires: "get_production_table" },
+    { id: "gross-net", label: "זמן ברוטו מול נטו לפי עבודה החודש", prompt: "טבלה של זמן ברוטו מול זמן נטו (ייצור), הכנה והשבתה לכל עבודה מתחילת החודש, לפי המשמרות (get_production_table view job_time).", requires: "get_production_table" },
     { ...exportChip(), label: "{n} שורות לאקסל", count: "rows" },
   ],
   release: [
@@ -113,7 +150,7 @@ const REGISTRY: Partial<Record<NavKey, ChipDef[]>> = {
   ],
   finance: [
     { id: "collection", label: "רשימה לגבייה לפי לקוח (הערכה)", prompt: "רשימה לגבייה: חשבוניות לקוח פתוחות שעברו פירעון, לפי לקוח, עם ימי איחור ויתרה. טבלה לאקסל.", requires: "get_open_debts" },
-    { id: "aging", label: "חוב לקוחות לפי גיל חוב", prompt: "חוב הלקוחות הפתוח לפי גיל חוב (שוטף, 1–30, 31–60, 61–90, 90+), בהערכה. טבלה.", requires: "get_open_debts" },
+    { id: "aging", label: "חוב לקוחות לפי גיל חוב", prompt: "חוב הלקוחות הפתוח לפי גיל חוב (שוטף, 1–30, 31–60, 61–90, 90+), בהערכה. טבלה (get_open_debts party_type customer, view aging).", requires: "get_open_debts" },
     exportChip("לאקסל", "טבלה של החשבוניות הפתוחות שבמסך, לאקסל"),
   ],
   sync: [
@@ -134,7 +171,7 @@ const REGISTRY: Partial<Record<NavKey, ChipDef[]>> = {
   users: [],
   salesTeam: [
     { id: "due", count: "due", label: "למי לחזור היום ({n})", prompt: "למי צריך לחזור היום ומי באיחור? טבלה לפי איש מכירות.", requires: "get_sales_followups_due" },
-    { id: "by-rep", label: "טבלת פעילות לפי איש מכירות + אקסל", prompt: "טבלת פעילות המכירות לפי איש מכירות מתחילת החודש, לאקסל.", requires: "build_sales_activity_table" },
+    { id: "by-rep", label: "טבלת פעילות לפי איש מכירות + אקסל", prompt: "טבלת פעילות המכירות לפי איש מכירות ב-30 הימים האחרונים כולל היום (אותה תקופה כמו \"חודש\" בלוח הצוות), לאקסל.", requires: "build_sales_activity_table" },
     { id: "dormant", label: "לקוחות BINA בלי פעילות 60 יום", prompt: "אילו לקוחות BINA לא קיבלו פעילות מכירה 60 יום? טבלה.", requires: "get_sales_client_activity" },
   ],
 };
@@ -149,6 +186,7 @@ function visible(def: ChipDef, context: ScreenChipContext): ScreenChip | null {
   if (def.count && !((context.counts[def.count] ?? 0) > 0)) return null;
   if (def.hideWhenZero && context.counts[def.hideWhenZero] === 0) return null;
   if (def.kind === "export" && !def.count && !(context.counts.rows > 0)) return null;
+  if (def.kind === "digest" && context.digests && !(def.digest && context.digests.includes(def.digest))) return null;
   const q = searchText(context);
   if (def.search === "with" && !q) return null;
   if (def.search === "without" && q) return null;
@@ -156,7 +194,15 @@ function visible(def: ChipDef, context: ScreenChipContext): ScreenChip | null {
   if (!rawLabel) return null;
   const label = fill(rawLabel, context.counts, def.count);
   const prompt = typeof def.prompt === "function" ? def.prompt(context) : def.prompt;
-  return { id: def.id, label, prompt: def.kind === "export" ? prompt : prompt || label, kind: def.kind ?? "ask", ...(def.requires ? { requires: def.requires } : {}), ...(def.roles ? { roles: def.roles } : {}) };
+  return {
+    id: def.id,
+    label,
+    prompt: def.kind === "export" || def.kind === "digest" ? prompt : prompt || label,
+    kind: def.kind ?? "ask",
+    ...(def.digest ? { digest: def.digest } : {}),
+    ...(def.requires ? { requires: def.requires } : {}),
+    ...(def.roles ? { roles: def.roles } : {}),
+  };
 }
 
 /** Chips for the dock's empty state and the global-search "במסך הזה" group. */
@@ -186,6 +232,7 @@ const STAGES: Record<string, string> = {
   get_late_or_risky_work_orders: "קורא עבודות באיחור מ-BINA",
   build_purchase_table: "בונה טבלת רכש",
   get_open_debts: "קורא חשבוניות פתוחות",
+  get_sales_period_comparison: "משווה מכירות בין תקופות",
   get_procurement_analysis: "קורא שורות חשבוניות ספק",
   get_procurement_data_check: "בודק את נתוני הרכש",
   get_paper_analysis: "קורא רכש נייר",
@@ -227,7 +274,7 @@ const STAGES: Record<string, string> = {
   get_cross_domain_risk_map: "מצליב סיכונים",
   get_operations_workspace: "קורא משימות ניהול",
   get_recent_bina_changes: "קורא שינויים אחרונים מ-BINA",
-  query_analytics: "מריץ שאילתה מותאמת",
+  query_analytics: "קורא נתונים מ-BINA",
   draft_supplier_escalation_message: "מנסח טיוטה",
   memory_read: "קורא מהזיכרון",
   memory_write: "שומר בזיכרון",

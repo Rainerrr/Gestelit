@@ -78,6 +78,11 @@ export function ClientsPage() {
   const unassigned = wantsUnassigned && (canAssign || probePending);
   const pageView: ClientsPageView = unassigned ? "unassigned" : values.view && values.view !== "unassigned" ? values.view : roleDefault;
   const view: ClientView = pageView === "unassigned" ? roleDefault : pageView;
+  // R13: a viewer who may not assign asked for ?view=unassigned and sees their default view instead; the URL says so.
+  const unassignedDenied = wantsUnassigned && ready && !unassigned;
+  useEffect(() => {
+    if (unassignedDenied) set({ view: null }, { resetKeys: [] });
+  }, [unassignedDenied, set]);
 
   const q = values.q?.trim() ?? "";
   const bucket = view === "dormant" && !unassigned ? values.bucket ?? null : null;
@@ -183,6 +188,7 @@ export function ClientsPage() {
     capabilities: data?.capabilities ?? { lastContact: true, openJobs: true, invoiced12m: true },
     invoicedSortable: isManager || view !== "all",
     reportHref: reportHrefFor,
+    hideOwner: view === "mine",
   }), [data?.capabilities, isManager, reportHrefFor, session.canWrite, view]);
 
   const chips: ActiveChip[] = [];
@@ -270,6 +276,9 @@ export function ClientsPage() {
                 { key: "customer", header: "לקוח", cell: (row) => row.name },
                 { key: "code", header: "קוד", exportType: "id", cell: (row) => (row.code === null ? "" : String(row.code)) },
                 { key: "source_rep", header: "נציג ב-BINA", cell: (row) => row.source_rep ?? "" },
+                // Aggregate money: whole shekels (§3.7, R6), unit in the header, one SUBTOTAL row under it (R8).
+                { key: "invoiced", header: "חשבוניות 12 ח׳ (₪)", exportType: "integer", sum: true, value: (row) => row.invoiced_12m, cell: (row) => row.invoiced_12m ?? "" },
+                { key: "last_activity", header: "פעילות אחרונה", exportType: "date", exportValue: (row) => row.last_activity_at, cell: (row) => row.last_activity_at ?? "" },
               ]}
             />
           ) : undefined}

@@ -92,7 +92,7 @@ function useOptions(query: string) {
           role: search.role,
           counts: (context.counts as Record<string, number> | undefined) ?? {},
           filters: (context.filters as Record<string, string> | undefined) ?? {},
-        }).filter((chip) => chip.kind !== "export").slice(0, 3)
+        }).filter((chip) => chip.kind === "ask").slice(0, 3)
         : [];
       return [
         ...chips.map((chip) => ({ kind: "chip" as const, label: chip.label, prompt: chip.prompt || chip.label })),
@@ -182,23 +182,30 @@ function useSelect(userId: string, onDone: () => void) {
   };
 }
 
-function keyHandler(options: Option[], activeIndex: number, setActiveIndex: (fn: (index: number) => number) => void, select: (option: Option) => void, onEscape: () => void, q: string) {
+/**
+ * The row Enter opens when the user has not moved the highlight: the first exact match (a job number, a customer or
+ * supplier code, an invoice number, a screen's own name), otherwise the last row "✦ שאלו". Before typing: the first row.
+ */
+function defaultOptionIndex(options: Option[], q: string): number {
+  if (!q.trim()) return 0;
+  const exact = options.findIndex((option) => option.kind === "hit" && option.hit.exact);
+  return exact >= 0 ? exact : Math.max(0, options.length - 1);
+}
+
+function keyHandler(options: Option[], activeIndex: number, setActiveIndex: (index: number) => void, select: (option: Option) => void, onEscape: () => void, q: string) {
   return (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      setActiveIndex((index) => Math.min(options.length - 1, index + 1));
+      setActiveIndex(Math.min(options.length - 1, activeIndex + 1));
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
-      setActiveIndex((index) => Math.max(0, index - 1));
+      setActiveIndex(Math.max(0, activeIndex - 1));
     } else if (event.key === "Enter") {
       event.preventDefault();
-      // Enter: an exact record match opens; a highlighted row opens; otherwise the text goes to ✦.
-      const exact = options.find((option) => option.kind === "hit" && option.hit.exact);
+      // Enter opens the highlighted row (an exact match by default); the last row, or no rows, sends the text to ✦.
       const highlighted = options[activeIndex];
-      if (exact) select(exact);
-      else if (highlighted && activeIndex > 0) select(highlighted);
+      if (highlighted) select(highlighted);
       else if (q.trim()) select({ kind: "ask", q: q.trim() });
-      else if (highlighted) select(highlighted);
     } else if (event.key === "Escape") {
       event.preventDefault();
       onEscape();
@@ -206,16 +213,24 @@ function keyHandler(options: Option[], activeIndex: number, setActiveIndex: (fn:
   };
 }
 
+/** Highlight state: null = follow the default row as results arrive; a number once the user moves it. */
+function useActiveIndex(options: Option[], q: string) {
+  const [picked, setPicked] = useState<number | null>(null);
+  const index = picked !== null && picked < options.length ? picked : defaultOptionIndex(options, q);
+  return { activeIndex: index, setActiveIndex: (next: number) => setPicked(next), resetActive: () => setPicked(null) };
+}
+
 function SearchField({ className }: { className?: string }) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
-  const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listId = useId();
   const model = useOptions(query);
+  const { activeIndex, setActiveIndex, resetActive } = useActiveIndex(model.options, model.q);
   const close = () => {
     setOpen(false);
     setQuery("");
+    resetActive();
     inputRef.current?.blur();
   };
   const select = useSelect(model.userId, close);
@@ -253,7 +268,7 @@ function SearchField({ className }: { className?: string }) {
         placeholder={SEARCH_PLACEHOLDER}
         onChange={(event) => {
           setQuery(event.target.value);
-          setActiveIndex(0);
+          resetActive();
           setOpen(true);
         }}
         onFocus={() => setOpen(true)}
@@ -263,7 +278,7 @@ function SearchField({ className }: { className?: string }) {
       />
       <span className="pointer-events-none absolute end-2 top-1/2 flex -translate-y-1/2 items-center gap-1">
         {model.searching ? <Loader2 className="h-3.5 w-3.5 animate-spin text-ink-3" aria-label="מחפש…" /> : null}
-        {!query ? <kbd className="rounded border bg-sunken px-1.5 text-[11px] text-muted-foreground">Ctrl K</kbd> : null}
+        {!query ? <kbd className="rounded border bg-sunken px-1.5 font-sans text-[11px] text-muted-foreground">Ctrl K</kbd> : null}
       </span>
       {showDropdown ? (
         <div className="absolute start-0 top-full z-50 mt-1 max-h-[min(70dvh,520px)] w-full min-w-[420px] overflow-y-auto rounded-lg border bg-popover text-popover-foreground shadow-float" onMouseDown={(event) => event.preventDefault()}>
@@ -276,9 +291,9 @@ function SearchField({ className }: { className?: string }) {
 
 function SearchOverlay({ onClose }: { onClose: () => void }) {
   const [query, setQuery] = useState("");
-  const [activeIndex, setActiveIndex] = useState(0);
   const listId = useId();
   const model = useOptions(query);
+  const { activeIndex, setActiveIndex, resetActive } = useActiveIndex(model.options, model.q);
   const select = useSelect(model.userId, onClose);
 
   useEffect(() => {
@@ -309,13 +324,13 @@ function SearchOverlay({ onClose }: { onClose: () => void }) {
             placeholder="חיפוש או שאלה"
             onChange={(event) => {
               setQuery(event.target.value);
-              setActiveIndex(0);
+              resetActive();
             }}
             onKeyDown={(event) => keyHandler(model.options, activeIndex, setActiveIndex, select, onClose, query)(event)}
             className="h-11 w-full rounded-md bg-sunken pe-10 ps-3 text-[16px] placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
           {query ? (
-            <button type="button" aria-label="ניקוי" onClick={() => setQuery("")} className="absolute end-0 top-0 flex h-11 w-11 items-center justify-center text-muted-foreground">
+            <button type="button" aria-label="ניקוי" onClick={() => { setQuery(""); resetActive(); }} className="absolute end-0 top-0 flex h-11 w-11 items-center justify-center text-muted-foreground">
               {model.searching ? <Loader2 className="h-4 w-4 animate-spin" /> : <X className="h-4 w-4" />}
             </button>
           ) : null}

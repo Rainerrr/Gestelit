@@ -37,9 +37,66 @@ const filterHref = (action: Extract<AnswerAction, { kind: "filter_page" }>) => {
 
 const FOLD_LINES = 8;
 
-export function AssistantAnswerView({ answer, stages, onAsk, disabled, onSaveReport, className }: {
+const normalize = (text: string) => text.replace(/[\s.,:;!?"'״׳·›✦()-]+/g, " ").trim().toLocaleLowerCase("he");
+
+/**
+ * Notes that only restate what is on screen ("הטבלה וכפתור האקסל מוצגים למעלה", "הטבלה למעלה"), repeat the table
+ * footer, or state the data date the sources line already carries ("הנתונים עודכנו לאחרונה ב-9 בדצמבר").
+ */
+const FILLER_NOTE = /(הטבלה|הקובץ|כפתור|האקסל).{0,40}(למעלה|מוצג|מצורף|זמין)|ניתן להוריד|אפשר להוריד|הטבלה למעלה|(הנתונים|המידע)\s+(עודכנו|עודכן|מעודכנים|מעודכן)|עודכנו לאחרונה/;
+
+/** Money is always "n ₪" (never "n ש״ח" / "ש"ח" / "שקלים"). */
+export const shekelSign = (text: string) => text.replace(/(\d[\d,.]*)\s*(?:ש״ח|ש"ח|ש׳׳ח|שקלים|שקל)(?![\u0590-\u05FF])/g, "$1 ₪");
+
+const words = (text: string) => normalize(text).split(" ").filter((word) => word.length >= 3);
+
+/** A follow-up that re-asks the question in other words: ≥75% of its words are in the question (and ≥2 of them). */
+const paraphrases = (followup: string, asked: string) => {
+  const askedWords = new Set(words(asked));
+  const own = words(followup);
+  if (!askedWords.size || own.length < 2) return false;
+  const shared = own.filter((word) => askedWords.has(word)).length;
+  return shared >= 2 && shared / own.length >= 0.75;
+};
+
+/**
+ * Client guard for the answer anatomy (A8, §4.10): at most 3 notes not already visible (table notes, the caveat),
+ * one caveat line that is not repeated in a table footer, follow-ups that never re-ask the question just asked.
+ */
+export function tidyAnswer(answer: AssistantAnswer, question?: string) {
+  const tableNotes = (answer.tables ?? []).map((table) => normalize(table.note ?? "")).filter(Boolean);
+  const visible = (text: string) => {
+    const value = normalize(text);
+    return !value || tableNotes.some((note) => note.includes(value) || value.includes(note));
+  };
+  // The legacy markdown answer often ends with the same caveat: show it once.
+  const legacy = answer.headline ? "" : normalize(answer.answer ?? "");
+  const caveat = answer.caveat && !visible(answer.caveat) && !(legacy && legacy.includes(normalize(answer.caveat))) ? shekelSign(answer.caveat) : null;
+  const seen = new Set<string>();
+  const notes = (answer.notes ?? []).filter((note) => {
+    const value = normalize(note);
+    if (!value || seen.has(value) || visible(note) || FILLER_NOTE.test(note)) return false;
+    if (caveat && normalize(caveat) === value) return false;
+    // "הוצאו n שורות" is already on the table footer.
+    if (/הוצאו\s+\d+/.test(note) && tableNotes.some((tableNote) => /הוצאו/.test(tableNote))) return false;
+    seen.add(value);
+    return true;
+  }).slice(0, 3).map(shekelSign);
+  const asked = question ? normalize(question) : "";
+  const followups = (answer.followups ?? answer.suggestedQuestions ?? [])
+    .filter((followup) => {
+      const value = normalize(followup);
+      return value && (!asked || (value !== asked && !value.includes(asked) && !asked.includes(value) && !paraphrases(followup, question ?? "")));
+    })
+    .slice(0, 3);
+  return { caveat, notes, followups };
+}
+
+export function AssistantAnswerView({ answer, stages, question, onAsk, disabled, onSaveReport, className }: {
   answer: AssistantAnswer;
   stages?: StageLine[];
+  /** The question this answers (its label): follow-ups that re-ask it are dropped. */
+  question?: string;
   onAsk?: (input: AskInput) => void;
   disabled?: boolean;
   onSaveReport?: (tableId: string) => void;
@@ -47,7 +104,7 @@ export function AssistantAnswerView({ answer, stages, onAsk, disabled, onSaveRep
 }) {
   const [expanded, setExpanded] = useState(false);
   const hasTable = Boolean(answer.tables?.length);
-  const followups = (answer.followups ?? answer.suggestedQuestions ?? []).slice(0, 3);
+  const { caveat, notes, followups } = tidyAnswer(answer, question);
   const legacyText = answer.headline ? null : answer.answer;
   const lines = legacyText ? legacyText.split("\n").filter((line) => line.trim()).length : 0;
   const fold = Boolean(legacyText && !hasTable && lines > FOLD_LINES && !expanded);
@@ -58,7 +115,7 @@ export function AssistantAnswerView({ answer, stages, onAsk, disabled, onSaveRep
   return (
     <div className={cn("min-w-0 space-y-3", className)}>
       <StagesSummary stages={stages} />
-      {answer.headline ? <p className="text-[15px] font-semibold leading-6 num"><BidiText text={answer.headline} /></p> : null}
+      {answer.headline ? <p className="text-[15px] font-semibold leading-6 num"><BidiText text={shekelSign(answer.headline)} /></p> : null}
       {/* Rows first: the table renders before any prose (A3). */}
       <AiTableArtifacts tables={answer.tables} />
       {shownText ? (
@@ -67,12 +124,12 @@ export function AssistantAnswerView({ answer, stages, onAsk, disabled, onSaveRep
           {fold ? <button type="button" onClick={() => setExpanded(true)} className="mt-1 text-[13px] text-primary hover:underline">עוד ›</button> : null}
         </div>
       ) : null}
-      {answer.notes?.length ? (
+      {notes.length ? (
         <ul className="list-disc space-y-1 ps-5 text-[13px] leading-5 marker:text-ink-3">
-          {answer.notes.slice(0, 3).map((note, index) => <li key={index}><BidiText text={note} /></li>)}
+          {notes.map((note, index) => <li key={index}><BidiText text={note} /></li>)}
         </ul>
       ) : null}
-      {answer.caveat ? <p className="text-[12px] text-muted-foreground"><BidiText text={answer.caveat} /></p> : null}
+      {caveat ? <p className="text-[12px] text-muted-foreground"><BidiText text={caveat} /></p> : null}
       {followups.length && onAsk ? (
         <div className="flex flex-wrap gap-2">
           {followups.map((question) => (
