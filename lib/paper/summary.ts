@@ -30,6 +30,10 @@ export type PaperRow = {
   sheets?: number | null;
   /** The computed tons a "suspect" group set aside (never in a ton total). */
   suspect_tons?: number | null;
+  /** Tons of the lines that carry a price (amount ≠ 0): the only tons behind a price per ton. Absent = all of tons. */
+  priced_tons?: number | null;
+  /** Lines with tons but amount 0 or none: in the tons, not in the price per ton. */
+  no_price_lines?: number;
   /** Lines whose currency BINA left empty on the line and the header, read as ₪ (BINA's local default). */
   currency_assumed_lines?: number;
 };
@@ -72,6 +76,8 @@ export type PaperAnalysis = {
     tonsMissingLines?: number;
     /** Sheet lines whose implied ₪/t is below 1,000 or above 50,000: ₪ kept, tons set aside for review. */
     tonsSuspectLines?: number;
+    /** Lines with tons but amount 0 or none: tons counted, left out of ₪/t. */
+    tonsNoPriceLines?: number;
     /** Lines with an empty BINA currency (line and header), counted as ₪. */
     currencyAssumedLines?: number;
   };
@@ -111,6 +117,8 @@ export type PaperCell = {
   noTonsLines: number;
   /** Lines whose sheet tons were set aside for review (implied ₪/t out of range). */
   suspectLines: number;
+  /** Lines with tons but no price (amount 0 or none): in tons, not in pricePerTon. */
+  noPriceLines: number;
   /** Lines whose tons were computed from sheets × sheet size × grammage. */
   sheetTonsLines: number;
   /** Tons from ton/kg units and from sheets; null when no line could be converted. */
@@ -144,6 +152,8 @@ export function summarizePaper(rows: PaperRow[], range?: { from: string; to: str
             const withTons = group.filter((g) => g.tons != null);
             const tons = withTons.length ? withTons.reduce((s, g) => s + (g.tons ?? 0), 0) : null;
             const tonsAmount = withTons.reduce((s, g) => s + (g.amount ?? 0), 0);
+            // A line without a price adds tons but no ₪: price per ton only over the priced tons.
+            const pricedTons = withTons.reduce((s, g) => s + (g.priced_tons ?? g.tons ?? 0), 0);
             return {
               currency,
               amount: group.reduce((s, g) => s + (g.amount ?? 0), 0),
@@ -151,10 +161,11 @@ export function summarizePaper(rows: PaperRow[], range?: { from: string; to: str
               missingUnitLines: group.filter((g) => g.unit_missing).reduce((s, g) => s + g.line_count, 0),
               noTonsLines: group.filter((g) => g.tons == null && g.tons_source !== "suspect").reduce((s, g) => s + g.line_count, 0),
               suspectLines: group.filter((g) => g.tons_source === "suspect").reduce((s, g) => s + g.line_count, 0),
+              noPriceLines: group.reduce((s, g) => s + (g.no_price_lines ?? 0), 0),
               sheetTonsLines: group.filter((g) => g.tons_source === "sheets").reduce((s, g) => s + g.line_count, 0),
               tons,
               tonsCoverage: !withTons.length ? "none" : withTons.length === group.length ? "full" : "partial",
-              pricePerTon: tons && tons > 0 ? tonsAmount / tons : null,
+              pricePerTon: pricedTons > 0 ? tonsAmount / pricedTons : null,
               suppliers: [...new Set(group.map((g) => g.supplier_name ?? String(g.supplier_code ?? "")))].filter(Boolean),
             };
           }),

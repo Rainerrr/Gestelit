@@ -54,11 +54,13 @@ export function paperBoardSheet(board: BoardRow[], years: number[]): XlsxSheet {
         lines: cell.lines,
         sheetTonsLines: cell.sheetTonsLines,
         suspectLines: cell.suspectLines,
+        noPriceLines: cell.noPriceLines,
         noTonsLines: cell.noTonsLines,
         note: [
           cell.partial ? "טונות חלקיים: בחלק מהשורות אין טון" : null,
           cell.tons == null ? "אין שורות עם טון" : null,
           cell.suspectLines ? `${cell.suspectLines} שורות לבדיקה: ${SUSPECT_TONS_NOTE}` : null,
+          cell.noPriceLines ? `${cell.noPriceLines} שורות עם טון בלי מחיר: לא נכנסו למחיר לטון` : null,
         ].filter(Boolean).join(" · ") || null,
       });
     }
@@ -73,6 +75,7 @@ export function paperBoardSheet(board: BoardRow[], years: number[]): XlsxSheet {
     { key: "lines", label: "שורות", type: "integer", sum: true },
     { key: "sheetTonsLines", label: "שורות עם טון מגיליונות", type: "integer", sum: true },
     { key: "suspectLines", label: "שורות לבדיקה", type: "integer", sum: true },
+    { key: "noPriceLines", label: "שורות עם טון בלי מחיר", type: "integer", sum: true },
     { key: "noTonsLines", label: "שורות בלי טון", type: "integer", sum: true },
     { key: "note", label: "הערה", type: "text" },
   ];
@@ -127,6 +130,7 @@ export function paperSupplierSheet(rows: PaperRow[], originOf?: (code: number | 
       note: [
         row.unit_missing ? (row.tons_source === "sheets" ? `ללא יחידה; ${SHEETS_TONS_NOTE}` : "ללא יחידה") : row.weighted_unit_price == null ? "אין מחיר חיובי" : null,
         row.tons_source === "suspect" ? SUSPECT_TONS_NOTE : null,
+        row.no_price_lines ? `${row.no_price_lines} שורות בסכום 0: הטון נספר, לא במחיר לטון` : null,
         row.currency_assumed_lines ? ASSUMED_CURRENCY_NOTE : null,
         row.paper_type.startsWith("למינציה") ? `למינציה: כמות ב${row.unit ?? "יחידה שבחשבונית"}, לא בטון` : null,
       ].filter(Boolean).join(" · ") || null,
@@ -148,6 +152,7 @@ export function paperDetails(data: Pick<PaperAnalysis, "from" | "to" | "paperTyp
   if (sheetLines) caveats.push(`${sheetLines.toLocaleString("he-IL")} שורות נייר קיבלו טון מגודל הגיליון, המשקל וכמות הגיליונות.`);
   if (coverage?.currencyAssumedLines) caveats.push(`${coverage.currencyAssumedLines.toLocaleString("he-IL")} שורות נייר בלי מטבע ב-BINA נספרו בש״ח.`);
   if (coverage?.tonsSuspectLines) caveats.push(`${coverage.tonsSuspectLines.toLocaleString("he-IL")} שורות נייר לבדיקה: ${SUSPECT_TONS_NOTE}. כנראה הכמות שם אינה מספר גיליונות, או שגודל הגיליון / המשקל שגויים.`);
+  if (coverage?.tonsNoPriceLines) caveats.push(`${coverage.tonsNoPriceLines.toLocaleString("he-IL")} שורות נייר עם טון וסכום 0 או ריק: הטון נספר, אבל לא נכנס למחיר לטון.`);
   if (noTons) caveats.push(`${noTons.toLocaleString("he-IL")} שורות נייר בלי טון: אין יחידה, וגם לא גודל גיליון ומשקל בקוד או בשם הפריט.`);
   if (data.rowsTruncated) caveats.push("תוצאה חלקית (2,000 קבוצות). צמצמו את הטווח או בחרו משפחה.");
   return {

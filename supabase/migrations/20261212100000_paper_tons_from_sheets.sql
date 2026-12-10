@@ -22,13 +22,17 @@
 --     name rules, else נייר אחר). Excluded: packaging boxes and shipping cartons ("קרטון מס. 1", "קרטון 4A"),
 --     offset plates, varnish, paper cups, blanket packing, outsourcing lines (code "עבודות חוץ").
 --     נ"ע (נטול עץ, woodfree) in a name is paper.
---   * Suspect lines: a sheet-derived line in ₪ whose implied price is below ₪1,000/t or above ₪50,000/t keeps its
---     ₪ in the totals but is left out of tons and ₪/t (tons_source 'suspect', counted in tonsSuspectLines):
---     Kamut is probably not a sheet count there (reams, packs, kg) or the code / name size is wrong.
+--   * Suspect lines: a sheet-derived line in ₪ with an amount > 0 whose implied price is below ₪1,000/t or above
+--     ₪50,000/t keeps its ₪ in the totals but is left out of tons and ₪/t (tons_source 'suspect', counted in
+--     tonsSuspectLines): Kamut is probably not a sheet count there (reams, packs, kg) or the size is wrong.
+--   * No-price lines: a line with tons and an amount of 0 or none (the sheets arrived, the line carries no price)
+--     keeps its tons but is left out of ₪/t: rows[].priced_tons holds the tons of the priced lines only, and
+--     coverage.tonsNoPriceLines counts the others.
 -- get_paper_analysis_v1 keeps its signature and JSON shape and only adds fields:
---   rows[].tons_source ('unit' | 'sheets' | 'suspect' | null), rows[].sheets, rows[].currency_assumed_lines;
+--   rows[].tons_source ('unit' | 'sheets' | 'suspect' | null), rows[].sheets, rows[].suspect_tons,
+--   rows[].priced_tons, rows[].no_price_lines, rows[].currency_assumed_lines;
 --   items[].sheet_w_cm/sheet_h_cm/no_tons_lines/suspect_lines;
---   coverage.tonsFromUnitLines/tonsFromSheetsLines/tonsSuspectLines/tonsMissingLines/currencyAssumedLines.
+--   coverage.tonsFromUnitLines/tonsFromSheetsLines/tonsSuspectLines/tonsNoPriceLines/tonsMissingLines/currencyAssumedLines.
 -- Idempotent: ADD COLUMN IF NOT EXISTS, constraint dropped before it is added, rules ON CONFLICT DO NOTHING,
 -- CREATE OR REPLACE for every function.
 BEGIN;
@@ -286,14 +290,16 @@ WITH matched AS MATERIALIZED (
     CASE WHEN p.unit_tons IS NULL AND p.sheet_ok THEN p.quantity * p.sheet_w_cm * p.sheet_h_cm * p.gsm / 1e10 END AS sheet_tons
   FROM paper_base p
 ), paper AS MATERIALIZED (
-  -- Suspect: sheet tons in ₪ whose implied price is outside ₪1,000-50,000 per ton (Kamut is probably not a sheet
-  -- count there, or the size / grammage is wrong). Its ₪ stays in the totals; its tons are set aside.
+  -- Suspect: sheet tons in ₪ with a positive amount whose implied price is outside ₪1,000-50,000 per ton (Kamut is
+  -- probably not a sheet count there, or the size / grammage is wrong). Its ₪ stays in the totals; its tons are set
+  -- aside. A line with amount 0 or none is not suspect: it keeps its tons and is only left out of ₪/t (priced).
   SELECT c.*,
     CASE WHEN c.unit_tons IS NOT NULL THEN c.unit_tons WHEN NOT c.suspect THEN c.sheet_tons END AS tons,
     CASE WHEN c.unit_tons IS NOT NULL THEN 'unit' WHEN c.suspect THEN 'suspect' WHEN c.sheet_tons IS NOT NULL THEN 'sheets' END AS tons_source
   FROM (SELECT pc.*,
-          COALESCE(pc.sheet_tons IS NOT NULL AND pc.currency = 'ILS' AND pc.line_amount IS NOT NULL
-            AND (pc.line_amount / pc.sheet_tons < 1000 OR pc.line_amount / pc.sheet_tons > 50000), false) AS suspect
+          COALESCE(pc.sheet_tons IS NOT NULL AND pc.currency = 'ILS' AND pc.line_amount > 0
+            AND (pc.line_amount / pc.sheet_tons < 1000 OR pc.line_amount / pc.sheet_tons > 50000), false) AS suspect,
+          COALESCE(pc.line_amount, 0) <> 0 AS priced
         FROM paper_calc pc) c
 ), grouped AS (
   SELECT paper_type, year, supplier_code, max(supplier_name) AS supplier_name, unit, currency, tons_source,
@@ -305,6 +311,9 @@ WITH matched AS MATERIALIZED (
     CASE WHEN bool_and(tons IS NOT NULL) THEN round(sum(tons), 4) END AS tons,
     CASE WHEN tons_source IN ('sheets', 'suspect') THEN sum(quantity) END AS sheets,
     CASE WHEN tons_source = 'suspect' THEN round(sum(sheet_tons), 4) END AS suspect_tons,
+    -- Tons of the lines that carry a price (amount <> 0): the only tons behind a price per ton.
+    CASE WHEN bool_and(tons IS NOT NULL) THEN round(COALESCE(sum(tons) FILTER (WHERE priced), 0), 4) END AS priced_tons,
+    count(*) FILTER (WHERE tons IS NOT NULL AND NOT priced) AS no_price_lines,
     unit IS NULL AS unit_missing,
     count(*) FILTER (WHERE needs_confirmation) AS unconfirmed_lines,
     count(*) FILTER (WHERE currency_assumed) AS currency_assumed_lines,
@@ -332,6 +341,7 @@ SELECT jsonb_build_object(
     'tonsFromUnitLines', count(*) FILTER (WHERE tons_source = 'unit'),
     'tonsFromSheetsLines', count(*) FILTER (WHERE tons_source = 'sheets'),
     'tonsSuspectLines', count(*) FILTER (WHERE tons_source = 'suspect'),
+    'tonsNoPriceLines', count(*) FILTER (WHERE tons IS NOT NULL AND NOT priced),
     'tonsMissingLines', count(*) FILTER (WHERE tons_source IS NULL),
     'currencyAssumedLines', count(*) FILTER (WHERE currency_assumed),
     'unknownCurrencyLines', count(*) FILTER (WHERE currency = 'UNKNOWN'),
@@ -340,7 +350,7 @@ SELECT jsonb_build_object(
     'catalogItems', (SELECT count(*) FROM public.paper_item_catalog WHERE is_paper),
     'catalogConfirmedItems', (SELECT count(*) FROM public.paper_item_catalog WHERE is_paper AND NOT needs_confirmation),
     'source', 'supplier_invoice_lines (stored, mart_procurement_invoice_lines_mat); paper classification by item rules pending confirmation (Q12)',
-    'quantityRule', 'tons from a ton or kg unit, else from sheets (quantity = sheet count) × sheet size × grammage from the item code or name; quantity and unit price only where the invoice line has a unit; sheet tons in ILS with an implied price below 1,000 or above 50,000 per ton are suspect: amount kept, tons and price per ton left out; an empty BINA currency (line and header) is ILS; currencies never combined')
+    'quantityRule', 'tons from a ton or kg unit, else from sheets (quantity = sheet count) × sheet size × grammage from the item code or name; quantity and unit price only where the invoice line has a unit; sheet tons in ILS with a positive amount and an implied price below 1,000 or above 50,000 per ton are suspect: amount kept, tons and price per ton left out; lines with tons and amount 0 or none keep their tons but are left out of price per ton (priced_tons); an empty BINA currency (line and header) is ILS; currencies never combined')
     FROM paper)
 );
 $$;

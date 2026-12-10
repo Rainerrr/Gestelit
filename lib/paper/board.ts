@@ -37,6 +37,8 @@ export type BoardCell = {
   sheetTonsLines: number;
   /** Sheet lines set aside for review (implied ₪/t out of range): their ₪ counts, their tons do not. */
   suspectLines: number;
+  /** Lines with tons but amount 0 or none: in the tons, not in the price per ton. */
+  noPriceLines: number;
 };
 
 export type BoardRow = {
@@ -50,7 +52,7 @@ export type BoardRow = {
   ilsAmount: number;
 };
 
-const emptyCell = (): BoardCell => ({ tons: null, pricePerTon: null, partial: false, ilsAmount: 0, pricedTons: 0, lines: 0, noTonsLines: 0, sheetTonsLines: 0, suspectLines: 0 });
+const emptyCell = (): BoardCell => ({ tons: null, pricePerTon: null, partial: false, ilsAmount: 0, pricedTons: 0, lines: 0, noTonsLines: 0, sheetTonsLines: 0, suspectLines: 0, noPriceLines: 0 });
 
 export function yearsBetween(from: string, to: string): number[] {
   const first = Number(from.slice(0, 4));
@@ -78,12 +80,15 @@ export function paperBoard(rows: PaperRow[], originOf: (code: number | null) => 
       else cell.noTonsLines += source.line_count;
     }
     if (source.tons != null && source.tons_source === "sheets") cell.sheetTonsLines += source.line_count;
+    cell.noPriceLines += source.no_price_lines ?? 0;
     if (source.currency === "ILS" && source.amount != null) {
       cell.ilsAmount += source.amount;
       acc.row.ilsAmount += source.amount;
-      if (source.tons != null && source.tons > 0) {
+      // Only the tons of lines that carry a price (a line with amount 0 adds tons, not ₪).
+      const pricedTons = source.tons != null ? source.priced_tons ?? source.tons : null;
+      if (pricedTons != null && pricedTons > 0) {
         acc.priceAmount[source.year] = (acc.priceAmount[source.year] ?? 0) + source.amount;
-        acc.priceTons[source.year] = (acc.priceTons[source.year] ?? 0) + source.tons;
+        acc.priceTons[source.year] = (acc.priceTons[source.year] ?? 0) + pricedTons;
       }
     }
     acc.row.cells[source.year] = cell;

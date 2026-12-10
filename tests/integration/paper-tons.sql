@@ -23,6 +23,8 @@ INSERT INTO public.bina_heshsapaknigrar (bina_id, data) VALUES
  ('qa-tons-l7', '{"KodSug":"991001","ShnatAvoda":"2026","KodSapak":"991001","KodParit":"777.100.100.070","TeorParit":"משהו 70*100 100","Yehida":"","Kamut":"1000","Mhir":"0","Matbea":"","Sahacol":"300"}'),
  -- Suspect: 10,000 sheets 64 × 90 at 157 g = 0.904 t for ₪90 = ₪100/t: amount kept, tons set aside.
  ('qa-tons-l8', '{"KodSug":"991001","ShnatAvoda":"2026","KodSapak":"991001","KodParit":"310.157.090.064","TeorParit":"מט 64*90 157 קצר","Yehida":"","Kamut":"10000","Mhir":"0","Matbea":"","Sahacol":"90"}'),
+ -- No price on the line (amount 0): the sheets arrived, so the tons count, but not in ₪ per ton; never suspect.
+ ('qa-tons-l9', '{"KodSug":"991001","ShnatAvoda":"2026","KodSapak":"991001","KodParit":"310.157.090.064","TeorParit":"מט 64*90 157 קצר","Yehida":"","Kamut":"10000","Mhir":"0","Matbea":"","Sahacol":"0"}'),
  -- Production false positives: shipping cartons, plates, varnish, cups, blanket packing, outsourcing text.
  ('qa-tons-x1', '{"KodSug":"991001","ShnatAvoda":"2026","KodSapak":"991001","KodParit":"8N44922105","TeorParit":"קרטון מס. 1 גסטליט מודפס","Yehida":"","Kamut":"100","Mhir":"0","Matbea":"","Sahacol":"11"}'),
  ('qa-tons-x2', '{"KodSug":"991001","ShnatAvoda":"2026","KodSapak":"991001","KodParit":"N1362","TeorParit":"קרטון 4A נמוך","Yehida":"","Kamut":"100","Mhir":"0","Matbea":"","Sahacol":"12"}'),
@@ -41,13 +43,15 @@ DO $test$ DECLARE r jsonb; c jsonb; BEGIN
 
   r := public.get_paper_analysis_v1('2026-01-01', '2026-12-31', '');
   c := r->'coverage';
-  IF (c->>'paperLines')::int <> 7 OR (c->>'tonsFromSheetsLines')::int <> 4 OR (c->>'tonsFromUnitLines')::int <> 1 OR (c->>'tonsMissingLines')::int <> 1
-     OR (c->>'tonsSuspectLines')::int <> 1 OR (c->>'currencyAssumedLines')::int <> 5 OR (c->>'unknownCurrencyLines')::int <> 0
-     OR (c->>'missingUnitLines')::int <> 6 OR (c->>'linesNotInCatalog')::int <> 1
+  IF (c->>'paperLines')::int <> 8 OR (c->>'tonsFromSheetsLines')::int <> 5 OR (c->>'tonsFromUnitLines')::int <> 1 OR (c->>'tonsMissingLines')::int <> 1
+     OR (c->>'tonsSuspectLines')::int <> 1 OR (c->>'tonsNoPriceLines')::int <> 1 OR (c->>'currencyAssumedLines')::int <> 6
+     OR (c->>'unknownCurrencyLines')::int <> 0 OR (c->>'missingUnitLines')::int <> 7 OR (c->>'linesNotInCatalog')::int <> 1
     THEN RAISE EXCEPTION 'coverage wrong: %', c; END IF;
   -- Structured codes: family from the prefix; unknown prefix = נייר אחר.
+  -- The 310 sheet group: the priced line and the amount-0 line both in the tons; only the priced one in priced_tons.
   IF NOT EXISTS (SELECT 1 FROM jsonb_array_elements(r->'rows') x WHERE x->>'paper_type' = 'כרומו מט' AND x->>'tons_source' = 'sheets'
-     AND (x->>'tons')::numeric = 0.9043 AND (x->>'amount')::numeric = 4500) THEN RAISE EXCEPTION 'structured 310 row wrong: %', r->'rows'; END IF;
+     AND (x->>'tons')::numeric = 1.8086 AND (x->>'priced_tons')::numeric = 0.9043 AND (x->>'no_price_lines')::int = 1 AND (x->>'amount')::numeric = 4500)
+    THEN RAISE EXCEPTION 'structured 310 row wrong: %', r->'rows'; END IF;
   IF NOT EXISTS (SELECT 1 FROM jsonb_array_elements(r->'rows') x WHERE x->>'paper_type' = 'נייר אחר' AND (x->>'tons')::numeric = 0.07)
     THEN RAISE EXCEPTION 'unknown structured prefix not paper: %', r->'rows'; END IF;
   -- Suspect: ₪ kept, tons null, the set-aside tons reported.

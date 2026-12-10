@@ -125,6 +125,7 @@ export function PaperBoard() {
   const assumedCurrencyLines = paper.data?.coverage.currencyAssumedLines ?? 0;
   // Sheet lines whose implied ₪/t is out of range: ₪ counted, tons set aside. The footnote opens their items.
   const suspectLines = paper.data?.coverage.tonsSuspectLines ?? 0;
+  const noPriceLines = paper.data?.coverage.tonsNoPriceLines ?? 0;
   const [itemsOpen, setItemsOpen] = useState(false);
   const [itemsSuspectOnly, setItemsSuspectOnly] = useState(false);
   const handleShowSuspectItems = () => {
@@ -285,6 +286,7 @@ export function PaperBoard() {
       <li>{SHEETS_TONS_NOTE}: BINA לא שומר יחידה בשורות נייר, והכמות היא מספר הגיליונות; גודל ומשקל מקוד הפריט, אחרת משם הפריט.{sheetTonsLines ? <> (<bdi className="num">{int(sheetTonsLines)}</bdi> שורות)</> : null} שורה ביחידת טון או ק״ג נספרת לפי היחידה.</li>
       <li>{ASSUMED_CURRENCY_NOTE}: כשאין מטבע בשורה ובכותרת החשבונית, השורה נספרת בש״ח (ברירת המחדל המקומית).{assumedCurrencyLines ? <> (<bdi className="num">{int(assumedCurrencyLines)}</bdi> שורות)</> : null} ₪ לטון רק משורות בש״ח. * = טונות חלקיים (בחלק מהשורות אין טון).</li>
       <li>למינציה: משפחה וגימור נגזרו משם הפריט (לא משם הספק), רק שורות בש״ח, כמות ומחיר ביחידה שבחשבונית ולא בטון. לא נכללת בסה״כ הטונות.{laminationTruncated ? " נטענו 2,000 השורות האחרונות בלבד." : ""}</li>
+      {noPriceLines ? <li><bdi className="num">{int(noPriceLines)}</bdi> שורות עם טון וסכום 0 או ריק (הגיליונות הגיעו, בלי מחיר בשורה): הטון נספר, אבל לא נכנס ל-₪ לטון.</li> : null}
       {suspectLines ? <li><bdi className="num">{int(suspectLines)}</bdi> שורות לבדיקה: {SUSPECT_TONS_NOTE}. כנראה הכמות שם אינה מספר גיליונות, או שגודל הגיליון או המשקל שגויים.</li> : null}
       {noTons ? <li><bdi className="num">{int(noTons)}</bdi> שורות נייר בלי טון: אין יחידה, וגם לא גודל גיליון ומשקל בקוד או בשם הפריט.</li> : null}
       {missingUnit ? <li><Link className="text-primary hover:underline" href={noUnitHref}>{int(missingUnit)} שורות נייר ללא יחידה ברכש ›</Link></li> : null}
@@ -440,6 +442,7 @@ function TonsCell({ row, year }: { row: BoardRow; year: number }) {
     cell.sheetTonsLines ? `${SHEETS_TONS_NOTE} (${int(cell.sheetTonsLines)} שורות)` : null,
     cell.noTonsLines ? `חלקי: ${int(cell.noTonsLines)} שורות בלי טון` : null,
     cell.suspectLines ? `לבדיקה: ${int(cell.suspectLines)} שורות עם מחיר לטון חריג (הסכום נספר, הטון לא)` : null,
+    cell.noPriceLines ? `${int(cell.noPriceLines)} שורות בסכום 0: בטון, לא ב-₪ לטון` : null,
   ].filter(Boolean).join(" · ");
   return (
     <span className="num" title={title || undefined}>
