@@ -27,7 +27,7 @@ export function ExcelMark({ className }: { className?: string }) {
 function FileName({ name }: { name: string }) {
   const match = /^(.*?)\s*([\d.–-]+(?:\s*[\d.–-]+)*\.xlsx)$/.exec(name);
   if (!match) return <bdi>{name}</bdi>;
-  return <>{match[1]} <bdi dir="ltr" className="whitespace-nowrap">{match[2]}</bdi></>;
+  return <>{match[1]} <bdi dir="ltr" className="[overflow-wrap:anywhere]">{match[2]}</bdi></>;
 }
 
 type State = { status: "idle" | "downloading" | "done" | "error"; progress: number | null; savedAs?: string };
