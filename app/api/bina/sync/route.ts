@@ -38,7 +38,8 @@ type BinaTableName = keyof typeof BINA_TABLES;
 const PROCUREMENT_LINE_TABLES = new Set<string>(["HeshSapakRashi", "HeshSapakNigrar"]);
 
 /**
- * Rebuilds the persisted procurement invoice lines after a sync changed their source rows. A failed
+ * Brings the persisted procurement invoice lines up to date after a sync changed their source rows. Since Dec 2026
+ * this is incremental (database triggers queue the changed lines; the refresh re-joins only those). A failed
  * refresh never fails the sync (the BINA rows are stored); the screen keeps the previous lines until the
  * next successful refresh, and the error is returned and logged.
  */

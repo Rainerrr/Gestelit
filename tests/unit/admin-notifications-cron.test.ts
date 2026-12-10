@@ -19,6 +19,13 @@ vi.mock("@/lib/data/maintenance", () => ({
   },
 }));
 
+vi.mock("@/lib/data/bina-sync-history", () => ({
+  pruneBinaSyncHistory: async () => {
+    calls.order.push("syncHistory");
+    if (calls.fail.has("syncHistory")) throw new Error("PRUNE_BINA_SYNC_HISTORY_FAILED");
+  },
+}));
+
 import { GET, POST } from "@/app/api/cron/admin-notifications/route";
 
 const SECRET = "c".repeat(32);
@@ -48,11 +55,11 @@ describe("admin notifications cron (replaces the page-view POSTs, R14)", () => {
     expect(calls.order).toEqual([]);
   });
 
-  it("runs cleanup, due-jobs and maintenance checks with the right bearer", async () => {
+  it("runs cleanup, due-jobs, maintenance checks and the sync-history retention with the right bearer", async () => {
     const response = await POST(request(`Bearer ${SECRET}`));
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ ok: true, steps: { cleanup: "ok", dueJobs: "ok", maintenance: "ok" } });
-    expect(calls.order).toEqual(["cleanup", "dueJobs", "maintenance"]);
+    expect(await response.json()).toEqual({ ok: true, steps: { cleanup: "ok", dueJobs: "ok", maintenance: "ok", syncHistory: "ok" } });
+    expect(calls.order).toEqual(["cleanup", "dueJobs", "maintenance", "syncHistory"]);
   });
 
   it("runs every step even when one fails, and reports 500", async () => {
@@ -60,7 +67,7 @@ describe("admin notifications cron (replaces the page-view POSTs, R14)", () => {
     calls.fail.add("dueJobs");
     const response = await GET(request(`Bearer ${SECRET}`, "GET"));
     expect(response.status).toBe(500);
-    expect(await response.json()).toMatchObject({ ok: false, steps: { cleanup: "ok", dueJobs: "failed", maintenance: "ok" } });
-    expect(calls.order).toEqual(["cleanup", "dueJobs", "maintenance"]);
+    expect(await response.json()).toMatchObject({ ok: false, steps: { cleanup: "ok", dueJobs: "failed", maintenance: "ok", syncHistory: "ok" } });
+    expect(calls.order).toEqual(["cleanup", "dueJobs", "maintenance", "syncHistory"]);
   });
 });

@@ -107,6 +107,10 @@ COMMENT ON FUNCTION public.prune_bina_sync_history(integer, integer) IS
 -------------------------------------------------------------------------------------------------------------
 -- 3. Procurement invoice lines: materialized view -> incrementally maintained table (same name and columns).
 -------------------------------------------------------------------------------------------------------------
+-- Hold BINA writes to the two source tables until COMMIT, so no change can land between building the stored
+-- lines below and installing the triggers that queue later changes (reads are not blocked).
+LOCK TABLE public.bina_heshsapakrashi, public.bina_heshsapaknigrar IN SHARE ROW EXCLUSIVE MODE;
+
 -- Changed lines / invoice keys waiting to be re-joined. Raw BINA text keys (the view joins on the text).
 CREATE TABLE IF NOT EXISTS public.procurement_invoice_lines_queue (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -205,10 +209,16 @@ GRANT SELECT ON public.mart_procurement_invoice_lines_mat TO service_role;
 COMMENT ON TABLE public.mart_procurement_invoice_lines_mat IS
   'Stored rows of mart_procurement_invoice_lines plus search_plain / search_key. Kept current incrementally: triggers queue changed supplier-invoice rows, refresh_procurement_invoice_lines() re-joins them (called by /api/bina/sync after a change). rebuild_procurement_invoice_lines() recomputes all rows.';
 
--- Statement triggers: queue what changed (only rows the sync really changed reach a trigger).
+-- Statement triggers: queue what changed (only rows the sync really changed reach a trigger). TRUNCATE of either
+-- source table empties the stored lines at once.
 CREATE OR REPLACE FUNCTION public.queue_procurement_invoice_lines()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', 'pg_catalog' AS $$
 BEGIN
+  IF TG_OP = 'TRUNCATE' THEN
+    -- No lines or no headers left: no line joins. Rows inserted later in the same transaction are queued as usual.
+    DELETE FROM public.mart_procurement_invoice_lines_mat;
+    RETURN NULL;
+  END IF;
   IF TG_TABLE_NAME = 'bina_heshsapaknigrar' THEN
     IF TG_OP IN ('INSERT', 'UPDATE') THEN
       INSERT INTO public.procurement_invoice_lines_queue (line_bina_id) SELECT DISTINCT bina_id FROM new_rows;
@@ -241,6 +251,8 @@ DROP TRIGGER IF EXISTS procurement_lines_queue_delete ON public.bina_heshsapakni
 DROP TRIGGER IF EXISTS procurement_lines_queue_insert ON public.bina_heshsapakrashi;
 DROP TRIGGER IF EXISTS procurement_lines_queue_update ON public.bina_heshsapakrashi;
 DROP TRIGGER IF EXISTS procurement_lines_queue_delete ON public.bina_heshsapakrashi;
+DROP TRIGGER IF EXISTS procurement_lines_queue_truncate ON public.bina_heshsapaknigrar;
+DROP TRIGGER IF EXISTS procurement_lines_queue_truncate ON public.bina_heshsapakrashi;
 CREATE TRIGGER procurement_lines_queue_insert AFTER INSERT ON public.bina_heshsapaknigrar
   REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.queue_procurement_invoice_lines();
 CREATE TRIGGER procurement_lines_queue_update AFTER UPDATE ON public.bina_heshsapaknigrar
@@ -253,6 +265,10 @@ CREATE TRIGGER procurement_lines_queue_update AFTER UPDATE ON public.bina_heshsa
   REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.queue_procurement_invoice_lines();
 CREATE TRIGGER procurement_lines_queue_delete AFTER DELETE ON public.bina_heshsapakrashi
   REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION public.queue_procurement_invoice_lines();
+CREATE TRIGGER procurement_lines_queue_truncate AFTER TRUNCATE ON public.bina_heshsapaknigrar
+  FOR EACH STATEMENT EXECUTE FUNCTION public.queue_procurement_invoice_lines();
+CREATE TRIGGER procurement_lines_queue_truncate AFTER TRUNCATE ON public.bina_heshsapakrashi
+  FOR EACH STATEMENT EXECUTE FUNCTION public.queue_procurement_invoice_lines();
 
 -- Same name, same JSON keys (rows, refreshedAt, durationMs, paperCatalogAdded, paperCatalogError) as before.
 CREATE OR REPLACE FUNCTION public.refresh_procurement_invoice_lines()
