@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect } from "react";
+import { useCached } from "@/lib/client-cache/use-cached";
 import { fetchBinaFinanceApi } from "@/lib/api/bina";
 import { dedupe, type FinanceDoc } from "./finance-model";
 
@@ -36,70 +37,58 @@ const errorText = (error: unknown) => {
   return "לא הצלחנו לטעון את החשבוניות.";
 };
 
+/**
+ * Page 1 gives the count; the other pages are read in parallel (they were read one after another: with ~200 ms per
+ * Supabase round trip from Frankfurt to Mumbai, 2,000 invoices took 10 sequential requests).
+ */
 export async function fetchOpenCustomerInvoices(signal?: { cancelled: boolean }) {
-  const all: FinanceDoc[] = [];
-  let total: number | null = null;
-  for (let offset = 0; offset < MAX_ROWS; offset += PAGE) {
-    const page = (await fetchBinaFinanceApi({ kind: "customer_invoice", openOnly: true, limit: PAGE, offset })) as Page;
-    if (signal?.cancelled) break;
-    const rows = page.rows ?? [];
-    if (typeof page.count === "number") total = page.count;
-    all.push(...rows);
-    if (rows.length < PAGE || (total !== null && offset + PAGE >= total)) break;
+  const page = (offset: number) => fetchBinaFinanceApi({ kind: "customer_invoice", openOnly: true, limit: PAGE, offset }) as Promise<Page>;
+  const first = await page(0);
+  const firstRows = first.rows ?? [];
+  const total = typeof first.count === "number" ? first.count : null;
+  const all: FinanceDoc[] = [...firstRows];
+  if (!signal?.cancelled && firstRows.length >= PAGE) {
+    if (total !== null) {
+      const offsets: number[] = [];
+      for (let offset = PAGE; offset < Math.min(total, MAX_ROWS); offset += PAGE) offsets.push(offset);
+      for (const rows of await Promise.all(offsets.map(async (offset) => (await page(offset)).rows ?? []))) all.push(...rows);
+    } else {
+      // No count (older server): page on until a short page, as before.
+      for (let offset = PAGE; offset < MAX_ROWS; offset += PAGE) {
+        const rows = (await page(offset)).rows ?? [];
+        if (signal?.cancelled) break;
+        all.push(...rows);
+        if (rows.length < PAGE) break;
+      }
+    }
   }
   return { docs: dedupe(all), total };
 }
 
+type Loaded = { docs: FinanceDoc[]; total: number | null; loadedAt: number };
+
+const EMPTY_DOCS: FinanceDoc[] = [];
+
+/**
+ * Cached (lib/client-cache, perf Dec 2026): reopening the screen shows the last list at once and revalidates it.
+ * `loadedAt` is when that list arrived (aging is computed against it).
+ */
 export function useOpenInvoices(): OpenInvoicesState {
-  const [docs, setDocs] = useState<FinanceDoc[]>([]);
-  const [total, setTotal] = useState<number | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [loadedAt, setLoadedAt] = useState<number | null>(null);
-  const [tick, setTick] = useState(0);
-  const hasData = useRef(false);
-
-  // Loading/refreshing flags are raised where a load is requested (initial state, reload, timer), not in the effect.
-  const request = useCallback(() => {
-    if (hasData.current) setRefreshing(true);
-    else setLoading(true);
-    setTick((value) => value + 1);
-  }, []);
-
-  useEffect(() => {
-    const signal = { cancelled: false };
-    fetchOpenCustomerInvoices(signal)
-      .then((result) => {
-        if (signal.cancelled) return;
-        setDocs(result.docs);
-        setTotal(result.total);
-        setLoadedAt(Date.now());
-        setError(null);
-        hasData.current = true;
-      })
-      .catch((caught) => {
-        if (!signal.cancelled) setError(errorText(caught));
-      })
-      .finally(() => {
-        if (signal.cancelled) return;
-        setLoading(false);
-        setRefreshing(false);
-      });
-    return () => {
-      signal.cancelled = true;
-    };
-  }, [tick]);
+  const state = useCached<Loaded>("finance:open-customer-invoices", async () => ({ ...(await fetchOpenCustomerInvoices()), loadedAt: Date.now() }));
+  const { revalidate } = state;
+  const reload = useCallback(() => void revalidate(), [revalidate]);
 
   // BINA pushes about hourly; refresh quietly every 5 minutes while the page is open.
   useEffect(() => {
-    const timer = setInterval(request, 5 * 60_000);
+    const timer = setInterval(reload, 5 * 60_000);
     return () => clearInterval(timer);
-  }, [request]);
+  }, [reload]);
 
+  const docs = state.data?.docs ?? EMPTY_DOCS;
+  const total = state.data?.total ?? null;
   const partial = total !== null && docs.length < total;
-
-  return { docs, total, loadedAt, loading, refreshing, error, partial, reload: request };
+  const error = state.error !== undefined && !state.pending ? errorText(state.error) : null;
+  return { docs, total, loadedAt: state.data?.loadedAt ?? null, loading: state.loading, refreshing: state.refreshing, error, partial, reload };
 }
 
 /** Every customer invoice (open and paid) of one customer, for "⤓ כל החשבוניות של הלקוח". */

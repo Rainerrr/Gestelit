@@ -1,7 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { signInPathFor } from "@/lib/auth/next-path";
+import { useCached } from "@/lib/client-cache/use-cached";
+import { abortable, invalidate, sharedGet } from "@/lib/client-cache/store";
 
 /**
  * Shared fetcher for the sales UI (spec §3.2). JSON in/out, AbortSignal, 401 → /sign-in?next=…,
@@ -66,11 +68,21 @@ async function send(url: string, init: SalesFetchInit = {}) {
   throw new SalesApiError(response.status, code, payload);
 }
 
-/** JSON request. Throws SalesApiError (or an AbortError when aborted). */
-export async function salesFetch<T = unknown>(url: string, init?: SalesFetchInit): Promise<T> {
+async function readJson<T>(url: string, init?: SalesFetchInit): Promise<T> {
   const response = await send(url, init);
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
+}
+
+/**
+ * JSON request. Throws SalesApiError (or an AbortError when aborted).
+ * A plain GET (no method, body or headers) is shared (lib/client-cache): identical GETs in flight or answered in
+ * the last 2 s are made once, and a prefetched answer serves the first read of a screen.
+ */
+export async function salesFetch<T = unknown>(url: string, init?: SalesFetchInit): Promise<T> {
+  const plainGet = !init || (Object.keys(init).every((name) => name === "signal") && init.signal !== null);
+  if (plainGet) return abortable(sharedGet<T>(url, (target, signal) => readJson<T>(target, { signal })), init?.signal);
+  return readJson<T>(url, init);
 }
 
 /** Binary download (Excel exports). */
@@ -99,6 +111,8 @@ const BELL_REFRESH_EVENT = "sales-notifications:refresh";
 /** Every mounted useSalesResource refetches (Today, activity, customer page…), and the bell refreshes. */
 export function invalidateSales() {
   if (typeof window === "undefined") return;
+  // Cached sales screens nobody shows are dropped; the shown ones revalidate (lib/client-cache).
+  invalidate((key) => key.startsWith("sales:") || key.startsWith("url:/api/sales/"));
   window.dispatchEvent(new Event(SALES_INVALIDATE_EVENT));
   window.dispatchEvent(new Event(BELL_REFRESH_EVENT));
 }
@@ -119,52 +133,35 @@ const FOCUS_REFETCH_MIN_MS = 15_000;
 
 /**
  * Loads `loader` for `key` (null = idle). Keeps the previous data while refetching or when the key changes,
- * refetches on window focus and on `sales:invalidate`, aborts stale requests.
+ * refetches on window focus and on `sales:invalidate`.
+ *
+ * Cached (lib/client-cache, perf Dec 2026): the last data of a key shows at once when a screen opens again and is
+ * revalidated in the background; mounts of one key share one request. Keys are namespaced "sales:".
  */
 export function useSalesResource<T>(key: string | null, loader: (signal: AbortSignal) => Promise<T>): SalesResource<T> {
-  const [state, setState] = useState<{ data: T | undefined; error: SalesApiError | null; pending: boolean; dataKey: string | null }>({
-    data: undefined, error: null, pending: key !== null, dataKey: null,
-  });
-  const loaderRef = useRef(loader);
-  const controllerRef = useRef<AbortController | null>(null);
+  const state = useCached<T>(key === null ? null : `sales:${key}`, loader);
+  const { revalidate, pending, updatedAt } = state;
   const lastRunRef = useRef(0);
-  const [tick, setTick] = useState(0);
+  const refetch = useCallback(() => {
+    lastRunRef.current = Date.now();
+    void revalidate();
+  }, [revalidate]);
 
+  const pendingRef = useRef(pending);
+  const updatedAtRef = useRef(updatedAt);
   useEffect(() => {
-    loaderRef.current = loader;
+    pendingRef.current = pending;
+    updatedAtRef.current = updatedAt;
   });
 
   useEffect(() => {
     if (key === null) return;
-    controllerRef.current?.abort();
-    const controller = new AbortController();
-    controllerRef.current = controller;
-    lastRunRef.current = Date.now();
-    // Mark pending asynchronously (after the abort) so a fast re-render does not flash.
-    queueMicrotask(() => {
-      if (!controller.signal.aborted) setState((prev) => (prev.pending ? prev : { ...prev, pending: true }));
-    });
-    loaderRef.current(controller.signal).then(
-      (data) => {
-        if (controller.signal.aborted) return;
-        setState({ data, error: null, pending: false, dataKey: key });
-      },
-      (error: unknown) => {
-        if (controller.signal.aborted || isAbortError(error)) return;
-        const typed = error instanceof SalesApiError ? error : new SalesApiError(0, "REQUEST_FAILED");
-        setState((prev) => ({ ...prev, error: typed, pending: false }));
-      },
-    );
-    return () => controller.abort();
-  }, [key, tick]);
-
-  const refetch = useCallback(() => setTick((value) => value + 1), []);
-
-  useEffect(() => {
-    if (key === null) return;
-    const onInvalidate = () => refetch();
+    // A write already marks this entry stale (the cache revalidates it); only start one if none runs.
+    const onInvalidate = () => {
+      if (!pendingRef.current) refetch();
+    };
     const onFocus = () => {
-      if (Date.now() - lastRunRef.current > FOCUS_REFETCH_MIN_MS) refetch();
+      if (Date.now() - Math.max(lastRunRef.current, updatedAtRef.current) > FOCUS_REFETCH_MIN_MS && !pendingRef.current) refetch();
     };
     window.addEventListener(SALES_INVALIDATE_EVENT, onInvalidate);
     window.addEventListener("focus", onFocus);
@@ -174,12 +171,13 @@ export function useSalesResource<T>(key: string | null, loader: (signal: AbortSi
     };
   }, [key, refetch]);
 
-  const hasData = state.data !== undefined;
+  const raw = state.error;
+  const error = raw === undefined || isAbortError(raw) ? null : raw instanceof SalesApiError ? raw : new SalesApiError(0, "REQUEST_FAILED");
   return {
     data: state.data,
-    error: state.error,
-    loading: key !== null && !hasData && (state.pending || state.error === null),
-    refreshing: key !== null && hasData && state.pending,
+    error,
+    loading: state.loading,
+    refreshing: state.refreshing,
     refetch,
   };
 }

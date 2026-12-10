@@ -1,11 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback } from "react";
+import { useCached } from "@/lib/client-cache/use-cached";
+import { getJsonShared } from "@/lib/client-cache/fetch-json";
 
 /**
  * GET-only loader for the purchasing pages (R14: viewing never POSTs). Keeps the previous data while a new URL loads
- * (spec §5 shared states: refetch keeps old rows and shows "מרענן…"); a newer URL aborts the older request.
- * `null` URL = do not load.
+ * (spec §5 shared states: refetch keeps old rows and shows "מרענן…"). `null` URL = do not load.
+ *
+ * Cached (lib/client-cache): coming back to a page shows its last data at once and revalidates in the background
+ * ("מרענן…" while that runs); the same URL requested twice is fetched once.
  */
 export type JsonState<T> = {
   data: T | null;
@@ -20,35 +24,14 @@ export type JsonState<T> = {
 export const LOAD_ERROR = "לא הצלחנו לטעון.";
 
 export function useJson<T>(url: string | null, options: { errorText?: string } = {}): JsonState<T> {
-  const [data, setData] = useState<T | null>(null);
-  const [busy, setBusy] = useState(Boolean(url));
-  const [error, setError] = useState<string | null>(null);
-  const [revision, setRevision] = useState(0);
-  const errorText = useRef(options.errorText ?? LOAD_ERROR);
-
-  useEffect(() => {
-    if (!url) {
-      setBusy(false);
-      return;
-    }
-    const controller = new AbortController();
-    setBusy(true);
-    setError(null);
-    (async () => {
-      try {
-        const response = await fetch(url, { signal: controller.signal, credentials: "include", cache: "no-store" });
-        if (!response.ok) throw Error(String(response.status));
-        const body = (await response.json()) as T;
-        if (!controller.signal.aborted) setData(body);
-      } catch {
-        if (!controller.signal.aborted) setError(errorText.current);
-      } finally {
-        if (!controller.signal.aborted) setBusy(false);
-      }
-    })();
-    return () => controller.abort();
-  }, [url, revision]);
-
-  const retry = useCallback(() => setRevision((value) => value + 1), []);
-  return { data, loading: busy && data === null, refreshing: busy && data !== null, error, retry };
+  const state = useCached<T>(url ? `json:${url}` : null, () => getJsonShared<T>(url!));
+  const { revalidate } = state;
+  const retry = useCallback(() => void revalidate(), [revalidate]);
+  return {
+    data: state.data ?? null,
+    loading: state.loading,
+    refreshing: state.refreshing,
+    error: state.error !== undefined && !state.pending ? options.errorText ?? LOAD_ERROR : null,
+    retry,
+  };
 }

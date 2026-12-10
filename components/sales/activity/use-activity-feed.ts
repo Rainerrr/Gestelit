@@ -3,8 +3,9 @@
 import { useCallback, useMemo, useState } from "react";
 import { SalesApiError, useSalesResource } from "@/lib/sales/fetcher";
 import { activityKey, listActivities, type ActivityFilters, type ActivityList, type ActivityView } from "@/lib/sales/data/activity";
+import type { ActivityScope } from "@/lib/sales/labels";
 import { getTeamSummary, teamSummaryKey } from "@/lib/sales/data/team";
-import { PAGE_SIZE } from "./activity-filters";
+import { activitySchema, PAGE_SIZE, toAdapterFilters, type ActivityValues } from "./activity-filters";
 
 /**
  * Package-local data hooks for the activity page (spec §3.2 rule: views fetch through lib/sales/data/* or adapters
@@ -34,11 +35,22 @@ type Extra = { baseKey: string; pages: ActivityView[][]; loading: boolean; error
  * `filters` null = not ready (session still loading). `append` = phone list mode: page 1 comes from the resource
  * (refetch on focus/invalidate), later pages are appended and reset whenever the filters change.
  */
+/** The feed request of one page: its cache key and loader (shared with the nav prefetch). */
+export function activityFeedResource(filters: ActivityFilters, page: number) {
+  const request = { ...filters, page, pageSize: PAGE_SIZE };
+  return [activityKey(request), (signal: AbortSignal) => listActivities(request, signal)] as const;
+}
+
+/** What פעילות loads on open with no filters in the URL (the default scope of the role, this week). */
+export function defaultActivityResource(isManager: boolean) {
+  const scope = activitySchema(isManager).scope.default as ActivityScope;
+  return activityFeedResource(toAdapterFilters({} as ActivityValues, scope, false), 1);
+}
+
 export function useActivityFeed(filters: ActivityFilters | null, options: { page: number; append: boolean }): ActivityFeed {
   const page = options.append ? 1 : Math.max(1, options.page);
-  const request = filters ? { ...filters, page, pageSize: PAGE_SIZE } : null;
-  const key = request ? activityKey(request) : null;
-  const resource = useSalesResource<ActivityList>(key, (signal) => listActivities(request ?? {}, signal));
+  const [key, loader] = filters ? activityFeedResource(filters, page) : [null, async () => undefined as unknown as ActivityList];
+  const resource = useSalesResource<ActivityList>(key, loader);
 
   const baseKey = filters ? activityKey({ ...filters, pageSize: PAGE_SIZE }) : "";
   const [extra, setExtra] = useState<Extra>({ baseKey, pages: [], loading: false, error: null });

@@ -1,6 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo } from "react";
+import { useCached } from "@/lib/client-cache/use-cached";
+import { getJsonShared } from "@/lib/client-cache/fetch-json";
 import {
   fetchJobsAdminApi,
   fetchMalfunctionReportsAdminApi,
@@ -23,11 +25,8 @@ type OverviewPayload = { jobs?: LiveJobProgress[]; scheduled?: Array<{ id: strin
 const SESSION_LIMIT = 1000;
 const REFRESH_MS = 60_000;
 
-async function fetchOverview(signal?: AbortSignal): Promise<OverviewPayload> {
-  const response = await fetch("/api/admin/dashboard/overview", { credentials: "include", cache: "no-store", signal });
-  if (!response.ok) throw new Error("OVERVIEW_FAILED");
-  return response.json();
-}
+/** Shared with היום (the same GET in flight or just answered is made once). */
+const fetchOverview = () => getJsonShared<OverviewPayload>("/api/admin/dashboard/overview");
 
 export type FloorData = {
   rows: FloorRow[];
@@ -42,92 +41,64 @@ export type FloorData = {
   reload: () => void;
 };
 
+type FloorLoad = {
+  jobs: JobWithStats[];
+  progress: LiveJobProgress[] | null;
+  scheduledIds: Set<string>;
+  malfunctions: ReportWithDetails[] | null;
+  sessions: CompletedSession[] | null;
+  fetchedAt: Date;
+};
+
+/** One load of the four feeds. The jobs list failing fails the load (the old rows stay); the rest degrade to null. */
+async function loadFloor(sessionsSince: string): Promise<FloorLoad> {
+  const since = new Date(`${sessionsSince}T00:00:00`);
+  const [jobsResult, overviewResult, malfunctionResult, sessionsResult] = await Promise.allSettled([
+    fetchJobsAdminApi({ status: "all" }),
+    fetchOverview(),
+    fetchMalfunctionReportsAdminApi(),
+    fetchRecentSessionsAdminApi({ since, limit: SESSION_LIMIT }),
+  ]);
+  if (jobsResult.status !== "fulfilled") throw jobsResult.reason;
+  return {
+    jobs: jobsResult.value.jobs,
+    progress: overviewResult.status === "fulfilled" ? overviewResult.value.jobs ?? [] : null,
+    scheduledIds: new Set(overviewResult.status === "fulfilled" ? (overviewResult.value.scheduled ?? []).map((job) => job.id) : []),
+    malfunctions: malfunctionResult.status === "fulfilled" ? malfunctionResult.value.stations.flatMap((station) => station.reports) : null,
+    sessions: sessionsResult.status === "fulfilled" ? sessionsResult.value.sessions : null,
+    fetchedAt: new Date(),
+  };
+}
+
+/** Cached (lib/client-cache, perf Dec 2026): reopening עבודות shows the last board at once and revalidates it. */
 export function useFloorData({ enabled, sessionsSince }: { enabled: boolean; sessionsSince: string }): FloorData {
-  const [jobs, setJobs] = useState<JobWithStats[] | null>(null);
-  const [progress, setProgress] = useState<LiveJobProgress[] | null>(null);
-  const [scheduledIds, setScheduledIds] = useState<Set<string>>(() => new Set());
-  const [malfunctions, setMalfunctions] = useState<ReportWithDetails[] | null>(null);
-  const [sessions, setSessions] = useState<CompletedSession[] | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [routeFailed, setRouteFailed] = useState(false);
-  const [sessionsFailed, setSessionsFailed] = useState(false);
-  const [fetchedAt, setFetchedAt] = useState<Date | null>(null);
-  const request = useRef(0);
-  const hasData = useRef(false);
-
-  const load = useCallback(async () => {
-    const id = ++request.current;
-    const since = new Date(`${sessionsSince}T00:00:00`);
-    const [jobsResult, overviewResult, malfunctionResult, sessionsResult] = await Promise.allSettled([
-      fetchJobsAdminApi({ status: "all" }),
-      fetchOverview(),
-      fetchMalfunctionReportsAdminApi(),
-      fetchRecentSessionsAdminApi({ since, limit: SESSION_LIMIT }),
-    ]);
-    if (id !== request.current) return;
-
-    if (jobsResult.status === "fulfilled") {
-      setJobs(jobsResult.value.jobs);
-      setError(null);
-      hasData.current = true;
-    } else {
-      setError("לא הצלחנו לטעון את העבודות.");
-    }
-    if (overviewResult.status === "fulfilled") {
-      setProgress(overviewResult.value.jobs ?? []);
-      setScheduledIds(new Set((overviewResult.value.scheduled ?? []).map((job) => job.id)));
-      setRouteFailed(false);
-    } else {
-      setProgress(null);
-      setRouteFailed(true);
-    }
-    if (malfunctionResult.status === "fulfilled") {
-      setMalfunctions(malfunctionResult.value.stations.flatMap((station) => station.reports));
-    } else setMalfunctions(null);
-    if (sessionsResult.status === "fulfilled") {
-      setSessions(sessionsResult.value.sessions);
-      setSessionsFailed(false);
-    } else {
-      setSessions(null);
-      setSessionsFailed(true);
-    }
-    setFetchedAt(new Date());
-    setLoading(false);
-    setRefreshing(false);
-  }, [sessionsSince]);
-
-  /** A refetch keeps the old rows and shows "מרענן…". */
-  const refresh = useCallback(() => {
-    if (hasData.current) setRefreshing(true);
-    else setLoading(true);
-    void load();
-  }, [load]);
+  const state = useCached<FloorLoad>(enabled ? `floor:${sessionsSince}` : null, () => loadFloor(sessionsSince));
+  const { revalidate } = state;
+  const refresh = useCallback(() => void revalidate(), [revalidate]);
 
   useEffect(() => {
     if (!enabled) return;
-    void Promise.resolve().then(load);
     const timer = window.setInterval(() => {
       if (!document.hidden) refresh();
     }, REFRESH_MS);
     return () => window.clearInterval(timer);
-  }, [enabled, load, refresh]);
+  }, [enabled, refresh]);
 
+  const data = state.data;
   const rows = useMemo(
-    () => (jobs ? buildFloorRows({ jobs, progress, scheduledIds, malfunctions, sessions }) : []),
-    [jobs, progress, scheduledIds, malfunctions, sessions],
+    () => (data ? buildFloorRows({ jobs: data.jobs, progress: data.progress, scheduledIds: data.scheduledIds, malfunctions: data.malfunctions, sessions: data.sessions }) : []),
+    [data],
   );
 
   return {
     rows,
-    loading: loading && !jobs,
-    refreshing,
-    error,
-    routeFailed,
-    sessionsFailed,
-    sessionsCapped: (sessions?.length ?? 0) >= SESSION_LIMIT,
-    fetchedAt,
+    loading: state.loading,
+    refreshing: state.refreshing,
+    error: state.error !== undefined && !state.pending ? "לא הצלחנו לטעון את העבודות." : null,
+    routeFailed: Boolean(data) && data!.progress === null,
+    sessionsFailed: Boolean(data) && data!.sessions === null,
+    sessionsCapped: (data?.sessions?.length ?? 0) >= SESSION_LIMIT,
+    fetchedAt: data?.fetchedAt ?? null,
     reload: refresh,
   };
 }

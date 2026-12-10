@@ -24,6 +24,17 @@ import {
   type PortalRefreshState,
 } from "@/lib/auth/portal-refresh";
 import { readJsonResponse } from "@/lib/utils/safe-json";
+import { canAccessHrRole } from "@/lib/auth/hr-access";
+import { installWriteInvalidation, setCacheOwner } from "@/lib/client-cache/store";
+import {
+  installNavPrefetch,
+  prefetchRoute,
+  readPrefetchContext,
+  rememberPrefetchContext,
+  scheduleIdlePrefetch,
+  setPrefetchContext,
+  type PrefetchContext,
+} from "@/lib/nav/prefetch-routes";
 
 type PortalContextValue = {
   user: PortalUser | null;
@@ -44,6 +55,25 @@ const Context = createContext<PortalContextValue>({
 });
 
 const POLL_INTERVAL_MS = 60_000;
+
+/** Cache owner + prefetch context follow the signed-in user (lib/client-cache, lib/nav/prefetch-routes). */
+const applyUser = (user: PortalUser | null) => {
+  setCacheOwner(user?.id ?? null);
+  if (!user) {
+    setPrefetchContext(null);
+    rememberPrefetchContext(null);
+    return;
+  }
+  const previous = readPrefetchContext();
+  const ctx: PrefetchContext = {
+    role: user.portal_role,
+    hr: canAccessHrRole(user.portal_role),
+    salesManager: previous?.role === user.portal_role ? previous.salesManager : false,
+  };
+  setPrefetchContext(ctx);
+  rememberPrefetchContext(ctx);
+  scheduleIdlePrefetch(ctx, window.location.pathname);
+};
 
 const rememberAdminFlag = (user: PortalUser | null) => {
   try {
@@ -72,7 +102,10 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     const next = nextPortalState(stateRef.current, outcome);
     stateRef.current = next;
     setState(next);
-    if (outcome.kind !== "failure") rememberAdminFlag(next.user);
+    if (outcome.kind !== "failure") {
+      rememberAdminFlag(next.user);
+      applyUser(next.user);
+    }
     if (retryTimer.current) clearTimeout(retryTimer.current);
     retryTimer.current = null;
     if (next.consecutiveFailures > 0)
@@ -100,6 +133,14 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       localStorage.removeItem("adminPassword");
     } catch {
       // ignore
+    }
+    installWriteInvalidation();
+    installNavPrefetch();
+    // Start this page's data now, beside the session check below (a reload of a page this tab already knew).
+    const known = readPrefetchContext();
+    if (known) {
+      setPrefetchContext(known);
+      prefetchRoute(window.location.pathname, known);
     }
     void refresh();
     const timer = setInterval(() => void refresh(), POLL_INTERVAL_MS);

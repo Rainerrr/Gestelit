@@ -2,6 +2,7 @@
 
 import { registerNavBadgeSource } from "@/components/kit/shell/use-nav-badges";
 import { defaultProcurementRange } from "@/lib/procurement/range";
+import { getJsonShared } from "@/lib/client-cache/fetch-json";
 
 /**
  * Nav badges owned by the purchasing pages (spec §2.2): רכש = lines without a unit, ספקים = unclassified suppliers,
@@ -11,19 +12,10 @@ import { defaultProcurementRange } from "@/lib/procurement/range";
  */
 type Coverage = { coverage?: { unknownUnitLines?: number; unassignedRoleSuppliers?: number } };
 
-let pending: { at: number; promise: Promise<Coverage | null> } | null = null;
-
+// Both badges read one shared GET (lib/client-cache), reused for 50 s.
 const loadCoverage = (signal: AbortSignal) => {
-  if (pending && Date.now() - pending.at < 50_000) return pending.promise;
   const { from, to } = defaultProcurementRange();
-  const promise = fetch(`/api/admin/operations?${new URLSearchParams({ view: "procurement", from, to })}`, { credentials: "include", cache: "no-store", signal })
-    .then((response) => (response.ok ? (response.json() as Promise<Coverage>) : null))
-    .catch(() => null);
-  pending = { at: Date.now(), promise };
-  void promise.then((value) => {
-    if (value === null) pending = null;
-  });
-  return promise;
+  return getJsonShared<Coverage>(`/api/admin/operations?${new URLSearchParams({ view: "procurement", from, to })}`, { maxAgeMs: 50_000, signal }).catch(() => null);
 };
 
 let registered = false;
