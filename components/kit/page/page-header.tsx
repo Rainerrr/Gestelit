@@ -34,7 +34,12 @@ let fallbackTitle: string | null = null;
 
 const applyTitle = () => {
   const top = titleStack[titleStack.length - 1]?.title ?? fallbackTitle;
-  if (top && document.title !== top) document.title = top;
+  // Browsers collapse ASCII whitespace when reading document.title. Compare that same form so
+  // names from BINA with repeated spaces cannot keep the observer writing its own title change.
+  const title = top?.replace(/[\t\n\f\r ]+/g, " ").trim();
+  if (!title || document.title === title) return;
+  document.title = title;
+  titleObserver?.takeRecords();
 };
 
 const ensureObserver = () => {
