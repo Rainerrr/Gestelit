@@ -139,6 +139,18 @@ describe("client-index list (spec §9: last contact, open jobs, invoices, owner=
     expect(body.owner).toBe(SARA);
   });
 
+  it("serves list rows and optional header counts independently", async () => {
+    const base = "http://localhost/api/sales/client-index";
+    const list = await (await getClientIndex(new Request(base + "?view=mine&counts=0"))).json();
+    expect(list.rows).toHaveLength(2);
+    expect(list.counts).toBeNull();
+    expect(state.rpcs).toHaveLength(0);
+    state.queries = [];
+    const counts = await (await getClientIndex(new Request(base + "?counts=only"))).json();
+    expect(counts.counts.mine).toBe(7);
+    expect(state.queries.some(({ table }) => table === "mart_sales_client_index")).toBe(false);
+  });
+
   it("before the migration the list falls back to the directory without the new columns", async () => {
     state.tables.mart_sales_client_index = () => ({ data: null, error: { message: "Could not find the table 'public.mart_sales_client_index' in the schema cache" } });
     state.tables.sales_customer_directory = () => ({ data: [indexRow(7016, ME)], count: 1 });

@@ -19,7 +19,7 @@
  * - Writes: every successful non-GET request to this origin's /api (except the read-only AI/transcribe POSTs) drops
  *   every cached entry no component shows right now, and marks the shown ones stale (they are dropped when their
  *   component unmounts; the page that wrote refetches them as it always did). So no screen opens with data from
- *   before a write. A read that was already running when the write landed is kept only as stale.
+ *   before a write. The result of a read that crossed a write is discarded from the cache.
  * - Persisted to sessionStorage (this tab only, cleared on sign-out / user change), so a reload shows the last data
  *   while it revalidates. Every storage call is in try/catch; the cache works without storage.
  */
@@ -44,7 +44,7 @@ type Internal = {
   promise: Promise<unknown> | null;
   /** Bumped on every forced load: an older load never overwrites a newer one. */
   generation: number;
-  writeEpoch: number;
+  revision: number;
 };
 
 const EMPTY: CacheEntry = Object.freeze({ updatedAt: 0, pending: false, stale: false }) as CacheEntry;
@@ -53,7 +53,7 @@ const entries = new Map<string, Internal>();
 const listeners = new Map<string, Set<() => void>>();
 let owner: string | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
-let writeEpoch = 0;
+let cacheVersion = 0;
 let controller = typeof AbortController === "undefined" ? null : new AbortController();
 
 const STORAGE_KEY = "gestelit:data-cache:v1";
@@ -68,7 +68,7 @@ function emit(key: string) {
 }
 
 function update(key: string, patch: Partial<CacheEntry>) {
-  const internal = entries.get(key) ?? { snapshot: EMPTY, promise: null, generation: 0, writeEpoch };
+  const internal = entries.get(key) ?? { snapshot: EMPTY, promise: null, generation: 0, revision: 0 };
   internal.snapshot = { ...internal.snapshot, ...patch };
   entries.set(key, internal);
   emit(key);
@@ -103,30 +103,32 @@ export function peek(key: string): CacheEntry {
 export function load<T>(key: string, loader: Loader<T>, options: { force?: boolean; prefetch?: boolean } = {}): Promise<T> {
   const existing = entries.get(key);
   if (existing?.promise && !options.force) return existing.promise as Promise<T>;
-  const internal: Internal = existing ?? { snapshot: EMPTY, promise: null, generation: 0, writeEpoch };
+  const internal: Internal = existing ?? { snapshot: EMPTY, promise: null, generation: 0, revision: 0 };
   entries.set(key, internal);
   const generation = ++internal.generation;
-  const startedEpoch = writeEpoch;
+  const startedRevision = internal.revision;
   const signal = controller?.signal ?? new AbortController().signal;
   const promise = Promise.resolve()
     .then(() => loader(signal))
     .then(
       (data) => {
         const current = entries.get(key);
-        if (current && current.generation === generation) {
+        if (current === internal && current.generation === generation) {
           current.promise = null;
-          // A write landed while this read ran: keep it for whoever asked, but as stale.
-          const stale = writeEpoch !== startedEpoch;
-          if (!stale || isShown(key)) update(key, { data, error: undefined, updatedAt: Date.now(), pending: false, stale, prefetched: Boolean(options.prefetch) });
-          else entries.delete(key);
+          if (current.revision !== startedRevision) {
+            update(key, { pending: false });
+          } else {
+            update(key, { data, error: undefined, updatedAt: Date.now(), pending: false, stale: false, prefetched: Boolean(options.prefetch) });
+          }
         }
         return data;
       },
       (error: unknown) => {
         const current = entries.get(key);
-        if (current && current.generation === generation) {
+        if (current === internal && current.generation === generation) {
           current.promise = null;
-          if (current.snapshot.updatedAt || isShown(key)) update(key, { error, pending: false });
+          if (current.revision !== startedRevision) update(key, { pending: false });
+          else if (current.snapshot.updatedAt || isShown(key)) update(key, { error, pending: false });
           else entries.delete(key);
         }
         throw error;
@@ -186,15 +188,17 @@ export const PREFETCH_HIT_MS = 45_000;
 export function invalidate(match: (key: string) => boolean = () => true) {
   for (const key of [...entries.keys()]) {
     if (!match(key)) continue;
-    if (isShown(key)) update(key, { stale: true });
-    else entries.delete(key);
+    const entry = entries.get(key);
+    if (entry && isShown(key)) {
+      entry.revision += 1;
+      update(key, { stale: true, error: undefined });
+    } else entries.delete(key);
   }
   schedulePersist();
 }
 
 /** Called after every successful write (see installWriteInvalidation). */
 export function invalidateAfterWrite() {
-  writeEpoch += 1;
   invalidate();
 }
 
@@ -206,6 +210,7 @@ export function onClientCacheClear(hook: () => void) {
 
 /** Sign-out, user change: forget everything, abort what runs. */
 export function clearClientCache() {
+  cacheVersion += 1;
   if (persistTimer) clearTimeout(persistTimer);
   persistTimer = null;
   controller?.abort();
@@ -245,6 +250,7 @@ export function setCacheOwner(userId: string | null) {
 }
 
 export const cacheOwner = () => owner;
+export const clientCacheVersion = () => cacheVersion;
 
 /* ---------- sessionStorage ---------- */
 
@@ -270,7 +276,7 @@ function hydrate(userId: string) {
   for (const [key, value] of parsed.entries) {
     if (entries.has(key) || !value || now - value.updatedAt > PERSIST_MAX_AGE_MS) continue;
     // Stale: shown at once, revalidated before anything relies on it.
-    entries.set(key, { snapshot: { data: value.data, updatedAt: value.updatedAt, pending: false, stale: true }, promise: null, generation: 0, writeEpoch });
+    entries.set(key, { snapshot: { data: value.data, updatedAt: value.updatedAt, pending: false, stale: true }, promise: null, generation: 0, revision: 0 });
     emit(key);
   }
 }
@@ -366,5 +372,5 @@ export function resetClientCacheForTests() {
   entries.clear();
   listeners.clear();
   owner = null;
-  writeEpoch = 0;
+  cacheVersion += 1;
 }

@@ -998,17 +998,17 @@ function clientTouchState(lastHumanContactAt: string | null) {
 const TOUCH_LOOKUP_CHUNK = 150;
 
 /** Touch number and label per activity id, from mart_sales_touch_sequence (chunked to keep URLs short). */
-export async function fetchSalesTouchLabels(ids: string[]) {
+export async function fetchSalesTouchLabels(ids: string[], signal?: AbortSignal) {
   const result = new Map<string, { touch_no: number; touch_label: string }>();
   const unique = [...new Set(ids.filter(Boolean))];
   if (unique.length === 0) return result;
   const supabase = createServiceSupabase();
   const chunks: string[][] = [];
   for (let index = 0; index < unique.length; index += TOUCH_LOOKUP_CHUNK) chunks.push(unique.slice(index, index + TOUCH_LOOKUP_CHUNK));
-  const responses = await Promise.all(chunks.map((chunk) => supabase
-    .from("mart_sales_touch_sequence")
-    .select("activity_id,touch_no,touch_label")
-    .in("activity_id", chunk)));
+  const responses = await Promise.all(chunks.map((chunk) => {
+    const query = supabase.from("mart_sales_touch_sequence").select("activity_id,touch_no,touch_label").in("activity_id", chunk);
+    return signal ? query.abortSignal(signal) : query;
+  }));
   for (const { data, error } of responses) {
     if (error) throw new Error(error.message);
     for (const row of (data ?? []) as Array<{ activity_id: string; touch_no: number | string; touch_label: string }>) {

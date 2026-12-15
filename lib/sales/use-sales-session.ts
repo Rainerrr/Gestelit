@@ -59,20 +59,26 @@ function emit(next: Snapshot) {
 function load(force = false) {
   if (inFlight || (loaded && !force)) return;
   if (force) emit({ ...snapshot, loading: true });
-  inFlight = salesFetch<{ user: SalesSessionUser }>("/api/sales/auth/session")
+  const request = salesFetch<{ user: SalesSessionUser }>("/api/sales/auth/session")
     .then((data) => {
+      if (inFlight !== request) return;
       emit({ user: data.user, loading: false, error: null });
       noteSalesManager(Boolean(data.user?.scopes?.includes("sales_team_view")));
     })
-    .catch((error: unknown) => emit({
-      user: snapshot.user,
-      loading: false,
-      error: error instanceof SalesApiError ? error : new SalesApiError(0, "REQUEST_FAILED"),
-    }))
+    .catch((error: unknown) => {
+      if (inFlight !== request) return;
+      emit({
+        user: snapshot.user,
+        loading: false,
+        error: error instanceof SalesApiError ? error : new SalesApiError(0, "REQUEST_FAILED"),
+      });
+    })
     .finally(() => {
+      if (inFlight !== request) return;
       loaded = true;
       inFlight = null;
     });
+  inFlight = request;
 }
 
 // Sign-out or another user in this tab (lib/client-cache): forget the sales user too.

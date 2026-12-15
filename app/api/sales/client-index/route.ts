@@ -40,6 +40,11 @@ export async function GET(request: Request) {
       : canViewTeam && params.get("mine") === "false" ? "all" : "mine";
     const viewer = { id: user.id, canViewTeam };
     const ownerId = params.get("owner") || params.get("ownerId");
+    const countOwner = canViewTeam ? ownerId : null;
+    if (params.get("counts") === "only") {
+      const counts = await fetchSalesClientIndexCounts(viewer, countOwner);
+      return NextResponse.json({ counts }, { headers: { "Cache-Control": "no-store" } });
+    }
     const [list, counts] = await Promise.all([
       fetchSalesClientIndexList(viewer, {
         view,
@@ -50,7 +55,7 @@ export async function GET(request: Request) {
         limit: Number(params.get("limit") ?? 30),
         offset: Number(params.get("offset") ?? 0),
       }),
-      params.get("counts") === "0" ? Promise.resolve(null) : fetchSalesClientIndexCounts(viewer, canViewTeam ? ownerId : null),
+      params.get("counts") === "0" ? Promise.resolve(null) : fetchSalesClientIndexCounts(viewer, countOwner),
     ]);
     return NextResponse.json({ ...list, counts }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {

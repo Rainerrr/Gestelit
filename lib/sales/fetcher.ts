@@ -15,6 +15,7 @@ const MESSAGES: Record<string, string> = {
   SALES_FORBIDDEN: "אין הרשאה לפעולה הזו.",
   RATE_LIMITED: "יותר מדי בקשות. נסו שוב בעוד רגע.",
   NETWORK: "אין חיבור. נסו שוב כשהחיבור יחזור.",
+  SALES_READ_TIMEOUT: "טעינת הנתונים אורכת יותר מהרגיל. נסו שוב.",
   SALES_CLIENT_NOT_FOUND: "הלקוח לא נמצא.",
   SALES_ACTIVITY_NOT_FOUND: "הדיווח לא נמצא, או שאין הרשאה לערוך אותו.",
   SALES_QUOTE_NOT_FOUND: "ההצעה לא נמצאה.",
@@ -68,10 +69,32 @@ async function send(url: string, init: SalesFetchInit = {}) {
   throw new SalesApiError(response.status, code, payload);
 }
 
+export const SALES_READ_TIMEOUT_MS = 12_000;
+
 async function readJson<T>(url: string, init?: SalesFetchInit): Promise<T> {
-  const response = await send(url, init);
-  if (response.status === 204) return undefined as T;
-  return (await response.json()) as T;
+  const method = init?.method?.toUpperCase() ?? "GET";
+  const controller = method === "GET" ? new AbortController() : null;
+  const cancel = () => controller?.abort(init?.signal?.reason);
+  let timedOut = false;
+  const timer = controller ? setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, SALES_READ_TIMEOUT_MS) : undefined;
+  if (controller && init?.signal?.aborted) cancel();
+  else if (controller) init?.signal?.addEventListener("abort", cancel, { once: true });
+  try {
+    const response = await send(url, { ...init, signal: controller?.signal ?? init?.signal });
+    if (response.status === 204) return undefined as T;
+    return (await response.json()) as T;
+  } catch (error) {
+    if (timedOut && !init?.signal?.aborted) {
+      throw new SalesApiError(0, "SALES_READ_TIMEOUT");
+    }
+    throw error;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    init?.signal?.removeEventListener("abort", cancel);
+  }
 }
 
 /**
@@ -138,8 +161,13 @@ const FOCUS_REFETCH_MIN_MS = 15_000;
  * Cached (lib/client-cache, perf Dec 2026): the last data of a key shows at once when a screen opens again and is
  * revalidated in the background; mounts of one key share one request. Keys are namespaced "sales:".
  */
-export function useSalesResource<T>(key: string | null, loader: (signal: AbortSignal) => Promise<T>): SalesResource<T> {
-  const state = useCached<T>(key === null ? null : `sales:${key}`, loader);
+export function useSalesResource<T>(
+  key: string | null,
+  loader: (signal: AbortSignal) => Promise<T>,
+  options: { freshMs?: number; keepPrevious?: boolean } = {},
+): SalesResource<T> {
+  const state = useCached<T>(key === null ? null : `sales:${key}`, loader, options);
+  const focusMinMs = Math.max(FOCUS_REFETCH_MIN_MS, options.freshMs ?? 0);
   const { revalidate, pending, updatedAt } = state;
   const lastRunRef = useRef(0);
   const refetch = useCallback(() => {
@@ -161,15 +189,17 @@ export function useSalesResource<T>(key: string | null, loader: (signal: AbortSi
       if (!pendingRef.current) refetch();
     };
     const onFocus = () => {
-      if (Date.now() - Math.max(lastRunRef.current, updatedAtRef.current) > FOCUS_REFETCH_MIN_MS && !pendingRef.current) refetch();
+      if (Date.now() - Math.max(lastRunRef.current, updatedAtRef.current) > focusMinMs && !pendingRef.current) refetch();
     };
     window.addEventListener(SALES_INVALIDATE_EVENT, onInvalidate);
     window.addEventListener("focus", onFocus);
+    window.addEventListener("online", onFocus);
     return () => {
       window.removeEventListener(SALES_INVALIDATE_EVENT, onInvalidate);
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener("online", onFocus);
     };
-  }, [key, refetch]);
+  }, [key, refetch, focusMinMs]);
 
   const raw = state.error;
   const error = raw === undefined || isAbortError(raw) ? null : raw instanceof SalesApiError ? raw : new SalesApiError(0, "REQUEST_FAILED");

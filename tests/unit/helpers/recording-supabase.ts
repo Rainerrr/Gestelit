@@ -25,7 +25,7 @@ export function rangeOf<T>(calls: Call[], rows: T[]): T[] {
 
 const METHODS = [
   "select", "eq", "neq", "or", "in", "order", "range", "limit", "gte", "lte", "lt", "gt", "not", "ilike", "is",
-  "update", "insert", "upsert",
+  "update", "insert", "upsert", "abortSignal",
 ];
 
 export function recordingClient(state: RecordingState) {

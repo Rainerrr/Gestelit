@@ -134,6 +134,24 @@ const isView = (value: unknown): value is ClientView => value === "mine" || valu
 const isBucket = (value: unknown): value is ClientBucket => value === "attention" || value === "dormant" || value === "unknown" || value === "month";
 const isSort = (value: unknown): value is ClientSort => value === "name" || value === "last_contact" || value === "invoiced";
 
+type ClientIndexCountsData = NonNullable<ClientList["counts"]>;
+
+function toClientIndexCounts(counts?: Raw | null): ClientIndexCountsData | null {
+  if (!counts || typeof counts !== "object") return null;
+  const buckets = (counts.buckets ?? {}) as Raw;
+  return {
+    mine: num(counts.mine) ?? 0,
+    all: num(counts.all),
+    needs_contact: num(counts.needs_contact) ?? 0,
+    buckets: { attention: num(buckets.attention) ?? 0, dormant: num(buckets.dormant) ?? 0, unknown: num(buckets.unknown) ?? 0, month: num(buckets.month) ?? 0 },
+  };
+}
+
+export async function getClientIndexCounts(signal?: AbortSignal) {
+  const { counts } = await salesFetch<{ counts?: Raw | null }>("/api/sales/client-index?counts=only", { signal });
+  return toClientIndexCounts(counts);
+}
+
 /** GET /api/sales/client-index (contract §3.2): הלקוחות שלי · לחידוש קשר · כל הלקוחות. */
 export async function listClientIndex(params: ClientIndexParams = {}, signal?: AbortSignal): Promise<ClientList> {
   const json = await salesFetch<{ rows?: Raw[]; count?: number; view?: unknown; bucket?: unknown; owner?: unknown; sort?: unknown; counts?: Raw | null }>(
@@ -151,8 +169,7 @@ export async function listClientIndex(params: ClientIndexParams = {}, signal?: A
   );
   const raw = json.rows ?? [];
   const view = isView(json.view) ? json.view : params.view ?? "mine";
-  const counts = json.counts && typeof json.counts === "object" ? json.counts : null;
-  const buckets = (counts?.buckets ?? {}) as Raw;
+  const counts = toClientIndexCounts(json.counts);
   const owner = str(json.owner);
   return {
     rows: raw.map((row) => toClientRow(row, view === "mine" ? true : null)),
@@ -161,14 +178,7 @@ export async function listClientIndex(params: ClientIndexParams = {}, signal?: A
     bucket: isBucket(json.bucket) ? json.bucket : null,
     owner,
     sort: isSort(json.sort) ? json.sort : view === "all" ? "name" : "last_contact",
-    counts: counts
-      ? {
-        mine: num(counts.mine) ?? 0,
-        all: num(counts.all),
-        needs_contact: num(counts.needs_contact) ?? 0,
-        buckets: { attention: num(buckets.attention) ?? 0, dormant: num(buckets.dormant) ?? 0, unknown: num(buckets.unknown) ?? 0, month: num(buckets.month) ?? 0 },
-      }
-      : null,
+    counts,
     capabilities: {
       // An empty page proves nothing; with no rows assume the columns exist when the counts do (same migration).
       lastContact: raw.length ? hasKey(raw, ["last_contact_at"]) : counts !== null,

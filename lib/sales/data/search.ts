@@ -52,30 +52,25 @@ export function toHit(row: SearchRow): Hit {
 
 export type CustomerSearchResult = { mine: Hit[]; others: Hit[]; ownCount: number; otherCount: number };
 
-/**
- * `lastContact`: also read the viewer's own customers from the client index (same search) to fill
- * "קשר אחרון" on "הלקוחות שלי" rows (spec §4.1); the directory search does not carry it. Best effort.
- */
-export async function searchCustomers(q: string, options: { limit?: number; signal?: AbortSignal; lastContact?: boolean } = {}): Promise<CustomerSearchResult> {
+/** Directory matches are independent of optional profile enrichment. */
+export async function searchCustomers(q: string, options: { limit?: number; signal?: AbortSignal } = {}): Promise<CustomerSearchResult> {
   const search = normalizeQuery(q);
-  const contacts = options.lastContact
-    ? listClientIndex({ view: "mine", search, limit: 50, counts: false }, options.signal)
-      .then((list) => new Map(list.rows.map((row) => [row.client_ref, row.last_contact_at] as const)))
-      .catch(() => null)
-    : Promise.resolve(null);
-  const [json, lastContactByRef] = await Promise.all([
-    salesFetch<{ clients?: SearchRow[]; ownCount?: number; otherCount?: number }>(
-      withQuery("/api/sales/clients", { search, limit: options.limit ?? 40 }),
-      { signal: options.signal },
-    ),
-    contacts,
-  ]);
-  const hits = (json.clients ?? []).map(toHit).map((hit) =>
-    hit.is_mine && !hit.last_contact_at && lastContactByRef?.get(hit.client_ref) ? { ...hit, last_contact_at: lastContactByRef.get(hit.client_ref) ?? null } : hit,
+  const json = await salesFetch<{ clients?: SearchRow[]; ownCount?: number; otherCount?: number }>(
+    withQuery("/api/sales/clients", { search, limit: options.limit ?? 40 }),
+    { signal: options.signal },
   );
+  const hits = (json.clients ?? []).map(toHit);
   const mine = hits.filter((hit) => hit.is_mine);
   const others = hits.filter((hit) => !hit.is_mine);
   return { mine, others, ownCount: json.ownCount ?? mine.length, otherCount: json.otherCount ?? others.length };
+}
+
+/** Last contact is best effort and may arrive after the directory results are on screen. */
+export async function enrichCustomerContacts(result: CustomerSearchResult, search: string, signal: AbortSignal): Promise<CustomerSearchResult> {
+  if (!result.mine.some((hit) => !hit.last_contact_at)) return result;
+  const list = await listClientIndex({ view: "mine", search, limit: 50, counts: false }, signal);
+  const contacts = new Map(list.rows.map((row) => [row.client_ref, row.last_contact_at]));
+  return { ...result, mine: result.mine.map((hit) => ({ ...hit, last_contact_at: hit.last_contact_at ?? contacts.get(hit.client_ref) ?? null })) };
 }
 
 const foldQuery = (text: string) => normalizeQuery(text).replace(/['"]/g, "").toLowerCase();

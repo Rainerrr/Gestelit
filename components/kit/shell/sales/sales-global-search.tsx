@@ -35,10 +35,10 @@ type Option =
 
 const customerHref = (hit: Pick<Hit, "client_ref">) => `/sales/clients/${encodeURIComponent(hit.client_ref)}`;
 
-function useSearchModel(query: string, recentLimit: number) {
+function useSearchModel(query: string, recentLimit: number, open: boolean) {
   const session = useSalesSession();
   const search = useCustomerSearch(query, { jobs: true, lastContact: true });
-  const recent = useRecentCustomers(recentLimit, { lastContact: true });
+  const recent = useRecentCustomers(recentLimit, { lastContact: true, enabled: open && !search.q });
   const options = useMemo<Option[]>(() => {
     if (!search.q) return recent.customers.map((hit) => ({ kind: "customer" as const, hit, group: "recent" as const }));
     const out: Option[] = [];
@@ -223,7 +223,7 @@ function SearchField({ className }: { className?: string }) {
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listId = useId();
-  const model = useSearchModel(query, 8);
+  const model = useSearchModel(query, 8, open);
   const close = () => {
     setOpen(false);
     setQuery("");
@@ -294,7 +294,7 @@ function SearchOverlay({ onClose }: { onClose: () => void }) {
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const listId = useId();
-  const model = useSearchModel(query, 8);
+  const model = useSearchModel(query, 8, true);
   const { select, report } = useSelectHandlers(onClose);
 
   useEffect(() => {

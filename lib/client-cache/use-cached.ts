@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { load, peek, subscribe, type CacheEntry } from "./store";
+import { clientCacheVersion, load, peek, subscribe, type CacheEntry } from "./store";
 
 /**
  * Stale-while-revalidate over lib/client-cache/store.ts. Shows what the cache holds for `key` at once and revalidates
@@ -49,7 +49,8 @@ export function useCached<T>(
 
   // Revalidate on mount / key change when the cached value is missing, stale or old, and whenever it turns stale
   // while shown (a write elsewhere on the page): nothing stays on screen from before a write.
-  const stale = entry.stale;
+  const version = clientCacheVersion();
+  const needsRevalidation = entry.stale && !entry.pending && entry.error === undefined;
   useEffect(() => {
     if (!key) return;
     const current = peek(key);
@@ -57,7 +58,7 @@ export function useCached<T>(
     const fresh = current.updatedAt > 0 && !current.stale && current.error === undefined && Date.now() - current.updatedAt < freshMs;
     if (fresh) return;
     load(key, (signal) => loaderRef.current(signal)).catch(() => undefined);
-  }, [key, freshMs, stale]);
+  }, [key, freshMs, needsRevalidation, version]);
 
   const revalidate = useCallback(async () => {
     if (!key) return;
@@ -68,12 +69,13 @@ export function useCached<T>(
   }, [key]);
 
   // The last data this hook showed, for `keepPrevious` (derived during render, React's documented pattern).
-  const [previous, setPrevious] = useState<{ key: string | null; data: unknown } | null>(null);
-  if (entry.data !== undefined && (previous?.data !== entry.data || previous.key !== key)) setPrevious({ key, data: entry.data });
+  const [previous, setPrevious] = useState<{ key: string | null; data: unknown; version: number } | null>(null);
+  if (entry.data !== undefined && (previous?.data !== entry.data || previous.key !== key || previous.version !== version))
+    setPrevious({ key, data: entry.data, version });
 
   let data = entry.data as T | undefined;
   let fromPrevious = false;
-  if (data === undefined && key && keepPrevious && previous && previous.key !== key) {
+  if (data === undefined && key && keepPrevious && previous?.version === version && previous.key !== key) {
     data = previous.data as T;
     fromPrevious = true;
   }

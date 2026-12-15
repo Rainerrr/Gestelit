@@ -85,10 +85,11 @@ const loadOwnLastContacts = (signal: AbortSignal) =>
  * customers list and the customer page show). Without it the hits carry no last contact: the newest activity
  * here also counts no-answer calls, so it is not the same figure and is never passed on as one.
  */
-export function useRecentCustomers(limit = 6, options: { lastContact?: boolean } = {}): { customers: Hit[]; loading: boolean } {
+export function useRecentCustomers(limit = 6, options: { lastContact?: boolean; enabled?: boolean } = {}): { customers: Hit[]; loading: boolean } {
   const stored = useSyncExternalStore(subscribe, readStored, () => EMPTY);
-  const activities = useSalesResource("recent-customers:mine:50", () => loadRecentActivities());
-  const contacts = useSalesResource(options.lastContact ? "recent-customers:last-contact" : null, loadOwnLastContacts);
+  const enabled = options.enabled !== false;
+  const activities = useSalesResource(enabled ? "recent-customers:mine:50" : null, () => loadRecentActivities());
+  const contacts = useSalesResource(enabled && options.lastContact ? "recent-customers:last-contact" : null, loadOwnLastContacts);
 
   const customers = useMemo(() => {
     const fromActivity: Stored[] = [];

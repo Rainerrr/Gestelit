@@ -10,7 +10,7 @@ import { SalesApiError, useSalesResource } from "@/lib/sales/fetcher";
 import { newClientHref, useOverlay } from "@/lib/sales/overlay-links";
 import { useUrlFilters, type FilterSchema } from "@/lib/sales/url-state";
 import { useSalesSession } from "@/lib/sales/use-sales-session";
-import { listClientIndex, listDormant, type ClientIndexParams, type ClientListRow, type ClientSort } from "@/lib/sales/data/clients";
+import { getClientIndexCounts, listClientIndex, listDormant, type ClientIndexParams, type ClientListRow, type ClientSort } from "@/lib/sales/data/clients";
 import { CLIENT_VIEWS, type ClientView } from "@/lib/sales/labels";
 import { ActiveFilterChips, type ActiveChip } from "@/components/sales/ui/active-filter-chips";
 import { AppPage } from "@/components/sales/ui/app-page";
@@ -59,7 +59,7 @@ export function ClientsPage() {
   const { values, set, clear } = useUrlFilters(SCHEMA);
   const overlay = useOverlay();
   const isMdUp = useIsMdUp();
-  const ready = !session.loading || Boolean(session.user);
+  const ready = Boolean(session.user);
   const isManager = session.isManager;
 
   const roleDefault: ClientView = isManager ? "all" : "mine";
@@ -95,10 +95,20 @@ export function ClientsPage() {
   const page = pager ? Math.max(1, values.page ?? 1) : 1;
 
   const params: ClientIndexParams = useMemo(() => ({
-    view, bucket, owner, search: q ? normalizeQuery(q) : null, sort: requestedSort, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE,
+    view, bucket, owner, search: q ? normalizeQuery(q) : null, sort: requestedSort, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE, counts: false,
   }), [view, bucket, owner, q, requestedSort, page]);
   const baseKey = JSON.stringify({ ...params, offset: 0 });
-  const list = useSalesResource(ready && !unassigned ? `client-index:${JSON.stringify(params)}` : null, (signal) => listClientIndex(params, signal));
+  const list = useSalesResource(
+    ready && !unassigned ? `client-index:${JSON.stringify(params)}` : null,
+    (signal) => listClientIndex(params, signal),
+    { keepPrevious: false },
+  );
+  const focused = Boolean(owner) || bucket === "month";
+  const countsResource = useSalesResource(
+    ready && list.data && !q && !focused && !unassigned ? "client-index:counts" : null,
+    getClientIndexCounts,
+    { freshMs: 60_000 },
+  );
   const unassignedPage = Math.max(1, values.page ?? 1);
   const unassignedList = useSalesResource(
     unassigned && canAssign ? `clients:unassigned:${JSON.stringify({ q, page: unassignedPage })}` : null,
@@ -108,6 +118,7 @@ export function ClientsPage() {
     probe.refetch();
     unassignedList.refetch();
     list.refetch();
+    countsResource.refetch();
   };
 
   /* ---------- Bulk assign on כל הלקוחות (owners) ---------- */
@@ -195,12 +206,11 @@ export function ClientsPage() {
   if (owner) chips.push({ key: "owner", label: `מנהל לקוח: ${ownerName ?? "…"}`, onRemove: () => set({ owner: null }) });
   if (bucket === "month") chips.push({ key: "month", label: "בלי קשר החודש", onRemove: () => set({ bucket: null }) });
 
-  const counts = data?.counts ?? null;
+  const counts = countsResource.data ?? null;
   const total = data?.total ?? 0;
   // Focused list (manager drill-down owner=, or bucket=month): the view-chip counts and "N שלך" describe a
   // different set (the viewer's own customers, the >90-day buckets), so they are hidden and one muted line
   // counts exactly the rows shown, e.g. "אבי מזרחי · 3 בלי קשר החודש".
-  const focused = Boolean(owner) || bucket === "month";
   const focusCount = data
     ? q ? `${formatCount(total)} תוצאות`
       : bucket === "month" ? `${formatCount(total)} בלי קשר החודש`
@@ -245,13 +255,14 @@ export function ClientsPage() {
   let unassignedEmpty = <EmptyState text="כל הלקוחות משויכים לנציג." action={<Button variant="outline" className="h-11 lg:h-9" onClick={() => handleViewChange("all")}>לכל הלקוחות</Button>} />;
   if (q) unassignedEmpty = <EmptyState text={`אין לקוח ממתין לשיוך בשם '${q}'.`} />;
 
-  const error = list.error ? list.error.message : extra.key === baseKey && extra.error ? extra.error : null;
+  const error = !ready && session.error ? session.error.message : list.error ? list.error.message : extra.key === baseKey && extra.error ? extra.error : null;
   const handleRetry = () => {
-    if (list.error) list.refetch();
+    if (!ready) session.reload();
+    else if (list.error) list.refetch();
     else void handleLoadMore();
   };
   const refreshing = list.refreshing || (extra.key === baseKey && extra.loading);
-  const loading = !ready || list.loading;
+  const loading = (!ready && session.loading) || list.loading;
 
   return (
     <AppPage className="space-y-3">

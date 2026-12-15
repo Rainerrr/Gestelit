@@ -249,7 +249,7 @@ export function toSalesClientIndexRow(
 }
 
 /** Open / late production orders per customer code (best effort: null when the lookup fails). */
-async function fetchOpenJobCounts(codes: number[]) {
+async function fetchOpenJobCounts(codes: number[], signal: AbortSignal) {
   const result = new Map<number, { open: number; late: number }>();
   if (codes.length === 0) return result;
   try {
@@ -258,7 +258,8 @@ async function fetchOpenJobCounts(codes: number[]) {
       .select("customer_code,is_late")
       .in("customer_code", codes)
       .eq("is_open", true)
-      .limit(10000);
+      .limit(10000)
+      .abortSignal(signal);
     if (error) {
       console.error("SALES_CLIENT_INDEX_JOBS_FAILED", error.message);
       return null;
@@ -349,9 +350,11 @@ export async function fetchSalesClientIndexList(viewer: { id: string; canViewTea
     .map((row) => row.customer_code)
     .filter((code): code is number => typeof code === "number");
   const contactIds = rows.map((row) => row.last_contact_activity_id).filter((id): id is string => typeof id === "string");
+  // Slow secondary lookups should not hold up the primary customer list.
+  const detailSignal = AbortSignal.timeout(2_000);
   const [jobs, touches] = await Promise.all([
-    fetchOpenJobCounts([...new Set(fullCodes)]),
-    fetchSalesTouchLabels(contactIds).catch(() => null),
+    fetchOpenJobCounts([...new Set(fullCodes)], detailSignal),
+    fetchSalesTouchLabels(contactIds, detailSignal).catch(() => null),
   ]);
   return {
     rows: rows.map((row) => {

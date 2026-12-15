@@ -128,3 +128,30 @@ describe("useCached", () => {
     await waitFor(() => expect(result.current.data).toBe("two"));
   });
 });
+
+describe("in-flight cache invalidation", () => {
+  it("does not attach an earlier owner's response to the same key after sign-in", async () => {
+    setCacheOwner("owner-a");
+    let resolveEarlier!: (value: string) => void;
+    const earlier = load("shared-key", () => new Promise<string>((resolve) => { resolveEarlier = resolve; }));
+    await Promise.resolve();
+    setCacheOwner("owner-b");
+    await load("shared-key", async () => "owner-b");
+    resolveEarlier("owner-a");
+    await earlier;
+    expect(peek("shared-key").data).toBe("owner-b");
+  });
+
+  it("reruns a mounted read invalidated while it was still in flight", async () => {
+    let finish!: (value: string) => void;
+    const reload = vi.fn<() => Promise<string>>()
+      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
+      .mockResolvedValue("after write");
+    const { result } = renderHook(() => useCached("mounted", reload));
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+    act(() => invalidateAfterWrite());
+    await act(async () => finish("before write"));
+    await waitFor(() => expect(result.current.data).toBe("after write"));
+    expect(reload).toHaveBeenCalledTimes(2);
+  });
+});
