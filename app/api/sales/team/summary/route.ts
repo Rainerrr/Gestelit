@@ -3,6 +3,7 @@ import { requireSalesScope } from "@/lib/auth/sales-session";
 import { fetchSalesTeamSummary } from "@/lib/data/sales-team-summary";
 import { resolveSalesActivityPeriod } from "@/lib/sales/activity-period";
 import { salesErrorResponse } from "@/lib/sales/route-error";
+import { cachedAppRead, searchParamsKey } from "@/lib/server/app-cache";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +20,7 @@ export async function GET(request: Request) {
       dateFrom: params.get("dateFrom"),
       dateTo: params.get("dateTo"),
     })!;
-    return NextResponse.json(await fetchSalesTeamSummary(user.id, period), { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json(await cachedAppRead("sales-team-summary", { u: user.id, q: searchParamsKey(params) }, () => fetchSalesTeamSummary(user.id, period)), { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return salesErrorResponse(error, "SALES_TEAM_SUMMARY_FAILED");
   }

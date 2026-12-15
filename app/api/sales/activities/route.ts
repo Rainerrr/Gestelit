@@ -7,6 +7,7 @@ import {
 } from "@/lib/data/sales-activity-feed";
 import { resolveSalesActivityPeriod } from "@/lib/sales/activity-period";
 import { salesErrorResponse } from "@/lib/sales/route-error";
+import { cachedAppRead, searchParamsKey } from "@/lib/server/app-cache";
 
 export const dynamic = "force-dynamic";
 
@@ -32,8 +33,10 @@ export async function GET(request: Request) {
       dateFrom: params.get("dateFrom"),
       dateTo: params.get("dateTo"),
     });
-    const result = await fetchSalesActivityFeed(
-      { id: user.id, canViewTeam: user.scopes.includes("sales_team_view") },
+    const canViewTeam = user.scopes.includes("sales_team_view");
+    // Server cache per viewer and parameters (lib/server/app-cache.ts); every app write drops it.
+    const result = await cachedAppRead("sales-activities", { u: user.id, team: canViewTeam, q: searchParamsKey(params) }, () => fetchSalesActivityFeed(
+      { id: user.id, canViewTeam },
       {
         scope: scopeParam,
         sort: sortParam,
@@ -54,7 +57,7 @@ export async function GET(request: Request) {
         limit: Number(params.get("limit") ?? 50),
         offset: Number(params.get("offset") ?? 0),
       },
-    );
+    ));
     return NextResponse.json(result, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return salesErrorResponse(error, "SALES_ACTIVITIES_FAILED");

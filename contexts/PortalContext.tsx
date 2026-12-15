@@ -143,16 +143,24 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       prefetchRoute(window.location.pathname, known);
     }
     void refresh();
-    const timer = setInterval(() => void refresh(), POLL_INTERVAL_MS);
+    // A hidden tab skips the poll (perf, Dec 2026) and checks again the moment it is shown.
+    const timer = setInterval(() => {
+      if (document.visibilityState !== "hidden") void refresh();
+    }, POLL_INTERVAL_MS);
     const onFocus = () => void refresh();
     const onOnline = () => void refresh();
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
     window.addEventListener("focus", onFocus);
     window.addEventListener("online", onOnline);
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       clearInterval(timer);
       if (retryTimer.current) clearTimeout(retryTimer.current);
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("online", onOnline);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [refresh]);
 

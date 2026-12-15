@@ -47,13 +47,21 @@ function load() {
 }
 
 const onRefresh = () => load();
+// A hidden tab does not poll (perf, Dec 2026); it reloads the moment it is shown again, so nothing arrives late.
+const onPoll = () => {
+  if (document.visibilityState !== "hidden") load();
+};
+const onVisibility = () => {
+  if (document.visibilityState === "visible") load();
+};
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
   if (listeners.size === 1) {
     load();
-    timer = setInterval(load, POLL_MS);
+    timer = setInterval(onPoll, POLL_MS);
     window.addEventListener("focus", onRefresh);
+    document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener(REFRESH_EVENT, onRefresh);
   }
   return () => {
@@ -62,6 +70,7 @@ function subscribe(listener: () => void) {
       if (timer) clearInterval(timer);
       timer = null;
       window.removeEventListener("focus", onRefresh);
+      document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener(REFRESH_EVENT, onRefresh);
     }
   };

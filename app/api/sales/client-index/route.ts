@@ -14,6 +14,8 @@ import {
   type PendingBinaClientInput,
 } from "@/lib/data/bina-client-onboarding";
 
+import { cachedAppRead, searchParamsKey } from "@/lib/server/app-cache";
+
 export const dynamic = "force-dynamic";
 
 /**
@@ -40,7 +42,8 @@ export async function GET(request: Request) {
       : canViewTeam && params.get("mine") === "false" ? "all" : "mine";
     const viewer = { id: user.id, canViewTeam };
     const ownerId = params.get("owner") || params.get("ownerId");
-    const [list, counts] = await Promise.all([
+    // Server cache per viewer and parameters (lib/server/app-cache.ts); every app write drops it.
+    const [list, counts] = await cachedAppRead("sales-client-index", { u: user.id, team: canViewTeam, q: searchParamsKey(params) }, () => Promise.all([
       fetchSalesClientIndexList(viewer, {
         view,
         bucket: bucketParam && isSalesClientIndexBucket(bucketParam) ? bucketParam : null,
@@ -51,7 +54,7 @@ export async function GET(request: Request) {
         offset: Number(params.get("offset") ?? 0),
       }),
       params.get("counts") === "0" ? Promise.resolve(null) : fetchSalesClientIndexCounts(viewer, canViewTeam ? ownerId : null),
-    ]);
+    ]));
     return NextResponse.json({ ...list, counts }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     if (error instanceof Error && error.message === "SALES_UNAUTHORIZED") {

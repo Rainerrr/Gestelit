@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireSalesScope } from "@/lib/auth/sales-session";
 import { fetchTeamQuotes } from "@/lib/data/sales-quotes";
 import { salesErrorResponse } from "@/lib/sales/route-error";
+import { cachedAppRead } from "@/lib/server/app-cache";
 
 export const dynamic = "force-dynamic";
 
@@ -11,7 +12,8 @@ const STATUS_LABELS: Record<string, string> = { sent: "ממתינה לתשובה
 export async function GET(request: Request) {
   try {
     const user = await requireSalesScope("sales_team_view");
-    const data = await fetchTeamQuotes();
+    // Team-wide (same answer for every manager): cached (lib/server/app-cache.ts); every app write drops it.
+    const data = await cachedAppRead("sales-team-quotes", {}, fetchTeamQuotes);
     if (new URL(request.url).searchParams.get("export") !== "xlsx")
       return NextResponse.json(data, { headers: { "Cache-Control": "no-store" } });
     if (!user.scopes.includes("sales_export")) return NextResponse.json({ error: "SALES_FORBIDDEN" }, { status: 403 });

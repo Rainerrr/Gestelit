@@ -4,6 +4,7 @@ import { fetchProcurementDataCheck } from "@/lib/data/operations";
 import { israelToday } from "@/lib/procurement/range";
 import { createServiceSupabase } from "@/lib/supabase/client";
 import { markBinaStale, refreshStaleBina } from "./bina-cache";
+import { markStale } from "./ttl-cache";
 import { fetchBinaSyncStatusCached, fetchBinaWeeklyCached, fetchIncomingWorkOrdersCached } from "./bina-reads";
 
 /**
@@ -99,6 +100,8 @@ async function settleAfterSync() {
 /** A sync batch changed BINA rows: keep serving cached values (now stale), reload them once the burst settles. */
 export function noteBinaSyncChange(settleMs = BINA_SYNC_SETTLE_MS) {
   markBinaStale();
+  // Cached app reads (sales lists) join BINA customers, invoices and orders: stale too, reloaded when next read.
+  markStale("app:");
   if (state.timer) clearTimeout(state.timer);
   state.timer = setTimeout(() => {
     state.timer = null;

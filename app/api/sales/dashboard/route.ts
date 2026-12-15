@@ -4,6 +4,7 @@ import { requireSalesScope } from "@/lib/auth/sales-session";
 import { fetchSalesActivities, fetchSalesPortfolioClients, fetchSalesUserActivities, fetchSalesUserDashboard } from "@/lib/data/sales-log";
 import { fetchOpenSalesFollowUps } from "@/lib/data/sales-followups";
 import { resolveSalesScope } from "@/lib/sales/scope";
+import { cachedAppRead, searchParamsKey } from "@/lib/server/app-cache";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +19,9 @@ export async function GET(request: Request) {
     const canViewTeam = user.scopes.includes("sales_team_view");
     const scope = resolveSalesScope(new URL(request.url).searchParams.get("scope"), canViewTeam);
     const teamWide = scope === "team";
-    const [summary, followUps, recent, portfolio] = await Promise.all([
+    // Server cache per viewer and parameters (lib/server/app-cache.ts); every app write drops it.
+    const query = searchParamsKey(new URL(request.url).searchParams);
+    const [summary, followUps, recent, portfolio] = await cachedAppRead("sales-dashboard", { u: user.id, name: user.full_name, team: canViewTeam, q: query }, () => Promise.all([
       fetchSalesUserDashboard(teamWide ? null : user.id, params),
       // Open follow-ups by follow-up date, regardless of when the activity was logged.
       fetchOpenSalesFollowUps({ salesUserId: teamWide ? null : user.id, limit: 30 }),
@@ -29,7 +32,7 @@ export async function GET(request: Request) {
         search: params.client,
         limit: 12,
       }),
-    ]);
+    ]));
     return NextResponse.json({
       user,
       scope,

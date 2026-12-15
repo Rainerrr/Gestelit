@@ -1,14 +1,21 @@
+import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { requireSalesScope } from "@/lib/auth/sales-session";
 import { listSalesNotifications, markSalesNotificationsRead, runSalesFollowUpReminders } from "@/lib/data/sales-notifications";
 import { cachedFor } from "@/lib/server/memory-cache";
 import { salesErrorResponse } from "@/lib/sales/route-error";
+import { cachedAppRead } from "@/lib/server/app-cache";
 
 export const dynamic = "force-dynamic";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export async function GET() {
+/**
+ * The bell's poll. The list is cached per rep (lib/server/app-cache.ts): every app write, including a new reminder,
+ * a quote or activity change and "mark read", drops it at once, so a new notification is never held back by the
+ * cache. An ETag lets an unchanged poll answer 304 without a body.
+ */
+export async function GET(request: Request) {
   try {
     const user = await requireSalesScope("sales_personal_view");
     // The reminders cron may not have run yet today (or at all on this server): make sure the
@@ -16,7 +23,12 @@ export async function GET() {
     // throttled per rep, and never blocks the list.
     await cachedFor(`sales:follow-up-reminders:${user.id}`, 10 * 60 * 1000, () =>
       runSalesFollowUpReminders({ salesUserId: user.id })).catch(() => null);
-    return NextResponse.json(await listSalesNotifications(user.id), { headers: { "Cache-Control": "no-store" } });
+    const body = await cachedAppRead("sales-notifications", { u: user.id }, () => listSalesNotifications(user.id), { freshMs: 60_000 });
+    const etag = `W/"${createHash("sha1").update(user.id).update(JSON.stringify(body)).digest("base64url")}"`;
+    // private, no-cache: the browser may keep the body but must ask every time (If-None-Match).
+    const headers = { ETag: etag, "Cache-Control": "private, no-cache" };
+    if (request.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers });
+    return NextResponse.json(body, { headers });
   } catch (error) {
     return salesErrorResponse(error, "SALES_NOTIFICATIONS_FAILED");
   }
