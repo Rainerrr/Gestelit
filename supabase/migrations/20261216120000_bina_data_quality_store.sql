@@ -34,7 +34,7 @@ DECLARE started timestamptz := clock_timestamp(); written integer;
 BEGIN
   -- One refresh at a time (a second caller waits, then recomputes from the newer data).
   PERFORM pg_advisory_xact_lock(hashtextextended('refresh_bina_data_quality', 0));
-  DELETE FROM public.bina_data_quality_finance;
+  DELETE FROM public.bina_data_quality_finance WHERE true; -- (WHERE: PostgREST sessions load safeupdate)
   WITH t AS MATERIALIZED (
     SELECT f.date_quality, f.party_name, f.currency, f.kind, f.synced_at FROM public.mart_bina_finance_transactions f
   )

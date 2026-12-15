@@ -117,7 +117,7 @@ RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', '
 DECLARE ids text[] := ARRAY[]::text[]; numbers text[];
 BEGIN
   IF TG_OP = 'TRUNCATE' THEN
-    IF TG_TABLE_NAME = 'bina_projection_work_orders' THEN DELETE FROM public.mart_sales_job_status_mat;
+    IF TG_TABLE_NAME = 'bina_projection_work_orders' THEN DELETE FROM public.mart_sales_job_status_mat WHERE true;
     ELSE PERFORM public.apply_sales_job_status_store(NULL); END IF;
     RETURN NULL;
   END IF;
