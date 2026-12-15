@@ -1062,12 +1062,19 @@ export async function fetchSalesClientProfile(input: {
   if (!clientData) throw new Error("SALES_CLIENT_NOT_FOUND");
   const client = clientData as BinaClientIndexRow;
 
-  const { data: canonicalProfile, error: canonicalError } = await supabase
-    .from("mart_sales_client_profile")
-    .select("account_manager,account_manager_sales_user_id,ownership_source,ownership_confidence")
-    .eq("client_ref", input.clientRef)
-    .maybeSingle();
-  if (canonicalError) throw new Error(canonicalError.message);
+  // The reporting view builds profiles for the entire directory. For canonical
+  // refs its owner is this same active assignment, available by indexed lookup.
+  // A local record with a BINA code can be an alias; keep its existing resolution.
+  const isLocalAlias = input.clientRef.startsWith("local:") && client.customer_code !== null;
+  const ownership = isLocalAlias
+    ? await supabase.from("mart_sales_client_profile")
+      .select("account_manager,account_manager_sales_user_id,ownership_source,ownership_confidence")
+      .eq("client_ref", input.clientRef).maybeSingle()
+    : await supabase.from("sales_account_assignments")
+      .select("account_manager:account_manager_name,account_manager_sales_user_id:sales_user_id,ownership_source,ownership_confidence")
+      .eq("client_ref", input.clientRef).is("valid_to", null).maybeSingle();
+  if (ownership.error) throw new Error(ownership.error.message);
+  const canonicalProfile = ownership.data;
 
   const isOwner = canonicalProfile?.account_manager_sales_user_id === input.salesUserId;
   // A1: any rep may open any customer, but only the owner and managers see money and contact details.

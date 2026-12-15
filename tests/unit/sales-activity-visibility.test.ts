@@ -17,7 +17,7 @@ vi.mock("@/lib/supabase/client", () => ({ createServiceSupabase: () => ({ from: 
     then: (resolve: (value: unknown) => unknown) => Promise.resolve(resolve(result())),
     maybeSingle: async () => result(),
   };
-  for (const method of ["select", "eq", "neq", "or", "in", "order", "range", "limit", "gte", "lte", "not", "ilike"]) {
+  for (const method of ["select", "eq", "neq", "or", "in", "order", "range", "limit", "gte", "lte", "not", "ilike", "is"]) {
     query[method] = (...args: unknown[]) => { entry.calls.push([method, ...args]); return query; };
   }
   return query;
@@ -44,7 +44,7 @@ const activity = (id: string, salesUserId: string, salesperson: string) => ({
 function setupProfileTables() {
   state.tables = {
     mart_sales_client_directory: () => ({ data: client }),
-    mart_sales_client_profile: () => ({ data: { account_manager: "מתי ברגר", account_manager_sales_user_id: "owner", ownership_source: "bina_index", ownership_confidence: "exact" } }),
+    sales_account_assignments: () => ({ data: { account_manager: "מתי ברגר", account_manager_sales_user_id: "owner", ownership_source: "bina_index", ownership_confidence: "exact" } }),
     sales_activity_logs: (calls) => calls.some((c) => c[0] === "range")
       ? { data: [activity("a1", "owner", "מתי ברגר"), activity("a2", "rep-b", "רגב הילת")], count: 2 }
       : { data: [{ event_at: "2026-12-08T10:00:00Z" }] },
@@ -66,6 +66,8 @@ describe("customer profile visibility (A1)", () => {
     expect(profile.ownership.accountManager).toBe("מתי ברגר");
     expect(profile.invoices).toEqual([]);
     expect(profile.deliveries).toEqual([]);
+    expect(state.queries.map((q) => q.table)).not.toContain("mart_sales_client_profile");
+    expect(state.queries.find((q) => q.table === "sales_account_assignments")?.calls).toContainEqual(["is", "valid_to", null]);
     expect(state.queries.map((q) => q.table)).not.toContain("mart_bina_sales_status");
     expect(state.queries.map((q) => q.table)).not.toContain("mart_bina_delivery_status");
     for (const field of ["phone", "mobile", "email", "tax_id", "bookkeeping_no", "contact_person"] as const) expect(profile.client[field]).toBeNull();

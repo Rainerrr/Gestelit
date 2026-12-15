@@ -56,11 +56,8 @@ function countThisYear(rows: ActivityView[], total: number) {
 function LoadingState() {
   return (
     <AppPage>
-      <div aria-hidden className="space-y-2">
-        <span className="block h-4 w-20 animate-pulse rounded bg-muted max-lg:hidden" />
-        <span className="block h-7 w-64 max-w-full animate-pulse rounded bg-muted" />
-        <span className="block h-4 w-80 max-w-full animate-pulse rounded bg-muted" />
-      </div>
+      <PageHeader title="פרטי לקוח" back={BACK_TO_CLIENTS} showTitleOnPhone />
+      <p role="status" className="text-sm text-muted-foreground">טוענים את כרטיס הלקוח…</p>
       <div aria-hidden className="h-[76px] animate-pulse rounded-lg border bg-muted/40" />
       <div className="grid gap-6 lg:grid-cols-12">
         <div className="space-y-3 lg:col-span-7">
@@ -86,7 +83,11 @@ export function CustomerPage({ clientRef }: { clientRef: string }) {
   const [quoteOpen, setQuoteOpen] = useState(false);
   const [showShipped, setShowShipped] = useState(false);
 
-  const profile = useSalesResource(`client-profile:${clientRef}`, (signal) => getClientProfile(clientRef, { limit: HISTORY_PAGE_SIZE }, signal));
+  const profile = useSalesResource(
+    `client-profile:${clientRef}`,
+    (signal) => getClientProfile(clientRef, { limit: HISTORY_PAGE_SIZE }, signal),
+    { keepPrevious: false },
+  );
   const data = profile.data;
   const full = data?.access === "full";
   const limited = data !== undefined && !full;
@@ -96,12 +97,18 @@ export function CustomerPage({ clientRef }: { clientRef: string }) {
   const jobs = useSalesResource(full && code !== null ? `client-jobs:${code}:${showShipped ? "all" : "open"}` : null, (signal) =>
     listJobs({ customerCode: code, open: !showShipped, limit: 50 }, signal));
   const quotes = useSalesResource(full ? `client-quotes:${clientRef}` : null, (signal) => listQuotes({ clientRef }, signal));
-  const yearSample = useSalesResource(limited ? `client-year:${clientRef}` : null, (signal) => getClientProfile(clientRef, { limit: YEAR_SAMPLE }, signal));
+  const needsYearSample = limited && data.activities.count > data.activities.rows.length;
+  const yearSample = useSalesResource(
+    needsYearSample ? `client-year:${clientRef}` : null,
+    (signal) => getClientProfile(clientRef, { limit: YEAR_SAMPLE }, signal),
+    { keepPrevious: false },
+  );
+  const yearActivities = needsYearSample ? yearSample.data?.activities : data?.activities;
 
   const waiting = useMemo(() => (quotes.data ? waitingQuotes(quotes.data) : undefined), [quotes.data]);
   const yearTouches = useMemo(
-    () => (yearSample.data ? countThisYear(yearSample.data.activities.rows, yearSample.data.activities.count) : null),
-    [yearSample.data],
+    () => (yearActivities ? countThisYear(yearActivities.rows, yearActivities.count) : null),
+    [yearActivities],
   );
 
   const segment: CustomerSection = values.seg ?? "history";
@@ -132,7 +139,7 @@ export function CustomerPage({ clientRef }: { clientRef: string }) {
     return (
       <AppPage>
         <PageHeader title="לקוח" back={BACK_TO_CLIENTS} showTitleOnPhone />
-        <InlineError text="לא הצלחנו לטעון." onRetry={profile.refetch} />
+        <InlineError text={profile.error.message} onRetry={profile.refetch} />
       </AppPage>
     );
   }
