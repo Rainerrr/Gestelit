@@ -1,4 +1,5 @@
-import { clearMemoryCache } from "@/lib/server/memory-cache";
+import { markBinaStale } from "@/lib/server/bina-cache";
+import { noteBinaSyncChange } from "@/lib/server/warmup";
 import { upsertBinaBatches } from "@/lib/bina/sync-batches";
 import { NextResponse } from "next/server";
 import { createServiceSupabase } from "@/lib/supabase/client";
@@ -45,9 +46,10 @@ const PROCUREMENT_LINE_TABLES = new Set<string>(["HeshSapakRashi", "HeshSapakNig
  */
 async function refreshProcurementLines(supabase: ReturnType<typeof createServiceSupabase>) {
   const { data, error } = await supabase.rpc("refresh_procurement_invoice_lines");
-  // Every cached BINA read (lib/server/bina-cache.ts) goes: procurement, paper (the refresh also adds new items to the
-  // paper catalog), the admin dashboard (it reads the procurement mart) and the rest under "bina:".
-  clearMemoryCache("bina:");
+  // Every cached BINA read (lib/server/bina-cache.ts) is now stale: procurement, paper (the refresh also adds new
+  // items to the paper catalog), the admin dashboard (it reads the procurement mart) and the rest under "bina:".
+  // They keep being served and are reloaded when the sync burst settles (lib/server/warmup.ts).
+  markBinaStale();
   if (error) {
     console.error("[bina-sync] refresh_procurement_invoice_lines failed", error.message);
     return { ok: false as const, error: error.message };
@@ -300,8 +302,9 @@ export async function POST(request: Request) {
       if (!result.error) changed += Number(result.data.changed);
       return { error: result.error };
     });
-    // Invalidate even after partial success: the committed prefix is real data.
-    if (changed > 0) clearMemoryCache("bina:");
+    // Even after partial success (the committed prefix is real data): cached BINA reads become stale, are still
+    // served, and are reloaded one by one when the burst settles (lib/server/warmup.ts).
+    if (changed > 0) noteBinaSyncChange();
     if (changed > 0 && PROCUREMENT_LINE_TABLES.has(tableName)) procurementLinesChanged = true;
     const counts = { changed, unchanged: upserted - changed };
 
@@ -337,7 +340,7 @@ export async function POST(request: Request) {
     }
   }
 
-  clearMemoryCache("bina:sync-status");
+  markBinaStale("bina:sync-status");
   // Also after a partial sync: the committed prefix is real data.
   const procurementRefresh = procurementLinesChanged ? await refreshProcurementLines(supabase) : null;
   const hasUpsertErrors = Object.values(results).some((result) => result.error);

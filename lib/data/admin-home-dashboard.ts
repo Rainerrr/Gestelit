@@ -33,10 +33,15 @@ export async function fetchAdminDashboard(params: AdminDashboardParams): Promise
  * back-and-forth navigation, the hover prefetch and several open tabs share one database call.
  */
 export const ADMIN_DASHBOARD_TTL_MS = 30_000;
+/**
+ * Stale-while-revalidate bound: within 2 minutes of the last load a reader gets the stored dashboard at once and it
+ * is reloaded in the background; older, the reader waits for a fresh one (the app-table part must not lag more).
+ */
+export const ADMIN_DASHBOARD_MAX_STALE_MS = 2 * 60_000;
 
 /** fetchAdminDashboard through the server cache (perf, Dec 2026). The key holds the period, the range and the day. */
 export function fetchAdminDashboardCached(params: Omit<AdminDashboardParams, "now">): Promise<AdminDashboard> {
   const today = israelToday();
   const custom = params.period === "custom" ? { from: params.from ?? null, to: params.to ?? null } : { from: null, to: null };
-  return cachedBina("admin-dashboard", { period: params.period, ...custom, today }, () => fetchAdminDashboard(params), ADMIN_DASHBOARD_TTL_MS);
+  return cachedBina("admin-dashboard", { period: params.period, ...custom, today }, () => fetchAdminDashboard(params), ADMIN_DASHBOARD_TTL_MS, ADMIN_DASHBOARD_MAX_STALE_MS);
 }
