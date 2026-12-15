@@ -118,7 +118,7 @@ describe("useCached", () => {
   it("keeps the previous key's data while a new key loads", async () => {
     await load("p1", async () => "one");
     let finish!: (value: string) => void;
-    const { result, rerender } = renderHook(({ key }) => useCached(key, key === "p1" ? async () => "one" : () => new Promise<string>((done) => (finish = done))), { initialProps: { key: "p1" } });
+    const { result, rerender } = renderHook(({ key }) => useCached(key, key === "p1" ? async () => "one" : () => new Promise<string>((done) => (finish = done)), { keepPrevious: true }), { initialProps: { key: "p1" } });
     expect(result.current.data).toBe("one");
     rerender({ key: "p2" });
     expect(result.current.data).toBe("one");
@@ -135,10 +135,11 @@ describe("in-flight cache invalidation", () => {
     let resolveEarlier!: (value: string) => void;
     const earlier = load("shared-key", () => new Promise<string>((resolve) => { resolveEarlier = resolve; }));
     await Promise.resolve();
+    const cancelled = expect(earlier).rejects.toMatchObject({ name: "AbortError" });
     setCacheOwner("owner-b");
     await load("shared-key", async () => "owner-b");
     resolveEarlier("owner-a");
-    await earlier;
+    await cancelled;
     expect(peek("shared-key").data).toBe("owner-b");
   });
 
@@ -153,5 +154,44 @@ describe("in-flight cache invalidation", () => {
     await act(async () => finish("before write"));
     await waitFor(() => expect(result.current.data).toBe("after write"));
     expect(reload).toHaveBeenCalledTimes(2);
+  });
+});
+
+
+describe("portal read recovery", () => {
+  it("releases a stalled cache read even if its loader ignores cancellation", async () => {
+    vi.useFakeTimers();
+    try {
+      const stalled = load("stalled", () => new Promise(() => {}));
+      const failed = expect(stalled).rejects.toMatchObject({ name: "ReadTimeoutError" });
+      await vi.advanceTimersByTimeAsync(15_000);
+      await failed;
+      expect(peek("stalled").pending).toBe(false);
+      await expect(load("stalled", async () => "retried")).resolves.toBe("retried");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps cached rows for a refresh but does not show them under a different filter", async () => {
+    await load("filter:A", async () => ["A"]);
+    const newRows = vi.fn(() => new Promise<string[]>(() => {}));
+    const { result, rerender } = renderHook(({ key }) => useCached(key, newRows), { initialProps: { key: "filter:A" } });
+    expect(result.current.data).toEqual(["A"]);
+    rerender({ key: "filter:B" });
+    expect(result.current.data).toBeUndefined();
+    expect(result.current.loading).toBe(true);
+  });
+
+  it("drops denied data, and retries a transient failure when the connection returns", async () => {
+    await load("denied", async () => ["previously visible"]);
+    await expect(load("denied", async () => { throw Object.assign(new Error("denied"), { status: 403 }); }, { force: true })).rejects.toThrow("denied");
+    expect(peek("denied").data).toBeUndefined();
+
+    const read = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(["back"]);
+    const { result } = renderHook(() => useCached("offline", read));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => window.dispatchEvent(new Event("online")));
+    await waitFor(() => expect(result.current.data).toEqual(["back"]));
   });
 });

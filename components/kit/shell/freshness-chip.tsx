@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
 import { freshness, time } from "@/lib/format/display";
 import { tokens } from "@/components/kit/tokens";
 import { getJsonShared } from "@/lib/client-cache/fetch-json";
-import { onClientCacheClear } from "@/lib/client-cache/store";
+import { useCached } from "@/lib/client-cache/use-cached";
 
 /**
  * FreshnessChip (admin spec §1.7 / §5.1): "BINA · 20:52". Amber "BINA לפני 3 שע׳" after 2h, red after 6h,
@@ -15,35 +15,23 @@ import { onClientCacheClear } from "@/lib/client-cache/store";
 
 type SyncPayload = { summary?: { latest?: string | null } };
 
-/** Last answer (module scope): every chip, board and bell shows it at once; one shared GET refreshes it. */
-let lastLatest: string | null | undefined = undefined;
-onClientCacheClear(() => {
-  lastLatest = undefined;
-});
+export const BINA_FRESHNESS_URL = "/api/admin/bina/sync-status?view=summary";
+const POLL_MS = 5 * 60_000;
 
 export function useBinaFreshness(enabled = true) {
-  const [latest, setLatest] = useState<string | null | undefined>(() => (enabled ? lastLatest : undefined));
+  const { data, revalidate } = useCached(
+    enabled ? "bina:freshness" : null,
+    (signal) => getJsonShared<SyncPayload>(BINA_FRESHNESS_URL, { signal, maxAgeMs: 60_000 }),
+    { freshMs: 60_000 },
+  );
   useEffect(() => {
     if (!enabled) return;
-    let cancelled = false;
-    const load = async () => {
-      try {
-        // Shared (lib/client-cache): the top bar, the page and the bell asking together make one request.
-        const data = await getJsonShared<SyncPayload>("/api/admin/bina/sync-status", { maxAgeMs: 60_000 });
-        lastLatest = data.summary?.latest ?? null;
-        if (!cancelled) setLatest(lastLatest);
-      } catch {
-        // The chip just stays hidden.
-      }
-    };
-    void load();
-    const timer = setInterval(() => void load(), 5 * 60_000);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [enabled]);
-  return latest;
+    const timer = setInterval(() => {
+      if (!document.hidden) void revalidate();
+    }, POLL_MS);
+    return () => clearInterval(timer);
+  }, [enabled, revalidate]);
+  return data === undefined ? undefined : data.summary?.latest ?? null;
 }
 
 export function FreshnessChip({ latest, href, className }: { latest: string | null | undefined; href?: string | null; className?: string }) {

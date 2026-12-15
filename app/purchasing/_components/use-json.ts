@@ -5,8 +5,7 @@ import { useCached } from "@/lib/client-cache/use-cached";
 import { getJsonShared } from "@/lib/client-cache/fetch-json";
 
 /**
- * GET-only loader for the purchasing pages (R14: viewing never POSTs). Keeps the previous data while a new URL loads
- * (spec §5 shared states: refetch keeps old rows and shows "מרענן…"). `null` URL = do not load.
+ * GET-only loader for the purchasing pages (R14: viewing never POSTs). A refresh of the same URL keeps the last rows and shows "מרענן…". `null` URL = do not load.
  *
  * Cached (lib/client-cache): coming back to a page shows its last data at once and revalidates in the background
  * ("מרענן…" while that runs); the same URL requested twice is fetched once.
@@ -24,7 +23,7 @@ export type JsonState<T> = {
 export const LOAD_ERROR = "לא הצלחנו לטעון.";
 
 export function useJson<T>(url: string | null, options: { errorText?: string } = {}): JsonState<T> {
-  const state = useCached<T>(url ? `json:${url}` : null, () => getJsonShared<T>(url!));
+  const state = useCached<T>(url ? `json:${url}` : null, (signal) => getJsonShared<T>(url!, { signal }));
   const { revalidate } = state;
   const retry = useCallback(() => void revalidate(), [revalidate]);
   return {

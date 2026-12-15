@@ -25,7 +25,8 @@ import {
 } from "@/lib/auth/portal-refresh";
 import { readJsonResponse } from "@/lib/utils/safe-json";
 import { canAccessHrRole } from "@/lib/auth/hr-access";
-import { installWriteInvalidation, setCacheOwner } from "@/lib/client-cache/store";
+import { withReadDeadline } from "@/lib/client-cache/read-deadline";
+import { cacheOwner, installWriteInvalidation, setCacheOwner } from "@/lib/client-cache/store";
 import {
   installNavPrefetch,
   prefetchRoute,
@@ -58,7 +59,9 @@ const POLL_INTERVAL_MS = 60_000;
 
 /** Cache owner + prefetch context follow the signed-in user (lib/client-cache, lib/nav/prefetch-routes). */
 const applyUser = (user: PortalUser | null) => {
-  setCacheOwner(user?.id ?? null);
+  const scope = user ? `${user.id}:${user.portal_role}:${user.session_version}` : null;
+  const changed = cacheOwner() !== scope;
+  setCacheOwner(scope);
   if (!user) {
     setPrefetchContext(null);
     rememberPrefetchContext(null);
@@ -72,6 +75,7 @@ const applyUser = (user: PortalUser | null) => {
   };
   setPrefetchContext(ctx);
   rememberPrefetchContext(ctx);
+  if (changed) prefetchRoute(window.location.pathname, ctx);
   scheduleIdlePrefetch(ctx, window.location.pathname);
 };
 
@@ -94,8 +98,10 @@ export function PortalProvider({ children }: { children: ReactNode }) {
   const run = useCallback(async () => {
     let outcome: PortalRefreshOutcome;
     try {
-      const response = await fetch("/api/auth/session", { cache: "no-store" });
-      outcome = classifySessionResponse(await readJsonResponse(response));
+      outcome = await withReadDeadline(async (signal) => {
+        const response = await fetch("/api/auth/session", { cache: "no-store", signal });
+        return classifySessionResponse(await readJsonResponse(response));
+      }, { timeoutMs: 8_000 });
     } catch {
       outcome = { kind: "failure" };
     }
@@ -136,23 +142,20 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     }
     installWriteInvalidation();
     installNavPrefetch();
-    // Start this page's data now, beside the session check below (a reload of a page this tab already knew).
-    const known = readPrefetchContext();
-    if (known) {
-      setPrefetchContext(known);
-      prefetchRoute(window.location.pathname, known);
-    }
     void refresh();
-    const timer = setInterval(() => void refresh(), POLL_INTERVAL_MS);
+    const timer = setInterval(() => { if (!document.hidden) void refresh(); }, POLL_INTERVAL_MS);
     const onFocus = () => void refresh();
     const onOnline = () => void refresh();
     window.addEventListener("focus", onFocus);
     window.addEventListener("online", onOnline);
+    const onVisible = () => { if (!document.hidden) void refresh(); };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       clearInterval(timer);
       if (retryTimer.current) clearTimeout(retryTimer.current);
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("online", onOnline);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [refresh]);
 

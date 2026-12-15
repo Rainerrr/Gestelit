@@ -1,3 +1,4 @@
+import { withReadDeadline } from "@/lib/client-cache/read-deadline";
 import type {
   ChecklistKind,
   Job,
@@ -53,6 +54,13 @@ function createWorkerHeaders(): HeadersInit {
   return headers;
 }
 
+function readWorkerJson<T>(url: string) {
+  return withReadDeadline(async (signal) => {
+    const response = await fetch(url, { headers: createWorkerHeaders(), cache: "no-store", signal });
+    return handleResponse<T>(response);
+  });
+}
+
 export async function loginWorkerApi(workerCode: string) {
   const response = await fetch("/api/workers/login", {
     method: "POST",
@@ -87,26 +95,14 @@ export async function fetchWorkerActiveSessionApi(workerId: string) {
 }
 
 export async function fetchStationsApi(workerId: string) {
-  const response = await fetch(
-    `/api/stations?workerId=${encodeURIComponent(workerId)}`,
-    {
-      headers: createWorkerHeaders(),
-    },
-  );
-  const data = await handleResponse<{ stations: Station[] }>(response);
+  const data = await readWorkerJson<{ stations: Station[] }>(`/api/stations?workerId=${encodeURIComponent(workerId)}`);
   return data.stations;
 }
 
 export async function fetchStationsWithOccupancyApi(
   workerId: string,
 ): Promise<StationWithOccupancy[]> {
-  const response = await fetch(
-    `/api/stations/with-occupancy?workerId=${encodeURIComponent(workerId)}`,
-    {
-      headers: createWorkerHeaders(),
-    },
-  );
-  return handleResponse<StationWithOccupancy[]>(response);
+  return readWorkerJson<StationWithOccupancy[]>(`/api/stations/with-occupancy?workerId=${encodeURIComponent(workerId)}`);
 }
 
 /**
@@ -116,13 +112,7 @@ export async function fetchStationsWithOccupancyApi(
 export async function fetchStationJobItemCountsApi(
   workerId: string,
 ): Promise<Record<string, number>> {
-  const response = await fetch(
-    `/api/stations/job-item-counts?workerId=${encodeURIComponent(workerId)}`,
-    {
-      headers: createWorkerHeaders(),
-    },
-  );
-  const data = await handleResponse<{ counts: Record<string, number> }>(response);
+  const data = await readWorkerJson<{ counts: Record<string, number> }>(`/api/stations/job-item-counts?workerId=${encodeURIComponent(workerId)}`);
   return data.counts;
 }
 
@@ -148,13 +138,7 @@ export type JobItemAtStation = {
 export async function fetchJobItemsAtStationApi(
   stationId: string,
 ): Promise<JobItemAtStation[]> {
-  const response = await fetch(
-    `/api/stations/${encodeURIComponent(stationId)}/job-items`,
-    {
-      headers: createWorkerHeaders(),
-    },
-  );
-  const data = await handleResponse<{ jobItems: JobItemAtStation[] }>(response);
+  const data = await readWorkerJson<{ jobItems: JobItemAtStation[] }>(`/api/stations/${encodeURIComponent(stationId)}/job-items`);
   return data.jobItems;
 }
 

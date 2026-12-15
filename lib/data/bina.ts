@@ -1596,6 +1596,23 @@ export async function fetchBinaDeliveries(params: PageParams & { deliveryState?:
   });
 }
 
+export async function fetchBinaSyncFreshness() {
+  const supabase = createServiceSupabase();
+  const trust = await supabase.from("mart_bina_metric_trust").select("freshness_status,last_table_sync_at");
+  if (!trust.error && trust.data?.length) {
+    return summarizeSyncTables(trust.data.map((table) => ({
+      freshness_status: String(table.freshness_status ?? "empty"),
+      last_row_synced_at: normalizeString(table.last_table_sync_at),
+    })));
+  }
+  const fallback = await supabase.from("mart_bina_sync_health").select("freshness_status,last_row_synced_at");
+  if (fallback.error) throw new Error(fallback.error.message);
+  return summarizeSyncTables((fallback.data ?? []).map((table) => ({
+    freshness_status: String(table.freshness_status ?? "empty"),
+    last_row_synced_at: normalizeString(table.last_row_synced_at),
+  })));
+}
+
 export async function fetchBinaSyncStatus(): Promise<BinaSyncStatus> {
   const supabase = createServiceSupabase();
 
@@ -1682,9 +1699,13 @@ export async function importBinaWorkOrderToGestelit(
 }
 
 export function summarizeSyncFreshness(status: BinaSyncStatus) {
-  const stale = status.tables.filter((table) => table.freshness_status === "stale");
-  const empty = status.tables.filter((table) => table.freshness_status === "empty");
-  const latest = status.tables.reduce<string | null>((value, table) => {
+  return summarizeSyncTables(status.tables);
+}
+
+function summarizeSyncTables(tables: Array<Pick<BinaSyncStatus["tables"][number], "freshness_status" | "last_row_synced_at">>) {
+  const stale = tables.filter((table) => table.freshness_status === "stale");
+  const empty = tables.filter((table) => table.freshness_status === "empty");
+  const latest = tables.reduce<string | null>((value, table) => {
     if (!table.last_row_synced_at) return value;
     return !value || table.last_row_synced_at > value ? table.last_row_synced_at : value;
   }, null);

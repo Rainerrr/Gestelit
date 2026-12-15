@@ -135,7 +135,7 @@ const ROUTES: Array<{ path: string; roles: readonly PortalRole[]; run: Warm }> =
  * filters opens a different query than the page's default one.
  */
 export function prefetchRoute(href: string, ctx: PrefetchContext | null) {
-  if (!ctx) return;
+  if (!ctx || document.hidden || !navigator.onLine) return;
   let url: URL;
   try {
     url = new URL(href, window.location.origin);

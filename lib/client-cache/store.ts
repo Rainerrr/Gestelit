@@ -1,3 +1,5 @@
+import { withReadDeadline } from "./read-deadline";
+
 /**
  * Client data cache (perf, Dec 2026): stale-while-revalidate for every read hook of the portal.
  *
@@ -14,8 +16,7 @@
  * - Hooks show what the Map holds at once and revalidate in the background (see use-cached.ts).
  *
  * Safety
- * - Owner: the cache belongs to one signed-in user. PortalContext calls `setCacheOwner(user.id)`; a different user
- *   (or sign-out) clears everything, memory and sessionStorage. Persisted data is only read back for the same owner.
+ * - Owner: the cache belongs to one signed-in account and access version. A change clears memory and sessionStorage.
  * - Writes: every successful non-GET request to this origin's /api (except the read-only AI/transcribe POSTs) drops
  *   every cached entry no component shows right now, and marks the shown ones stale (they are dropped when their
  *   component unmounts; the page that wrote refetches them as it always did). So no screen opens with data from
@@ -59,6 +60,7 @@ let controller = typeof AbortController === "undefined" ? null : new AbortContro
 const STORAGE_KEY = "gestelit:data-cache:v1";
 const PERSIST_MAX_ENTRY_CHARS = 300_000;
 const PERSIST_MAX_TOTAL_CHARS = 2_500_000;
+const MAX_MEMORY_ENTRIES = 240;
 const PERSIST_MAX_AGE_MS = 6 * 60 * 60_000;
 
 /* ---------- Subscription ---------- */
@@ -104,12 +106,17 @@ export function load<T>(key: string, loader: Loader<T>, options: { force?: boole
   const existing = entries.get(key);
   if (existing?.promise && !options.force) return existing.promise as Promise<T>;
   const internal: Internal = existing ?? { snapshot: EMPTY, promise: null, generation: 0, revision: 0 };
+  if (!existing && entries.size >= MAX_MEMORY_ENTRIES) {
+    // Keep mounted resources and shared requests in flight. Prefer dropping cold filter/URL entries.
+    for (const [candidate, entry] of entries) {
+      if (!entry.promise && !isShown(candidate)) entries.delete(candidate);
+      if (entries.size < MAX_MEMORY_ENTRIES) break;
+    }
+  }
   entries.set(key, internal);
   const generation = ++internal.generation;
   const startedRevision = internal.revision;
-  const signal = controller?.signal ?? new AbortController().signal;
-  const promise = Promise.resolve()
-    .then(() => loader(signal))
+  const promise = withReadDeadline(loader, { signal: controller?.signal })
     .then(
       (data) => {
         const current = entries.get(key);
@@ -128,7 +135,11 @@ export function load<T>(key: string, loader: Loader<T>, options: { force?: boole
         if (current === internal && current.generation === generation) {
           current.promise = null;
           if (current.revision !== startedRevision) update(key, { pending: false });
-          else if (current.snapshot.updatedAt || isShown(key)) update(key, { error, pending: false });
+          else if (current.snapshot.updatedAt || isShown(key)) {
+            const status = error && typeof error === "object" && "status" in error ? error.status : null;
+            const denied = status === 401 || status === 403;
+            update(key, denied ? { data: undefined, updatedAt: 0, error, pending: false } : { error, pending: false });
+          }
           else entries.delete(key);
         }
         throw error;
@@ -162,7 +173,11 @@ export function sharedGet<T>(url: string, fetcher: (url: string, signal: AbortSi
 export function abortable<T>(promise: Promise<T>, signal: AbortSignal | null | undefined): Promise<T> {
   if (!signal) return promise;
   const abortError = () => new DOMException("The operation was aborted.", "AbortError");
-  if (signal.aborted) return Promise.reject(abortError());
+  if (signal.aborted) {
+    // The shared promise can still reject after this caller leaves.
+    void promise.catch(() => undefined);
+    return Promise.reject(abortError());
+  }
   return new Promise<T>((resolve, reject) => {
     const onAbort = () => reject(abortError());
     signal.addEventListener("abort", onAbort, { once: true });
@@ -238,15 +253,15 @@ export function clearClientCache() {
  * The signed-in user (PortalContext). A different user than the cache's owner, or null (signed out), clears the
  * cache. The first owner of a tab adopts what this tab persisted for the same user.
  */
-export function setCacheOwner(userId: string | null) {
-  if (userId === owner) return;
+export function setCacheOwner(scope: string | null) {
+  if (scope === owner) return;
   const previous = owner;
-  owner = userId;
-  if (previous !== null || userId === null) {
+  owner = scope;
+  if (previous !== null || scope === null) {
     clearClientCache();
     return;
   }
-  hydrate(userId);
+  hydrate(scope);
 }
 
 export const cacheOwner = () => owner;

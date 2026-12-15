@@ -22,20 +22,22 @@ export type JsonState<T> = {
 const errorText = (status: number) =>
   status === 403 ? "אין לך הרשאה לנתונים האלה." : status === 400 ? "הטווח שנבחר לא תקין." : "לא הצלחנו לטעון.";
 
-class HrLoadError extends Error {}
+class HrLoadError extends Error {
+  constructor(readonly status: number) { super(errorText(status)); }
+}
 
 async function loadHrJson<T>(url: string, signal: AbortSignal): Promise<T> {
   const response = await fetch(url, { credentials: "include", cache: "no-store", signal });
   if (response.status === 401) {
     window.location.assign(`/sign-in?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
-    throw new HrLoadError("לא הצלחנו לטעון.");
+    throw new HrLoadError(401);
   }
-  if (!response.ok) throw new HrLoadError(errorText(response.status));
+  if (!response.ok) throw new HrLoadError(response.status);
   return (await response.json()) as T;
 }
 
 /**
- * Fetch JSON; keeps the last data while a new URL loads (refetch keeps old rows). A new `revision` (after a save)
+ * Fetch JSON; refresh the current URL without hiding its rows. A new `revision` (after a save)
  * loads again. Cached (lib/client-cache): reopening a screen shows its last data at once and revalidates it.
  */
 export function useJson<T>(url: string | null, revision = 0): JsonState<T> {
@@ -53,7 +55,7 @@ export function useJson<T>(url: string | null, revision = 0): JsonState<T> {
   }, [revision, revalidate]);
 
   const retry = useCallback(() => void revalidate(), [revalidate]);
-  const error = state.error !== undefined && !state.pending ? (state.error instanceof Error && state.error.message ? state.error.message : "לא הצלחנו לטעון.") : null;
+  const error = state.error !== undefined && !state.pending ? (state.error instanceof HrLoadError && state.error.message ? state.error.message : "לא הצלחנו לטעון.") : null;
   return {
     data: state.data ?? null,
     loading: state.loading,

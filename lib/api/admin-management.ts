@@ -1,3 +1,4 @@
+import { withReadDeadline } from "@/lib/client-cache/read-deadline";
 import type { Job, Station, StatusDefinition, Worker } from "@/lib/types";
 import type { StationWithStats, WorkerWithStats } from "@/lib/data/admin-management";
 import type { JobWithStats } from "@/lib/data/jobs";
@@ -65,7 +66,7 @@ async function handleResponse<T>(response: Response): Promise<T> {
       }
     }
 
-    throw new Error(message);
+    throw Object.assign(new Error(message), { status: response.status });
   }
 
   return response.json();
@@ -86,6 +87,13 @@ function createAdminRequestInit(init?: RequestInit): RequestInit {
   };
 }
 
+function readAdminJson<T>(url: string) {
+  return withReadDeadline(async (signal) => {
+    const response = await fetch(url, createAdminRequestInit({ signal, cache: "no-store" }));
+    return handleResponse<T>(response);
+  });
+}
+
 export async function fetchWorkersAdminApi(params?: {
   department?: string | null;
   search?: string;
@@ -96,11 +104,7 @@ export async function fetchWorkersAdminApi(params?: {
   if (params?.search) query.set("search", params.search);
   if (params?.startsWith) query.set("startsWith", params.startsWith);
 
-  const response = await fetch(
-    `/api/admin/workers?${query.toString()}`,
-    createAdminRequestInit()
-  );
-  return handleResponse(response);
+  return readAdminJson(`/api/admin/workers?${query.toString()}`);
 }
 
 export async function createWorkerAdminApi(
@@ -153,11 +157,7 @@ export async function fetchStationsAdminApi(params?: {
   if (params?.startsWith) query.set("startsWith", params.startsWith);
 
   const queryString = query.toString();
-  const response = await fetch(
-    `/api/admin/stations${queryString ? `?${queryString}` : ""}`,
-    createAdminRequestInit()
-  );
-  return handleResponse(response);
+  return readAdminJson(`/api/admin/stations${queryString ? `?${queryString}` : ""}`);
 }
 
 export async function createStationAdminApi(
@@ -198,11 +198,7 @@ export async function deleteStationAdminApi(
 }
 
 export async function fetchWorkerAssignmentsAdminApi(workerId: string) {
-  const response = await fetch(
-    `/api/admin/worker-stations?workerId=${encodeURIComponent(workerId)}`,
-    createAdminRequestInit()
-  );
-  return handleResponse<{ stations: Station[] }>(response);
+  return readAdminJson<{ stations: Station[] }>(`/api/admin/worker-stations?workerId=${encodeURIComponent(workerId)}`);
 }
 
 export async function assignWorkerStationAdminApi(
@@ -236,11 +232,7 @@ export async function removeWorkerStationAdminApi(
 export async function fetchDepartmentsAdminApi(): Promise<{
   departments: string[];
 }> {
-  const response = await fetch(
-    "/api/admin/departments",
-    createAdminRequestInit()
-  );
-  return handleResponse(response);
+  return readAdminJson("/api/admin/departments");
 }
 
 export async function clearDepartmentAdminApi(department: string): Promise<{ ok: boolean }> {
@@ -257,11 +249,7 @@ export async function clearDepartmentAdminApi(department: string): Promise<{ ok:
 export async function fetchStationTypesAdminApi(): Promise<{
   stationTypes: string[];
 }> {
-  const response = await fetch(
-    "/api/admin/station-types",
-    createAdminRequestInit()
-  );
-  return handleResponse(response);
+  return readAdminJson("/api/admin/station-types");
 }
 
 export async function clearStationTypeAdminApi(stationType: string): Promise<{ ok: boolean }> {
@@ -285,11 +273,7 @@ export async function fetchStatusDefinitionsAdminApi(params?: {
   if (params?.stationIds?.length) query.set("stationIds", params.stationIds.join(","));
   if (params?.includeInactive) query.set("includeInactive", "true");
   const qs = query.toString();
-  const response = await fetch(
-    `/api/admin/status-definitions${qs ? `?${qs}` : ""}`,
-    createAdminRequestInit()
-  );
-  return handleResponse(response);
+  return readAdminJson(`/api/admin/status-definitions${qs ? `?${qs}` : ""}`);
 }
 
 export async function createStatusDefinitionAdminApi(
@@ -338,21 +322,13 @@ export async function deleteStatusDefinitionAdminApi(
 export async function checkWorkerActiveSessionAdminApi(
   workerId: string,
 ): Promise<{ hasActiveSession: boolean }> {
-  const response = await fetch(
-    `/api/admin/workers/${workerId}/active-session`,
-    createAdminRequestInit()
-  );
-  return handleResponse(response);
+  return readAdminJson(`/api/admin/workers/${workerId}/active-session`);
 }
 
 export async function checkStationActiveSessionAdminApi(
   stationId: string,
 ): Promise<{ hasActiveSession: boolean }> {
-  const response = await fetch(
-    `/api/admin/stations/${stationId}/active-session`,
-    createAdminRequestInit()
-  );
-  return handleResponse(response);
+  return readAdminJson(`/api/admin/stations/${stationId}/active-session`);
 }
 
 export async function changeAdminPasswordApi(
@@ -376,11 +352,7 @@ export async function changeAdminPasswordApi(
 export async function fetchActiveSessionsAdminApi(): Promise<{
   sessions: ActiveSession[];
 }> {
-  const response = await fetch(
-    "/api/admin/dashboard/active-sessions",
-    createAdminRequestInit()
-  );
-  return handleResponse(response);
+  return readAdminJson("/api/admin/dashboard/active-sessions");
 }
 
 export async function fetchRecentSessionsAdminApi(params?: {
@@ -401,11 +373,7 @@ export async function fetchRecentSessionsAdminApi(params?: {
   if (params?.since) query.set("since", params.since.toISOString());
   if (params?.until) query.set("until", params.until.toISOString());
 
-  const response = await fetch(
-    `/api/admin/dashboard/recent-sessions?${query.toString()}`,
-    createAdminRequestInit()
-  );
-  return handleResponse(response);
+  return readAdminJson(`/api/admin/dashboard/recent-sessions?${query.toString()}`);
 }
 
 export async function fetchStatusEventsAdminApi(
@@ -413,22 +381,14 @@ export async function fetchStatusEventsAdminApi(
 ): Promise<{ events: SessionStatusEvent[] }> {
   // GET, not POST: opening a page never POSTs (R14).
   const query = new URLSearchParams({ sessionIds: sessionIds.join(",") });
-  const response = await fetch(
-    `/api/admin/dashboard/status-events?${query.toString()}`,
-    createAdminRequestInit()
-  );
-  return handleResponse(response);
+  return readAdminJson(`/api/admin/dashboard/status-events?${query.toString()}`);
 }
 
 
 export async function fetchJobProgressAdminApi(): Promise<{
   jobs: LiveJobProgress[];
 }> {
-  const response = await fetch(
-    "/api/admin/dashboard/job-progress",
-    createAdminRequestInit()
-  );
-  return handleResponse(response);
+  return readAdminJson("/api/admin/dashboard/job-progress");
 }
 
 // ============================================
@@ -465,11 +425,7 @@ export async function fetchJobsAdminApi(params?: {
   if (params?.sortDirection) query.set("sortDirection", params.sortDirection);
 
   const queryString = query.toString();
-  const response = await fetch(
-    `/api/admin/jobs${queryString ? `?${queryString}` : ""}`,
-    createAdminRequestInit()
-  );
-  return handleResponse(response);
+  return readAdminJson(`/api/admin/jobs${queryString ? `?${queryString}` : ""}`);
 }
 
 export async function createJobAdminApi(
@@ -510,11 +466,7 @@ export async function deleteJobAdminApi(id: string): Promise<{ ok: boolean }> {
 export async function checkJobActiveSessionAdminApi(
   jobId: string,
 ): Promise<{ hasActiveSession: boolean }> {
-  const response = await fetch(
-    `/api/admin/jobs/${jobId}/active-session`,
-    createAdminRequestInit()
-  );
-  return handleResponse(response);
+  return readAdminJson(`/api/admin/jobs/${jobId}/active-session`);
 }
 
 export type JobDeletionInfo = {
@@ -530,11 +482,7 @@ export type JobDeletionInfo = {
 export async function getJobDeletionInfoAdminApi(
   jobId: string,
 ): Promise<JobDeletionInfo> {
-  const response = await fetch(
-    `/api/admin/jobs/${jobId}/deletion-info`,
-    createAdminRequestInit()
-  );
-  return handleResponse(response);
+  return readAdminJson(`/api/admin/jobs/${jobId}/deletion-info`);
 }
 
 // ============================================
@@ -556,11 +504,7 @@ export type ReportCounts = {
 };
 
 export async function fetchReportsCountsAdminApi(): Promise<{ counts: ReportCounts }> {
-  const response = await fetch(
-    "/api/admin/reports?countsOnly=true",
-    createAdminRequestInit()
-  );
-  return handleResponse(response);
+  return readAdminJson("/api/admin/reports?countsOnly=true");
 }
 
 // Common pagination options for report queries
@@ -598,11 +542,7 @@ export async function fetchMalfunctionReportsAdminApi(params?: {
 }> {
   const query = buildReportQueryParams("malfunction", params);
 
-  const response = await fetch(
-    `/api/admin/reports?${query.toString()}`,
-    createAdminRequestInit()
-  );
-  return handleResponse(response);
+  return readAdminJson(`/api/admin/reports?${query.toString()}`);
 }
 
 export async function fetchGeneralReportsAdminApi(
@@ -612,11 +552,7 @@ export async function fetchGeneralReportsAdminApi(
 }> {
   const query = buildReportQueryParams("general", params);
 
-  const response = await fetch(
-    `/api/admin/reports?${query.toString()}`,
-    createAdminRequestInit()
-  );
-  return handleResponse(response);
+  return readAdminJson(`/api/admin/reports?${query.toString()}`);
 }
 
 export async function fetchScrapReportsAdminApi(
@@ -626,11 +562,7 @@ export async function fetchScrapReportsAdminApi(
 }> {
   const query = buildReportQueryParams("scrap", params);
 
-  const response = await fetch(
-    `/api/admin/reports?${query.toString()}`,
-    createAdminRequestInit()
-  );
-  return handleResponse(response);
+  return readAdminJson(`/api/admin/reports?${query.toString()}`);
 }
 
 export async function updateReportStatusAdminApi(
@@ -685,11 +617,7 @@ export async function fetchReportReasonsAdminApi(params?: {
   if (params?.activeOnly) query.set("activeOnly", "true");
 
   const queryString = query.toString();
-  const response = await fetch(
-    `/api/admin/reports/reasons${queryString ? `?${queryString}` : ""}`,
-    createAdminRequestInit()
-  );
-  return handleResponse(response);
+  return readAdminJson(`/api/admin/reports/reasons${queryString ? `?${queryString}` : ""}`);
 }
 
 export async function createReportReasonAdminApi(payload: {
@@ -796,11 +724,7 @@ export async function fetchJobItemsAdminApi(
   if (params?.includeWipBalances) query.set("includeWipBalances", "true");
 
   const queryString = query.toString();
-  const response = await fetch(
-    `/api/admin/jobs/${jobId}/items${queryString ? `?${queryString}` : ""}`,
-    createAdminRequestInit()
-  );
-  return handleResponse(response);
+  return readAdminJson(`/api/admin/jobs/${jobId}/items${queryString ? `?${queryString}` : ""}`);
 }
 
 export async function createJobItemAdminApi(
@@ -887,21 +811,13 @@ type PipelinePresetPayload = {
 type PipelinePresetUpdatePayload = Partial<Omit<PipelinePresetPayload, "station_ids">>;
 
 export async function fetchPipelinePresetsAdminApi(): Promise<{ presets: PipelinePresetWithSteps[] }> {
-  const response = await fetch(
-    `/api/admin/pipeline-presets`,
-    createAdminRequestInit()
-  );
-  return handleResponse(response);
+  return readAdminJson(`/api/admin/pipeline-presets`);
 }
 
 export async function getPipelinePresetAdminApi(
   id: string
 ): Promise<{ preset: PipelinePresetWithSteps }> {
-  const response = await fetch(
-    `/api/admin/pipeline-presets/${id}`,
-    createAdminRequestInit()
-  );
-  return handleResponse(response);
+  return readAdminJson(`/api/admin/pipeline-presets/${id}`);
 }
 
 export async function createPipelinePresetAdminApi(
@@ -972,10 +888,6 @@ export async function updatePipelinePresetStepsAdminApi(
 export async function fetchAvailableStationsForPresetAdminApi(): Promise<{
   stations: Station[];
 }> {
-  const response = await fetch(
-    "/api/admin/pipeline-presets/available-stations",
-    createAdminRequestInit()
-  );
-  return handleResponse(response);
+  return readAdminJson("/api/admin/pipeline-presets/available-stations");
 }
 

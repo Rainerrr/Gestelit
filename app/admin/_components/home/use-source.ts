@@ -7,7 +7,7 @@ import { getJsonShared, HttpStatusError } from "@/lib/client-cache/fetch-json";
 /**
  * One data source for a section of היום / השבוע / התראות (admin spec §5 shared states):
  * - first load: `loading` (skeleton in the real layout);
- * - refetch (poll, retry, key change with old data): the old data stays and `refreshing` is true ("מרענן…");
+ * - refetch of the same query (poll, retry): the old data stays and `refreshing` is true ("מרענן…");
  * - failure: `error` for that section only; the old data, if any, is kept.
  * - 401/403: `forbidden`; the role can never load it, so polling stops (the caller hides the row).
  * GET only (R14). Polling pauses while the tab is hidden.

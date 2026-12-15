@@ -8,9 +8,7 @@ import {
   fetchMalfunctionReportsAdminApi,
   fetchRecentSessionsAdminApi,
 } from "@/lib/api/admin-management";
-import type { JobWithStats } from "@/lib/data/jobs";
-import type { CompletedSession } from "@/lib/data/admin-dashboard";
-import type { LiveJobProgress, ReportWithDetails } from "@/lib/types";
+import type { LiveJobProgress } from "@/lib/types";
 import { buildFloorRows, type FloorRow } from "./floor-data";
 
 /**
@@ -26,7 +24,7 @@ const SESSION_LIMIT = 1000;
 const REFRESH_MS = 60_000;
 
 /** Shared with היום (the same GET in flight or just answered is made once). */
-const fetchOverview = () => getJsonShared<OverviewPayload>("/api/admin/dashboard/overview");
+const fetchOverview = (signal: AbortSignal) => getJsonShared<OverviewPayload>("/api/admin/dashboard/overview", { signal });
 
 export type FloorData = {
   rows: FloorRow[];
@@ -41,40 +39,24 @@ export type FloorData = {
   reload: () => void;
 };
 
-type FloorLoad = {
-  jobs: JobWithStats[];
-  progress: LiveJobProgress[] | null;
-  scheduledIds: Set<string>;
-  malfunctions: ReportWithDetails[] | null;
-  sessions: CompletedSession[] | null;
-  fetchedAt: Date;
-};
-
-/** One load of the four feeds. The jobs list failing fails the load (the old rows stay); the rest degrade to null. */
-async function loadFloor(sessionsSince: string): Promise<FloorLoad> {
-  const since = new Date(`${sessionsSince}T00:00:00`);
-  const [jobsResult, overviewResult, malfunctionResult, sessionsResult] = await Promise.allSettled([
-    fetchJobsAdminApi({ status: "all" }),
-    fetchOverview(),
-    fetchMalfunctionReportsAdminApi(),
-    fetchRecentSessionsAdminApi({ since, limit: SESSION_LIMIT }),
-  ]);
-  if (jobsResult.status !== "fulfilled") throw jobsResult.reason;
-  return {
-    jobs: jobsResult.value.jobs,
-    progress: overviewResult.status === "fulfilled" ? overviewResult.value.jobs ?? [] : null,
-    scheduledIds: new Set(overviewResult.status === "fulfilled" ? (overviewResult.value.scheduled ?? []).map((job) => job.id) : []),
-    malfunctions: malfunctionResult.status === "fulfilled" ? malfunctionResult.value.stations.flatMap((station) => station.reports) : null,
-    sessions: sessionsResult.status === "fulfilled" ? sessionsResult.value.sessions : null,
-    fetchedAt: new Date(),
-  };
-}
-
-/** Cached (lib/client-cache, perf Dec 2026): reopening עבודות shows the last board at once and revalidates it. */
+/** The primary job list and its optional columns have independent request states. */
 export function useFloorData({ enabled, sessionsSince }: { enabled: boolean; sessionsSince: string }): FloorData {
-  const state = useCached<FloorLoad>(enabled ? `floor:${sessionsSince}` : null, () => loadFloor(sessionsSince));
-  const { revalidate } = state;
-  const refresh = useCallback(() => void revalidate(), [revalidate]);
+  const jobs = useCached(enabled ? "floor:jobs" : null, () => fetchJobsAdminApi({ status: "all" }));
+  const overview = useCached(enabled ? "floor:overview" : null, fetchOverview);
+  const malfunctions = useCached(enabled ? "floor:malfunctions" : null, () => fetchMalfunctionReportsAdminApi());
+  const sessions = useCached(enabled ? `floor:sessions:${sessionsSince}` : null, () =>
+    fetchRecentSessionsAdminApi({ since: new Date(`${sessionsSince}T00:00:00`), limit: SESSION_LIMIT }));
+
+  const reloadJobs = jobs.revalidate;
+  const reloadOverview = overview.revalidate;
+  const reloadMalfunctions = malfunctions.revalidate;
+  const reloadSessions = sessions.revalidate;
+  const refresh = useCallback(() => {
+    void reloadJobs();
+    void reloadOverview();
+    void reloadMalfunctions();
+    void reloadSessions();
+  }, [reloadJobs, reloadOverview, reloadMalfunctions, reloadSessions]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -84,21 +66,23 @@ export function useFloorData({ enabled, sessionsSince }: { enabled: boolean; ses
     return () => window.clearInterval(timer);
   }, [enabled, refresh]);
 
-  const data = state.data;
-  const rows = useMemo(
-    () => (data ? buildFloorRows({ jobs: data.jobs, progress: data.progress, scheduledIds: data.scheduledIds, malfunctions: data.malfunctions, sessions: data.sessions }) : []),
-    [data],
-  );
+  const rows = useMemo(() => jobs.data ? buildFloorRows({
+    jobs: jobs.data.jobs,
+    progress: overview.data ? overview.data.jobs ?? [] : null,
+    scheduledIds: new Set((overview.data?.scheduled ?? []).map((job) => job.id)),
+    malfunctions: malfunctions.data?.stations.flatMap((station) => station.reports) ?? null,
+    sessions: sessions.data?.sessions ?? null,
+  }) : [], [jobs.data, overview.data, malfunctions.data, sessions.data]);
 
   return {
     rows,
-    loading: state.loading,
-    refreshing: state.refreshing,
-    error: state.error !== undefined && !state.pending ? "לא הצלחנו לטעון את העבודות." : null,
-    routeFailed: Boolean(data) && data!.progress === null,
-    sessionsFailed: Boolean(data) && data!.sessions === null,
-    sessionsCapped: (data?.sessions?.length ?? 0) >= SESSION_LIMIT,
-    fetchedAt: data?.fetchedAt ?? null,
+    loading: jobs.loading,
+    refreshing: jobs.refreshing || Boolean(jobs.data && (overview.pending || malfunctions.pending || sessions.pending)),
+    error: jobs.error !== undefined && !jobs.pending ? "לא הצלחנו לטעון את העבודות." : null,
+    routeFailed: !overview.data && overview.error !== undefined,
+    sessionsFailed: !sessions.data,
+    sessionsCapped: (sessions.data?.sessions.length ?? 0) >= SESSION_LIMIT,
+    fetchedAt: jobs.updatedAt ? new Date(jobs.updatedAt) : null,
     reload: refresh,
   };
 }

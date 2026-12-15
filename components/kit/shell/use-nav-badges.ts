@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import type { BadgeSource } from "@/lib/nav/app-nav";
 import { getJsonShared } from "@/lib/client-cache/fetch-json";
-import { onClientCacheClear } from "@/lib/client-cache/store";
+import { BINA_FRESHNESS_URL } from "./freshness-chip";
+import { cacheOwner, clientCacheVersion, onClientCacheClear } from "@/lib/client-cache/store";
 import type { PortalRole } from "@/lib/auth/portal-policy";
 import { complaintCategoryLabels, isComplaintCategory } from "@/lib/complaints/rules";
 import { decorate, type AttendanceRow } from "@/app/admin/hr/attendance/_components/attendance-model";
@@ -100,7 +101,7 @@ async function loadAdmin(signal: AbortSignal, hr: boolean): Promise<NavBadges> {
     getJson<MaintenancePayload>("/api/admin/maintenance", signal),
     hr ? getJson<ComplaintsPayload>("/api/admin/hr/complaints?status=new", signal) : Promise.resolve(null),
     hr ? getJson<AttendancePayload>(`/api/admin/hr/attendance?from=${week}&to=${today}`, signal) : Promise.resolve(null),
-    getJson<SyncPayload>("/api/admin/bina/sync-status", signal),
+    getJson<SyncPayload>(BINA_FRESHNESS_URL, signal),
   ]);
   const lateRows = jobs?.jobs ? jobs.jobs.filter((row) => !row.isCompleted && row.job?.due_date && row.job.due_date.slice(0, 10) < today) : null;
   const lateJobs = lateRows ? lateRows.length : undefined;
@@ -183,11 +184,12 @@ const lastBadges = new Map<string, NavBadges>();
 onClientCacheClear(() => {
   lastBadges.clear();
   computedAlerts = null;
+  alertListeners.forEach((listener) => listener());
 });
 
 export function useNavBadges(role: PortalRole | null | undefined, options: { hr?: boolean; enabled?: boolean; sources?: readonly BadgeSource[] } = {}): NavBadges {
-  const memoryKey = `${role ?? ""}|${options.hr ? 1 : 0}|${options.sources ? [...options.sources].sort().join(",") : ""}`;
-  const [badges, setBadges] = useState<NavBadges>(() => lastBadges.get(memoryKey) ?? {});
+  const memoryKey = `${cacheOwner() ?? ""}|${clientCacheVersion()}|${role ?? ""}|${options.hr ? 1 : 0}|${options.sources ? [...options.sources].sort().join(",") : ""}`;
+  const [snapshot, setBadges] = useState<{ key: string; badges: NavBadges }>(() => ({ key: memoryKey, badges: lastBadges.get(memoryKey) ?? {} }));
   const [version, setVersion] = useState(0);
   const enabled = options.enabled !== false && Boolean(role) && role !== "sales";
   const hr = Boolean(options.hr);
@@ -221,15 +223,15 @@ export function useNavBadges(role: PortalRole | null | undefined, options: { hr?
       const next: NavBadges = { ...base };
       for (const [source, value] of extras) if (typeof value === "number") next[source] = value;
       lastBadges.set(memoryKey, next);
-      setBadges(next);
+      setBadges({ key: memoryKey, badges: next });
     };
     void run();
-    const timer = setInterval(() => void run(), POLL_MS);
+    const timer = setInterval(() => { if (!document.hidden) void run(); }, POLL_MS);
     return () => {
       clearInterval(timer);
       controller.abort();
     };
   }, [enabled, role, hr, version, sourcesKey, memoryKey]);
 
-  return badges;
+  return snapshot.key === memoryKey ? snapshot.badges : lastBadges.get(memoryKey) ?? {};
 }

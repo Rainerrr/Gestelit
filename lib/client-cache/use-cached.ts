@@ -10,7 +10,7 @@ import { clientCacheVersion, load, peek, subscribe, type CacheEntry } from "./st
  *
  * - `loading`: nothing to show yet for this key (first load, skeleton).
  * - `refreshing`: data is on screen and a newer load runs ("מרענן…"), including the previous key's data while a
- *   new key loads (`keepPrevious`, the default: filters keep the old rows until the new ones arrive).
+ *   new key loads when a caller explicitly opts in with `keepPrevious`.
  * - `error`: the last failure for this key (data, if any, is kept).
  */
 
@@ -45,7 +45,7 @@ export function useCached<T>(
   const subscribeKey = useCallback((listener: () => void) => (key ? subscribe(key, listener) : noop()), [key]);
   const entry = useSyncExternalStore(subscribeKey, () => (key ? peek(key) : EMPTY), () => EMPTY);
   const freshMs = options.freshMs ?? DEFAULT_FRESH_MS;
-  const keepPrevious = options.keepPrevious !== false;
+  const keepPrevious = options.keepPrevious === true;
 
   // Revalidate on mount / key change when the cached value is missing, stale or old, and whenever it turns stale
   // while shown (a write elsewhere on the page): nothing stays on screen from before a write.
@@ -59,6 +59,18 @@ export function useCached<T>(
     if (fresh) return;
     load(key, (signal) => loaderRef.current(signal)).catch(() => undefined);
   }, [key, freshMs, needsRevalidation, version]);
+
+  useEffect(() => {
+    if (!key) return;
+    const recover = () => {
+      const current = peek(key);
+      if (current.error === undefined || current.pending) return;
+      const status = typeof current.error === "object" && current.error && "status" in current.error ? current.error.status : null;
+      if (status !== 401 && status !== 403) void load(key, (signal) => loaderRef.current(signal)).catch(() => undefined);
+    };
+    window.addEventListener("online", recover);
+    return () => window.removeEventListener("online", recover);
+  }, [key]);
 
   const revalidate = useCallback(async () => {
     if (!key) return;
@@ -75,7 +87,7 @@ export function useCached<T>(
 
   let data = entry.data as T | undefined;
   let fromPrevious = false;
-  if (data === undefined && key && keepPrevious && previous?.version === version && previous.key !== key) {
+  if (data === undefined && entry.error === undefined && key && keepPrevious && previous?.version === version && previous.key !== key) {
     data = previous.data as T;
     fromPrevious = true;
   }

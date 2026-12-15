@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef } from "react";
 import { signInPathFor } from "@/lib/auth/next-path";
+import { ReadTimeoutError, withReadDeadline } from "@/lib/client-cache/read-deadline";
 import { useCached } from "@/lib/client-cache/use-cached";
 import { abortable, invalidate, sharedGet } from "@/lib/client-cache/store";
 
@@ -72,28 +73,16 @@ async function send(url: string, init: SalesFetchInit = {}) {
 export const SALES_READ_TIMEOUT_MS = 12_000;
 
 async function readJson<T>(url: string, init?: SalesFetchInit): Promise<T> {
-  const method = init?.method?.toUpperCase() ?? "GET";
-  const controller = method === "GET" ? new AbortController() : null;
-  const cancel = () => controller?.abort(init?.signal?.reason);
-  let timedOut = false;
-  const timer = controller ? setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, SALES_READ_TIMEOUT_MS) : undefined;
-  if (controller && init?.signal?.aborted) cancel();
-  else if (controller) init?.signal?.addEventListener("abort", cancel, { once: true });
+  const read = async (signal?: AbortSignal | null) => {
+    const response = await send(url, { ...init, signal });
+    return response.status === 204 ? undefined as T : (await response.json()) as T;
+  };
+  if ((init?.method?.toUpperCase() ?? "GET") !== "GET") return read(init?.signal);
   try {
-    const response = await send(url, { ...init, signal: controller?.signal ?? init?.signal });
-    if (response.status === 204) return undefined as T;
-    return (await response.json()) as T;
+    return await withReadDeadline(read, { signal: init?.signal, timeoutMs: SALES_READ_TIMEOUT_MS });
   } catch (error) {
-    if (timedOut && !init?.signal?.aborted) {
-      throw new SalesApiError(0, "SALES_READ_TIMEOUT");
-    }
+    if (error instanceof ReadTimeoutError) throw new SalesApiError(0, "SALES_READ_TIMEOUT");
     throw error;
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-    init?.signal?.removeEventListener("abort", cancel);
   }
 }
 
@@ -155,7 +144,7 @@ export type SalesResource<T> = {
 const FOCUS_REFETCH_MIN_MS = 15_000;
 
 /**
- * Loads `loader` for `key` (null = idle). Keeps the previous data while refetching or when the key changes,
+ * Loads `loader` for `key` (null = idle). Keeps data for the current key while refetching,
  * refetches on window focus and on `sales:invalidate`.
  *
  * Cached (lib/client-cache, perf Dec 2026): the last data of a key shows at once when a screen opens again and is
@@ -193,11 +182,9 @@ export function useSalesResource<T>(
     };
     window.addEventListener(SALES_INVALIDATE_EVENT, onInvalidate);
     window.addEventListener("focus", onFocus);
-    window.addEventListener("online", onFocus);
     return () => {
       window.removeEventListener(SALES_INVALIDATE_EVENT, onInvalidate);
       window.removeEventListener("focus", onFocus);
-      window.removeEventListener("online", onFocus);
     };
   }, [key, refetch, focusMinMs]);
 
