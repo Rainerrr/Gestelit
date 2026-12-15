@@ -240,7 +240,8 @@ async function readAllPages(make: () => RangeQuery, cap: number) {
   return { rows, total };
 }
 
-const SUMMARY_COLUMNS = "sales_user_id,salesperson,event_type,status,quick_outcome:metadata->>quickOutcome";
+const QUICK_OUTCOME_ALIAS = "quick_outcome:metadata->>quickOutcome";
+const SUMMARY_COLUMNS = `sales_user_id,salesperson,event_type,status,${QUICK_OUTCOME_ALIAS}`;
 
 export async function fetchSalesActivityFeed(
   viewer: { id: string; canViewTeam: boolean },
@@ -267,12 +268,17 @@ export async function fetchSalesActivityFeed(
   const clientCode = params.client && /^\d+$/.test(params.client.trim()) ? Number(params.client.trim()) : null;
   const supabase = createServiceSupabase();
 
+  // A text search filters on the <column>_search_key computed fields, which PostgREST cannot filter on a function's
+  // rows: a search inside one client's history keeps reading the view.
+  const perClient = clientRef !== null && !normalizeSalesText(params.search, 120);
   const build = (columns: string = FEED_COLUMNS) => {
-    // One client (the customer page's history, "/sales/activity?client="): the same rows from
+    // One client without a text search (the customer page's history, "/sales/activity?client="): the same rows from
     // get_sales_client_activities, which reads only that client's activities and profile instead of joining every
     // client's profile to every activity (perf, Dec 2026). PostgREST filters, orders, pages and counts it alike.
-    let query = (clientRef
-      ? supabase.rpc("get_sales_client_activities", { p_client_ref: clientRef }, { count: "exact", get: true }).select(columns)
+    let query = (perClient
+      // PostgREST filters and orders a function's rows only on columns it selects: take every column (the rows are
+      // mapped field by field below, so the answer is unchanged) plus the outcome alias both selections use.
+      ? supabase.rpc("get_sales_client_activities", { p_client_ref: clientRef }, { count: "exact", get: true }).select(`*,${QUICK_OUTCOME_ALIAS}`)
       : supabase.from("mart_sales_activity_scoped").select(columns, { count: "exact" })) as unknown as ReturnType<ReturnType<typeof supabase.from>["select"]>;
     if (params.scope === "mine") query = query.eq("sales_user_id", viewer.id);
     if (params.scope === "my_customers") query = query.eq("account_manager_sales_user_id", viewer.id);

@@ -1313,7 +1313,8 @@ async function fetchFilteredAnalyticsRows(
     // One client: the same rows from get_sales_client_activities, which never builds every client's profile.
     const columns = "id,sales_user_id,event_type,event_at,salesperson,customer_name,customer_code,local_client_id,client_ref,contact_person,contact_occurred,raw_note,ai_summary,ai_next_action,next_action_date,estimated_revenue,actual_revenue,currency,status,source,customer_group,area,account_manager,dormancy_bucket,coverage_scope,created_at,updated_at";
     let query = (scope.clientRef
-      ? supabase.rpc("get_sales_client_activities", { p_client_ref: scope.clientRef }, { count: "exact", get: true }).select(columns)
+      // PostgREST filters a function's rows only on selected columns: take them all (rows are read field by field).
+      ? supabase.rpc("get_sales_client_activities", { p_client_ref: scope.clientRef }, { count: "exact", get: true }).select("*")
       : supabase.from("mart_sales_activity_scoped").select(columns, { count: "exact" })) as unknown as ReturnType<ReturnType<typeof supabase.from>["select"]>
     query = query
       .gte("event_at", dateFrom)
