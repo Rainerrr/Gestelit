@@ -8,6 +8,9 @@ import { cachedAppRead } from "@/lib/server/app-cache";
 
 export const dynamic = "force-dynamic";
 
+/** Reps whose reminders have run at least once in this server process. */
+const remindersRan = new Set<string>();
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
@@ -20,9 +23,13 @@ export async function GET(request: Request) {
     const user = await requireSalesScope("sales_personal_view");
     // The reminders cron may not have run yet today (or at all on this server): make sure the
     // bell lists the follow-ups the page already shows as due/overdue. Idempotent (dedupe key),
-    // throttled per rep, and never blocks the list.
-    await cachedFor(`sales:follow-up-reminders:${user.id}`, 10 * 60 * 1000, () =>
-      runSalesFollowUpReminders({ salesUserId: user.id })).catch(() => null);
+    // throttled per rep. Only this rep's first poll on this server waits for it; later runs go in the
+    // background (a reminder they add is a write, which drops the cached list, so the next poll shows it).
+    const reminders = cachedFor(`sales:follow-up-reminders:${user.id}`, 10 * 60 * 1000, () =>
+      runSalesFollowUpReminders({ salesUserId: user.id }).then(() => {
+        remindersRan.add(user.id);
+      })).catch(() => null);
+    if (!remindersRan.has(user.id)) await reminders;
     const body = await cachedAppRead("sales-notifications", { u: user.id }, () => listSalesNotifications(user.id), { freshMs: 60_000 });
     const etag = `W/"${createHash("sha1").update(user.id).update(JSON.stringify(body)).digest("base64url")}"`;
     // private, no-cache: the browser may keep the body but must ask every time (If-None-Match).
