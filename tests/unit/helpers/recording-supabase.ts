@@ -28,17 +28,19 @@ const METHODS = [
   "update", "insert", "upsert",
 ];
 
+/**
+ * Read functions that return exactly the rows of a view for one key (perf, Dec 2026): without an rpc handler they are
+ * answered by that view's table handler, as if the view had been filtered by the key.
+ */
+export const VIEW_RPCS: Record<string, { view: string; calls: (args: Record<string, unknown>) => Call[] }> = {
+  get_sales_client_profile: { view: "mart_sales_client_profile", calls: (args) => [["eq", "client_ref", args.p_client_ref]] },
+  get_sales_client_activities: { view: "mart_sales_activity_scoped", calls: (args) => [["eq", "client_ref", args.p_client_ref]] },
+  get_sales_touch_labels: { view: "mart_sales_touch_sequence", calls: (args) => [["in", "activity_id", args.p_ids]] },
+};
+
 export function recordingClient(state: RecordingState) {
-  return {
-    rpc: async (fn: string, args: Record<string, unknown>) => {
-      state.rpcs.push({ fn, args });
-      const handler = state.rpc[fn];
-      if (!handler) return { data: null, error: { code: "PGRST202", message: `Could not find the function public.${fn}` } };
-      const value = handler(args);
-      return { data: value.data, error: value.error ?? null };
-    },
-    from: (table: string) => {
-      const entry = { table, calls: [] as Call[] };
+  const from = (table: string, initial: Call[] = []) => {
+      const entry = { table, calls: [...initial] as Call[] };
       state.queries.push(entry);
       const result = () => {
         const handler = state.tables[table];
@@ -67,6 +69,30 @@ export function recordingClient(state: RecordingState) {
         query[method] = (...args: unknown[]) => { entry.calls.push([method, ...args]); return query; };
       }
       return query;
+  };
+  return {
+    rpc: (fn: string, args: Record<string, unknown>) => {
+      state.rpcs.push({ fn, args });
+      const handler = state.rpc[fn];
+      const view = VIEW_RPCS[fn];
+      if (!handler && view) return from(view.view, view.calls(args));
+      const answer = () => {
+        if (!handler) return { data: null, error: { code: "PGRST202", message: `Could not find the function public.${fn}` } };
+        const value = handler(args);
+        return { data: value.data, error: value.error ?? null };
+      };
+      // Awaitable directly, and chainable like PostgREST's builder (select / filters / maybeSingle).
+      const query: Record<string, unknown> = {
+        then: (resolve: (value: unknown) => unknown, reject?: (reason: unknown) => unknown) =>
+          Promise.resolve(answer()).then(resolve, reject),
+        maybeSingle: async () => {
+          const value = answer();
+          return { ...value, data: Array.isArray(value.data) ? value.data[0] ?? null : value.data };
+        },
+      };
+      for (const method of METHODS) query[method] = () => query;
+      return query;
     },
+    from: (table: string) => from(table),
   };
 }

@@ -268,7 +268,12 @@ export async function fetchSalesActivityFeed(
   const supabase = createServiceSupabase();
 
   const build = (columns: string = FEED_COLUMNS) => {
-    let query = supabase.from("mart_sales_activity_scoped").select(columns, { count: "exact" });
+    // One client (the customer page's history, "/sales/activity?client="): the same rows from
+    // get_sales_client_activities, which reads only that client's activities and profile instead of joining every
+    // client's profile to every activity (perf, Dec 2026). PostgREST filters, orders, pages and counts it alike.
+    let query = (clientRef
+      ? supabase.rpc("get_sales_client_activities", { p_client_ref: clientRef }, { count: "exact", get: true }).select(columns)
+      : supabase.from("mart_sales_activity_scoped").select(columns, { count: "exact" })) as unknown as ReturnType<ReturnType<typeof supabase.from>["select"]>;
     if (params.scope === "mine") query = query.eq("sales_user_id", viewer.id);
     if (params.scope === "my_customers") query = query.eq("account_manager_sales_user_id", viewer.id);
     if (loggerIds.length === 1 && params.scope !== "mine") query = query.eq("sales_user_id", loggerIds[0]);

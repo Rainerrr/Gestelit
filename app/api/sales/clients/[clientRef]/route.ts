@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireSalesScope } from "@/lib/auth/sales-session";
-import { fetchSalesClientProfile } from "@/lib/data/sales-log";
+import { readSalesClientProfile, warmSalesClientPage } from "@/lib/server/sales-client-reads";
 
 export const dynamic = "force-dynamic";
 
@@ -14,14 +14,11 @@ export async function GET(request: Request, context: RouteContext) {
       requireSalesScope("sales_personal_view"),
       context.params,
     ]);
-    const url = new URL(request.url);
-    const profile = await fetchSalesClientProfile({
-      clientRef,
-      salesUserId: user.id,
-      canViewTeam: user.is_admin,
-      limit: Number(url.searchParams.get("limit") ?? 30),
-      offset: Number(url.searchParams.get("offset") ?? 0),
-    });
+    const params = new URL(request.url).searchParams;
+    // Cached per viewer, client and parameters (lib/server/sales-client-reads.ts); every app write drops it.
+    const profile = await readSalesClientProfile(user, clientRef, params);
+    // The page's first history page: get its jobs and quotes ready (they are asked for right after this answer).
+    if (Number(params.get("offset") ?? 0) === 0 && Number(params.get("limit") ?? 30) >= 10) warmSalesClientPage(user, clientRef, profile);
     return NextResponse.json(profile);
   } catch (error) {
     const code = error instanceof Error ? error.message : "SALES_CLIENT_PROFILE_FAILED";

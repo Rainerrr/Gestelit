@@ -997,7 +997,11 @@ function clientTouchState(lastHumanContactAt: string | null) {
 
 const TOUCH_LOOKUP_CHUNK = 150;
 
-/** Touch number and label per activity id, from mart_sales_touch_sequence (chunked to keep URLs short). */
+/**
+ * Touch number and label per activity id: the rows of mart_sales_touch_sequence for those ids, through
+ * get_sales_touch_labels (numbers only the ids' own client/event-type partitions instead of the whole table; perf,
+ * Dec 2026). Chunked to keep requests small.
+ */
 export async function fetchSalesTouchLabels(ids: string[]) {
   const result = new Map<string, { touch_no: number; touch_label: string }>();
   const unique = [...new Set(ids.filter(Boolean))];
@@ -1006,9 +1010,8 @@ export async function fetchSalesTouchLabels(ids: string[]) {
   const chunks: string[][] = [];
   for (let index = 0; index < unique.length; index += TOUCH_LOOKUP_CHUNK) chunks.push(unique.slice(index, index + TOUCH_LOOKUP_CHUNK));
   const responses = await Promise.all(chunks.map((chunk) => supabase
-    .from("mart_sales_touch_sequence")
-    .select("activity_id,touch_no,touch_label")
-    .in("activity_id", chunk)));
+    .rpc("get_sales_touch_labels", { p_ids: chunk })
+    .select("activity_id,touch_no,touch_label")));
   for (const { data, error } of responses) {
     if (error) throw new Error(error.message);
     for (const row of (data ?? []) as Array<{ activity_id: string; touch_no: number | string; touch_label: string }>) {
@@ -1052,31 +1055,40 @@ export async function fetchSalesClientProfile(input: {
   const limit = clampLimit(input.limit ?? 30);
   const offset = Math.max(0, Number(input.offset ?? 0));
 
-  const { data: clientData, error: clientError } = await supabase
-    .from("mart_sales_client_directory")
-    .select("client_ref,local_client_id,customer_code,customer_code_text,customer_name,customer_group,status,area,bookkeeping_no,tax_id,contact_person,phone,mobile,email,salesperson,opened_at,source,sync_status,source_filename,source_updated_at,imported_at")
-    .eq("client_ref", input.clientRef)
-    .maybeSingle();
-
+  // The directory row and the ownership in one round trip (perf, Dec 2026). Ownership comes from
+  // get_sales_client_profile: the mart_sales_client_profile row of this client alone (the view builds every client).
+  const [directoryResult, profileResult] = await Promise.all([
+    supabase
+      .from("mart_sales_client_directory")
+      .select("client_ref,local_client_id,customer_code,customer_code_text,customer_name,customer_group,status,area,bookkeeping_no,tax_id,contact_person,phone,mobile,email,salesperson,opened_at,source,sync_status,source_filename,source_updated_at,imported_at")
+      .eq("client_ref", input.clientRef)
+      .maybeSingle(),
+    supabase
+      .rpc("get_sales_client_profile", { p_client_ref: input.clientRef }, { get: true })
+      .select("account_manager,account_manager_sales_user_id,ownership_source,ownership_confidence")
+      .maybeSingle(),
+  ]);
+  const { data: clientData, error: clientError } = directoryResult;
   if (clientError) throw new Error(clientError.message);
   if (!clientData) throw new Error("SALES_CLIENT_NOT_FOUND");
   const client = clientData as BinaClientIndexRow;
 
-  const { data: canonicalProfile, error: canonicalError } = await supabase
-    .from("mart_sales_client_profile")
-    .select("account_manager,account_manager_sales_user_id,ownership_source,ownership_confidence")
-    .eq("client_ref", input.clientRef)
-    .maybeSingle();
+  const { data: canonicalProfile, error: canonicalError } = profileResult as {
+    data: { account_manager: string | null; account_manager_sales_user_id: string | null; ownership_source: string | null; ownership_confidence: string | null } | null;
+    error: { message: string } | null;
+  };
   if (canonicalError) throw new Error(canonicalError.message);
 
   const isOwner = canonicalProfile?.account_manager_sales_user_id === input.salesUserId;
   // A1: any rep may open any customer, but only the owner and managers see money and contact details.
   const access: SalesClientProfile["access"] = input.canViewTeam || isOwner ? "full" : "limited";
 
+  // The page's attachments come embedded (newest first, as attachSalesAttachments orders them): one round trip less.
   let activityQuery = supabase
     .from("sales_activity_logs")
-    .select("*", { count: "exact" })
+    .select("*, attachments:sales_activity_attachments(*)", { count: "exact" })
     .order("event_at", { ascending: false })
+    .order("created_at", { referencedTable: "attachments", ascending: false })
     .range(offset, offset + limit - 1);
   // Every entry on the customer, whoever logged it; each row names its logger and the owner.
   activityQuery = applyClientIdentityFilter(activityQuery, client);
@@ -1128,11 +1140,15 @@ export async function fetchSalesClientProfile(input: {
 
   const accountManager = canonicalProfile?.account_manager ?? client.salesperson;
   const ownerId = (canonicalProfile?.account_manager_sales_user_id as string | null | undefined) ?? null;
-  const activityRows = (activitiesResult.data ?? []) as SalesActivityLog[];
-  const [withAttachments, touches] = await Promise.all([
-    attachSalesAttachments(activityRows),
-    fetchSalesTouchLabels(activityRows.map((row) => row.id)),
-  ]);
+  const withAttachments = ((activitiesResult.data ?? []) as Array<SalesActivityLog & { attachments: SalesActivityAttachment[] | null }>)
+    .map((row) => ({
+      ...row,
+      attachments: (row.attachments ?? []).map((attachment) => ({
+        ...attachment,
+        public_url: `/api/sales/attachments/${encodeURIComponent(attachment.id)}`,
+      })),
+    }));
+  const touches = await fetchSalesTouchLabels(withAttachments.map((row) => row.id));
   const activities: SalesProfileActivity[] = withAttachments.map((row) => {
     const decorated: SalesProfileActivity = {
       ...row,
@@ -1294,9 +1310,12 @@ async function fetchFilteredAnalyticsRows(
 
   while (rows.length < maxRows) {
     const offset = rows.length;
-    let query = supabase
-      .from("mart_sales_activity_scoped")
-      .select("id,sales_user_id,event_type,event_at,salesperson,customer_name,customer_code,local_client_id,client_ref,contact_person,contact_occurred,raw_note,ai_summary,ai_next_action,next_action_date,estimated_revenue,actual_revenue,currency,status,source,customer_group,area,account_manager,dormancy_bucket,coverage_scope,created_at,updated_at", { count: "exact" })
+    // One client: the same rows from get_sales_client_activities, which never builds every client's profile.
+    const columns = "id,sales_user_id,event_type,event_at,salesperson,customer_name,customer_code,local_client_id,client_ref,contact_person,contact_occurred,raw_note,ai_summary,ai_next_action,next_action_date,estimated_revenue,actual_revenue,currency,status,source,customer_group,area,account_manager,dormancy_bucket,coverage_scope,created_at,updated_at";
+    let query = (scope.clientRef
+      ? supabase.rpc("get_sales_client_activities", { p_client_ref: scope.clientRef }, { count: "exact", get: true }).select(columns)
+      : supabase.from("mart_sales_activity_scoped").select(columns, { count: "exact" })) as unknown as ReturnType<ReturnType<typeof supabase.from>["select"]>
+    query = query
       .gte("event_at", dateFrom)
       .lte("event_at", dateTo)
       .order("event_at", { ascending: false })

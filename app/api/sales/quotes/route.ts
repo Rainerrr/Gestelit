@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireSalesScope } from "@/lib/auth/sales-session";
-import { createSalesQuote, fetchSalesQuotesForUser, SalesQuoteValidationError } from "@/lib/data/sales-quotes";
+import { createSalesQuote, SalesQuoteValidationError } from "@/lib/data/sales-quotes";
+import { readSalesQuotes } from "@/lib/server/sales-client-reads";
 import { salesErrorResponse } from "@/lib/sales/route-error";
 
 export const dynamic = "force-dynamic";
@@ -9,12 +10,8 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   try {
     const user = await requireSalesScope("sales_personal_view");
-    const clientRef = new URL(request.url).searchParams.get("clientRef");
-    return NextResponse.json(await fetchSalesQuotesForUser({
-      salesUserId: user.id,
-      clientRef: clientRef && clientRef.length <= 100 ? clientRef : null,
-      canViewTeam: user.scopes.includes("sales_team_view"),
-    }), { headers: { "Cache-Control": "no-store" } });
+    // Cached per viewer and parameters (lib/server/sales-client-reads.ts); every app write drops it.
+    return NextResponse.json(await readSalesQuotes(user, new URL(request.url).searchParams), { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return salesErrorResponse(error, "SALES_QUOTES_FAILED");
   }

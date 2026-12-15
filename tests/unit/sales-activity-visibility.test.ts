@@ -5,8 +5,15 @@ const state = vi.hoisted(() => ({
   queries: [] as Array<{ table: string; calls: Call[] }>,
   tables: {} as Record<string, (calls: Call[]) => { data: unknown; count?: number }>,
 }));
-vi.mock("@/lib/supabase/client", () => ({ createServiceSupabase: () => ({ from: (table: string) => {
-  const entry = { table, calls: [] as Call[] };
+// The single-client read functions answer like their views filtered by the key (lib/data/sales-log.ts, perf Dec 2026).
+const viewRpc: Record<string, [string, (args: Record<string, unknown>) => Call]> = {
+  get_sales_client_profile: ["mart_sales_client_profile", (args) => ["eq", "client_ref", args.p_client_ref]],
+  get_sales_client_activities: ["mart_sales_activity_scoped", (args) => ["eq", "client_ref", args.p_client_ref]],
+  get_sales_touch_labels: ["mart_sales_touch_sequence", (args) => ["in", "activity_id", args.p_ids]],
+};
+vi.mock("@/lib/supabase/client", () => ({ createServiceSupabase: () => {
+  const from = (table: string, initial: Call[] = []) => {
+  const entry = { table, calls: [...initial] };
   state.queries.push(entry);
   const result = () => {
     const handler = state.tables[table];
@@ -21,7 +28,12 @@ vi.mock("@/lib/supabase/client", () => ({ createServiceSupabase: () => ({ from: 
     query[method] = (...args: unknown[]) => { entry.calls.push([method, ...args]); return query; };
   }
   return query;
-} }) }));
+  };
+  return {
+    from: (table: string) => from(table),
+    rpc: (fn: string, args: Record<string, unknown>) => from(viewRpc[fn][0], [viewRpc[fn][1](args)]),
+  };
+} }));
 
 import { fetchSalesClientProfile } from "@/lib/data/sales-log";
 import { fetchSalesActivityFeed } from "@/lib/data/sales-activity-feed";
