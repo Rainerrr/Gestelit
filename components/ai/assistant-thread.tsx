@@ -1,7 +1,6 @@
 "use client";
 
 import { useLayoutEffect, useRef, type ReactNode } from "react";
-import { Registration } from "./assistant-register";
 import { cn } from "@/lib/utils";
 import { AssistantAnswerView } from "@/components/ai/assistant-answer";
 import { ErrorCard, ThinkingIndicator } from "@/components/ai/assistant-states";
@@ -101,7 +100,6 @@ export function AssistantThread({ turns, busy, startedAt, stages, error, errorTo
       {turns.map((turn, index) => (
         turn.role === "user" ? (
           <div key={index} data-thread-question className="flex justify-start animate-in fade-in-0 slide-in-from-bottom-1 duration-200 motion-reduce:animate-none">
-            <span className="sheet-number" aria-hidden>{String(turns.slice(0, index).filter(t => t.role === "assistant").length + 1).padStart(2, "0")}</span>
             <p className="max-w-[88%] rounded-2xl rounded-se-md bg-primary-tint px-3.5 py-2.5 [overflow-wrap:anywhere] text-[14px] leading-5">{(turn.label ?? turn.content).replace(/\s*›\s*$/, "")}</p>
           </div>
         ) : (
@@ -124,7 +122,6 @@ export function AssistantThread({ turns, busy, startedAt, stages, error, errorTo
       ))}
       {busy ? (
         <div ref={pendingAnswer} data-followup={Boolean(prior)} className="thread-pending space-y-3">
-          {!prior && !pending && <Registration />}
           {parentTitle ? (
             <p className="line-clamp-2 rounded-lg border-s-2 border-primary bg-sunken px-3 py-2 text-sm">
               <span className="text-muted-foreground">בהמשך לתשובה · </span>{parentTitle}

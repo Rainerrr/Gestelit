@@ -1,3 +1,4 @@
+import { GestelitLogo } from "@/components/brand/gestelit-logo";
 import type { LucideIcon } from "lucide-react";
 import { PressMark } from "@/components/kit/press-icons";
 import { cn } from "@/lib/utils";
@@ -23,18 +24,17 @@ export function NavGlyph({ name, fallback: Icon, className }: { name: string; fa
   const d = dies[name === "team" ? "people" : name];
   if (!d) return Icon ? <Icon aria-hidden className={className} strokeWidth={1.65} /> : null;
   return (
-    <svg viewBox="0 0 24 24" aria-hidden className={cn("size-5 shrink-0",className)} fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="square" strokeLinejoin="round">
+    <svg viewBox="0 0 24 24" aria-hidden className={cn("size-5 shrink-0",className)} fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
       <path d={d} />
     </svg>
   );
 }
 
-/** Single-ink version of the interlocking letters for the navigation masthead. */
 export function PrintSignature({ compact = false }: { compact?: boolean }) {
-  return <span data-brand-logo aria-hidden className="print-signature">
-    <svg viewBox="0 0 30 40" width="25" height="34" fill="currentColor">
-      <path d="M16 1h10v18H16v-5h-2v5H4v-8q0-4 4-4h8zM4 21h10v5h2v-5h10v13q0 5-5 5H8q-4 0-4-4v-6h10v3h2v-4H4z"/>
-    </svg>
-    {compact ? null : <b dir="ltr">Gestelit</b>}
-  </span>;
+  return (
+    <span className="print-signature">
+      <GestelitLogo size={compact ? "sm" : "md"} />
+      {!compact && <b dir="ltr">Gestelit</b>}
+    </span>
+  );
 }

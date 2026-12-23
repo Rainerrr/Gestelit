@@ -106,7 +106,7 @@ const config: Config = {
         sm: "calc(var(--radius) - 4px)",
       },
       fontFamily: {
-        sans: ["var(--font-heebo)", ...defaultTheme.fontFamily.sans],
+        sans: ["var(--font-rubik)", ...defaultTheme.fontFamily.sans],
         mono: ["var(--font-plex-mono)", ...defaultTheme.fontFamily.mono],
       },
       keyframes: {

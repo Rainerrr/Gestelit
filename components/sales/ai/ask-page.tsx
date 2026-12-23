@@ -27,7 +27,7 @@ export function AskPage() {
   return (
     <AppPage className="directory-page flex min-h-[calc(100dvh-124px-env(safe-area-inset-bottom))] flex-col lg:min-h-[calc(100dvh-56px)]">
       <div className="mx-auto flex w-full min-w-0 flex-1 flex-col">
-        <PageHeader title="שאלו את הנתונים" titleAddon={<PressMark className="order-first size-[30px] text-primary" />} />
+        <PageHeader title="שאלו את הנתונים" titleAddon={<PressMark className="order-first size-6 text-primary" />} />
         {session.loading ? (
           <p role="status" className="directory-status">בודק הרשאות…</p>
         ) : session.error || !session.user ? (

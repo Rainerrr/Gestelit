@@ -80,13 +80,13 @@ export type PurpleHit = {
 
 /**
  * Computed-colour scan: every visible element outside [data-brand-logo] whose text,
- * background, border, or SVG fill/stroke equals the original purple brand swatch,
+ * background, border, or SVG fill/stroke equals the purple brand token (--primary),
  * or (hueCheck) any other clearly purple hue. Icons count.
  */
 export async function findPurpleOutsideLogo(page: Page, { hueCheck = true } = {}): Promise<PurpleHit[]> {
   return page.evaluate((withHue) => {
     const probe = document.createElement("span");
-    probe.style.color = document.documentElement.classList.contains("dark") ? "hsl(271 76% 76%)" : "hsl(271 53% 37%)";
+    probe.style.color = "hsl(var(--primary))";
     document.body.appendChild(probe);
     const brand = getComputedStyle(probe).color;
     probe.remove();
@@ -182,6 +182,7 @@ export type ScreenCheck = {
   screenshot: string;
   technicalNames: Awaited<ReturnType<typeof findTechnicalNames>>;
   purpleOutsideLogo: PurpleHit[];
+  brand: { primary: string; dark: boolean; font: string; invalidLogos: number };
   horizontalOverflow: Awaited<ReturnType<typeof measureHorizontalOverflow>>;
   consoleErrors: string[];
   consoleIgnored: number;
@@ -211,7 +212,15 @@ export async function captureScreen(
     url: page.url(),
     screenshot,
     technicalNames: await findTechnicalNames(page),
+    // Retain the original distribution scan for baseline comparisons. Purple now identifies actions too.
     purpleOutsideLogo: await findPurpleOutsideLogo(page),
+    brand: await page.evaluate(() => ({
+      primary: getComputedStyle(document.body).getPropertyValue("--primary").trim(),
+      dark: document.documentElement.classList.contains("dark"),
+      font: getComputedStyle(document.body).fontFamily,
+      invalidLogos: [...document.querySelectorAll<HTMLImageElement>("[data-brand-logo] img")]
+        .filter(img => img.getClientRects().length && (!img.naturalWidth || !img.src.includes("gestelit-logo.png"))).length,
+    })),
     horizontalOverflow: await measureHorizontalOverflow(page),
     consoleErrors: [...opts.console.errors],
     consoleIgnored: opts.console.ignored.length,
@@ -220,7 +229,9 @@ export async function captureScreen(
   await testInfo.attach(base, { path: screenshot, contentType: "image/png" });
   if (process.env.VISUAL_ENFORCE === "1") {
     expect.soft(result.technicalNames, `${base}: technical names in visible text`).toEqual([]);
-    expect.soft(result.purpleOutsideLogo, `${base}: purple outside the logo`).toEqual([]);
+    expect.soft(result.brand.primary, `${base}: Gestelit purple`).toBe(result.brand.dark ? "271 76% 76%" : "271 53% 37%");
+    expect.soft(result.brand.font, `${base}: Hebrew typeface`).toContain("Rubik");
+    expect.soft(result.brand.invalidLogos, `${base}: broken or substituted logo`).toBe(0);
     if (viewport === "phone") expect.soft(result.horizontalOverflow.overflow, `${base}: horizontal scroll at 390`).toBe(false);
     expect.soft(result.consoleErrors, `${base}: console errors`).toEqual([]);
   }

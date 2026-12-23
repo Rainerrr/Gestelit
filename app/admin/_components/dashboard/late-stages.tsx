@@ -19,7 +19,7 @@ export function lateByStage(orders: AdminDashboard["orders"]) {
 }
 
 /** Selection is local. Never silently widen a lost selection to all records on a refresh. */
-export function LateStages({ data }: { data: AdminDashboard }) {
+export function LateStages({ data, initialStage }: { data: AdminDashboard; initialStage?: string }) {
   const dock = useAssistantDock();
   const [open, setOpen] = useState(false);
   const [choice, setChoice] = useState("");
@@ -38,7 +38,7 @@ export function LateStages({ data }: { data: AdminDashboard }) {
     });
   };
   return (
-    <Dialog open={open} onOpenChange={value => { if (value) setChoice(stages[0]?.label ?? ""); setOpen(value); }}>
+    <Dialog open={open} onOpenChange={value => { if (value) setChoice(initialStage || stages[0]?.label || ""); setOpen(value); }}>
       <DialogTrigger asChild>
         <button type="button" className="open-delays">איחורים לפי שלב<ArrowLeft aria-hidden /></button>
       </DialogTrigger>

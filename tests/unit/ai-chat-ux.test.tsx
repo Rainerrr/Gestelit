@@ -161,7 +161,11 @@ describe("states", () => {
     const start = Date.now();
     const cancel = vi.fn();
     render(<ThinkingIndicator startedAt={start} onCancel={cancel} stages={[{ tool: "build_purchase_table", label: "בונה טבלת רכש", done: true, rows: 62 }, { tool: "render_chart", label: "משרטט גרף" }]} />);
-    expect(screen.getByText("משרטט גרף…")).toBeTruthy();
+    // Progress dots are animated separately and hidden from assistive technology.
+    const status = screen.getByRole("status");
+    expect(status.getAttribute("aria-live")).toBe("polite");
+    expect(status.contains(screen.getByText("משרטט גרף"))).toBe(true);
+    expect(status.textContent).not.toContain("משרטט גרף…");
     expect(screen.getByText(/62 שורות/)).toBeTruthy();
     expect(document.querySelector("[data-artifact-skeleton='chart']")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "ביטול" })).toBeNull();

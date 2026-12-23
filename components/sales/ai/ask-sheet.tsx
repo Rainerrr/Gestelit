@@ -74,7 +74,7 @@ export function AskSheet({ open, q, scope, client, onClose, layout = "side" }: A
           onOpenAutoFocus={(event) => event.preventDefault()}
           onInteractOutside={bottom ? undefined : (event) => event.preventDefault()}
           className={bottom
-            ? "fixed inset-x-0 bottom-0 z-50 flex h-[92dvh] flex-col overflow-hidden border-t bg-background shadow-float outline-none data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom data-[state=closed]:duration-200 data-[state=open]:duration-300 motion-reduce:animate-none"
+            ? "fixed inset-x-0 bottom-0 z-50 flex h-[92dvh] flex-col overflow-hidden rounded-t-2xl border-t bg-background shadow-float outline-none data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom data-[state=closed]:duration-200 data-[state=open]:duration-300 motion-reduce:animate-none"
             : "fixed inset-y-0 left-0 z-50 flex h-full w-full flex-col border-r bg-background shadow-float outline-none data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:slide-out-to-left data-[state=open]:slide-in-from-left data-[state=closed]:duration-200 data-[state=open]:duration-300 motion-reduce:animate-none sm:max-w-[440px]"}
         >
           {bottom ? <span aria-hidden className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-rule-strong" /> : null}
@@ -86,7 +86,7 @@ export function AskSheet({ open, q, scope, client, onClose, layout = "side" }: A
               client={client}
               title={(
                 <div className="min-w-0 leading-tight">
-                  <Dialog.Title className="flex items-center gap-2 text-[21px] font-extrabold"><PressMark className="size-[30px] text-primary" />שאלו</Dialog.Title>
+                  <Dialog.Title className="flex items-center gap-2 text-[19px] font-semibold"><PressMark className="size-6 text-primary" />שאלו</Dialog.Title>
                   {context ? <p className="truncate text-[12px] text-muted-foreground">{context}</p> : null}
                 </div>
               )}

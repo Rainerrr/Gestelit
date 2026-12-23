@@ -2,8 +2,7 @@
 
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { AlertCircle, ArrowUpLeft, Check, Lightbulb, RotateCcw, X } from "lucide-react";
-import { Registration } from "./assistant-register";
-import { PressIcon } from "@/components/kit/press-icons";
+import { PressIcon, PressMark } from "@/components/kit/press-icons";
 import "./assistant-press.css";
 import { cn } from "@/lib/utils";
 import { tokens } from "@/components/kit/tokens";
@@ -109,8 +108,8 @@ export function ThinkingIndicator({ startedAt, stages, onCancel, phases, classNa
   return (
     <div role="status" aria-live="polite" className={cn("space-y-2.5 animate-in fade-in-0 duration-200 motion-reduce:animate-none", className)}>
       <div className="flex items-center gap-2 text-[14px]">
-        <span aria-hidden className="sheet-progress" />
-        <span className="font-medium">{current}…</span>
+        <PressMark className="size-[18px] text-primary motion-safe:animate-pulse" />
+        <span className="font-medium">{current}</span>
         <span className="text-muted-foreground"><Dots /></span>
         {elapsed > 0 && <span className="num ms-auto text-[12px] text-ink-3" aria-label={`עברו ${elapsed} שניות`}>{clock(elapsed)}</span>}
       </div>
@@ -181,20 +180,6 @@ function QuestionIcon({ example }: { example: WelcomeExample }) {
   return <span className="ask-symbol" data-symbol={symbol}><PressIcon name={symbol} /></span>;
 }
 
-/** A fan of offset paper leaves, drawn separately so the greeting can unfold without a looping animation. */
-function PaperFan() {
-  return (
-    <svg className="ask-fan" viewBox="0 0 96 84" aria-hidden>
-      {["#ffa97f", "#fa897c", "#ec76a4", "#b47ae9", "#8c63de", "#6044b9", "#483193"].map((color, index) =>
-        <g key={color} style={{ transform: `rotate(${(index-3)*23}deg)`, transformOrigin: "48px 53px" }}>
-          <path fill={color} d="M35 55V14Q35 6 43 6H61V47Q61 60 48 66Z" />
-          <path fill="none" stroke="white" opacity=".55" d="M39 49V15Q39 10 44 10H57" />
-        </g>,
-      )}
-    </svg>
-  );
-}
-
 export function Welcome({ greeting, capabilities, examples, suggestion, onPick, disabled, notice, context, topicSelector, className }: {
   greeting: string;
   context?: string;
@@ -216,7 +201,7 @@ export function Welcome({ greeting, capabilities, examples, suggestion, onPick, 
   return (
     <div className={cn("ask-welcome space-y-4", className)}>
       <div className="space-y-1 animate-in fade-in-0 slide-in-from-bottom-1 duration-300 motion-reduce:animate-none">
-        {topicSelector ? <PaperFan /> : <Registration />}
+        <span className="ask-emblem" aria-hidden><PressMark className="size-7" /></span>
         <h3 className="text-center text-[23px] font-semibold leading-7 tracking-tight">{greeting}</h3>
         {notice ? <p className="text-[13px] text-muted-foreground">{notice}</p> : null}
       </div>

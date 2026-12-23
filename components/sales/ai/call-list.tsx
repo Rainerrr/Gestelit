@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { getClientProfile } from "@/lib/sales/data/clients";
-import { ArrowUpLeft, List, NotebookPen, Phone, Table2 } from "lucide-react";
+import { ArrowUpLeft, CalendarDays, List, NotebookPen, Phone, Table2, UserRound } from "lucide-react";
 import { AiTableArtifactView, formatAiCell, salesClientRef } from "@/components/ai/table-artifact";
 import { AnswerText } from "@/components/ai/answer-text";
 import { normalizeSalesClientRef } from "@/lib/data/sales-client-reference";
@@ -68,6 +68,12 @@ export function activityAge(row: Contacts[number], now?: Date): string | null {
   return days === 0 ? "היום" : days === -1 ? "אתמול" : "לפני " + daysText(-days);
 }
 
+function ContactIcon({ row }: { row: Contacts[number] }) {
+  const type = row.fields.find(field => field.key === "event_type")?.value;
+  const Icon = type === "פגישה" ? CalendarDays : type === "שיחה" ? Phone : UserRound;
+  return <span aria-hidden><Icon size={17} /></span>;
+}
+
 /** Only explicit last-activity fields justify “last”. A single event is just a recorded activity. */
 function ContactFields({ row, id }: { row: Contacts[number]; id: string }) {
   const { fields } = row;
@@ -92,6 +98,7 @@ function ContactFields({ row, id }: { row: Contacts[number]; id: string }) {
 
 /** Fetch contact details on demand. Never dial from model text or a limited profile. */
 function ContactNumber({ clientRef, name }: { clientRef: string; name: string }) {
+  const [context, setContext] = useState<{ person: string | null; date: string | null; step: string | null } | null>(null);
   const [phone, setPhone] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -106,8 +113,15 @@ function ContactNumber({ clientRef, name }: { clientRef: string; name: string })
       pending.current = request;
       const profile = await getClientProfile(clientRef, { limit: 1 }, request.signal);
       if (request.signal.aborted) return;
-      const value = profile.access === "full" && profile.client.client_ref === clientRef
-        ? profile.client.phone || profile.client.mobile : null;
+      const allowed = profile.access === "full" && profile.client.client_ref === clientRef;
+      const value = allowed ? profile.client.phone || profile.client.mobile : null;
+      const event = allowed && profile.activities?.rows?.[0];
+      if (event && event.clientRef === clientRef) {
+        const date = event.callbackDate && isIsoDate(event.callbackDate) ? event.callbackDate : null;
+        if (event.contactPerson || date || event.nextStep) {
+          setContext({ person: event.contactPerson, date, step: event.nextStep });
+        }
+      }
       const number = value?.trim().replace(/[ ()-]/g, "") ?? "";
       setPhone(/^\+?\d{7,15}$/.test(number) ? number : "");
     } catch (error) {
@@ -118,8 +132,17 @@ function ContactNumber({ clientRef, name }: { clientRef: string; name: string })
       setLoading(false);
     }
   };
-  if (phone === "") return <span role="status" className="directory-no-number">אין מספר זמין</span>;
-  if (phone) return <a aria-label={"התקשרות אל " + name} href={"tel:" + phone} className="directory-phone"><Phone size={16} aria-hidden /><bdi dir="ltr">{phone}</bdi></a>;
+  if (phone !== null) return <>
+    {phone ? <a aria-label={"התקשרות אל " + name} href={"tel:" + phone} className="directory-phone">
+      <Phone size={16} aria-hidden /><bdi dir="ltr">{phone}</bdi>
+    </a> : <span role="status" className="directory-no-number">אין מספר זמין</span>}
+    {context && <aside className="directory-record" role="status">
+      <strong>מהפעילות האחרונה</strong>
+      {context.person && <span>איש קשר · <bdi>{context.person}</bdi></span>}
+      {context.date && <span>מועד חזרה שתועד · <bdi>{dateLabel(context.date)}</bdi></span>}
+      {context.step && <span>הצעת העוזר להמשך · <bdi>{context.step}</bdi></span>}
+    </aside>}
+  </>;
   return <button type="button" className="directory-phone" aria-label={(failed ? "ניסיון נוסף להצגת טלפון של " : "הצגת טלפון של ") + name} aria-busy={loading} disabled={loading} onClick={reveal}>
     <Phone size={16} aria-hidden />{loading ? "טוען…" : failed ? "ניסיון נוסף" : "הצגת טלפון"}
   </button>;
@@ -153,8 +176,7 @@ export function CallList({ rows, table, date, askedForToday, caveats, content, h
     : column.key === "event_at" ? { ...column, label: "תאריך הקשר" } : column);
   // The model's original commentary belongs to the original answer. Never reuse it for a new customer.
   const original = current.ref === initial.ref;
-  const age = activityAge(current);
-  const commentary = original && notes?.length ? notes.join(" ") : age ? "הפעילות נרשמה " + age + "." : null;
+  const commentary = original && notes?.length ? notes.join(" ") : null;
   const followups = original && suggestions?.length ? [...new Set(suggestions)].slice(0, 2) : [
     "מתי דיברתי עם " + current.name + "?",
     "מה פתוח אצל " + current.name + "?",
@@ -165,7 +187,7 @@ export function CallList({ rows, table, date, askedForToday, caveats, content, h
       <div className="directory-spread">
         <div>
           <header className="directory-mode">
-            <strong>{date ? "מועד חזרה · " + dateLabel(date) : suggestionsOnly ? "לפי פעילות קודמת" : headline ? table?.title : "לקוחות"}</strong>
+            <strong>{date ? "מועד חזרה · " + dateLabel(date) : suggestionsOnly ? "לפי פעילות, ללא מועד מאומת" : headline ? table?.title : "לקוחות"}</strong>
             {table ? (
               <button type="button" onClick={() => setShowTable(!showTable)} aria-pressed={showTable}>
                 {showTable ? <List aria-hidden size={17} /> : <Table2 aria-hidden size={17} />}
@@ -173,12 +195,12 @@ export function CallList({ rows, table, date, askedForToday, caveats, content, h
               </button>
             ) : <span>הפעילות שלי</span>}
           </header>
-          <div key={String(showTable)} className="directory-view" style={{ minHeight: table ? Math.max(rows.length * 66, 96 + rows.length * 44) : undefined }}>
+          <div key={String(showTable)} className="directory-view" style={{ minHeight: table ? Math.max(8 + rows.length * 66, 100 + rows.length * 45) : undefined }}>
             {table && columns && showTable ? <AiTableArtifactView table={{...table, columns}} selectedClient={current.ref} embedded /> :
               rows.map(({ name, ref }, index) => (
                 <button type="button" className="directory-row" key={ref} onClick={() => select(ref)}
                   aria-pressed={ref === current.ref} aria-label={"בחירת " + name} aria-describedby={fieldsId + index}>
-                  <span aria-hidden>0{index + 1}</span>
+                  <ContactIcon row={rows[index]} />
                   <span>
                     <strong><bdi>{name}</bdi></strong>
                     <ContactFields row={rows[index]} id={fieldsId + index} />
@@ -190,7 +212,10 @@ export function CallList({ rows, table, date, askedForToday, caveats, content, h
         </div>
         <section className="directory-detail" aria-label={"פעולות עבור " + current.name}>
           <header>
-            <h3 aria-live="polite"><bdi key={current.ref}>{current.name}</bdi></h3>
+            <h3 aria-live="polite">
+              <span aria-hidden className="directory-position">{rows.indexOf(current) + 1} מתוך {rows.length}</span>
+              <bdi key={current.ref} title={current.name}>{current.name}</bdi>
+            </h3>
             <Link href={"/sales/clients/" + encodeURIComponent(current.ref)} aria-label={"כרטיס לקוח " + current.name}>
               כרטיס לקוח {current.code && <bdi dir="ltr">{current.code}</bdi>} <ArrowUpLeft aria-hidden size={17} />
             </Link>
@@ -212,7 +237,7 @@ export function CallList({ rows, table, date, askedForToday, caveats, content, h
       </div>
       {(!table || suggestionsOnly || !!caveats?.length) && <details className="directory-source">
         <summary>{table && !suggestionsOnly ? "מגבלות הנתונים" : "התשובה המלאה"}</summary>
-        {suggestionsOnly && <p>בטבלה אין תאריך לחזרה ללקוח. ההצעות מבוססות על הפעילות שתועדה.</p>}
+        {suggestionsOnly && <p>הפעילות שתועדה אינה מאשרת שכל השיחות נקבעו להיום.</p>}
         {suggestionsOnly && headline && <p>{headline}</p>}
         {(!table || suggestionsOnly) && <AnswerText text={content} />}
         {caveats?.map((line, i) => <p key={i}>{line}</p>)}

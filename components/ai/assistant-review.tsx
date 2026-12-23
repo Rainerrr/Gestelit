@@ -1,8 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Plus } from "lucide-react";
-import { Registration } from "./assistant-register";
+import { ChartNoAxesCombined, Check, Database, Factory, FileClock, Layers3, PencilLine, Plus, Truck, Users } from "lucide-react";
 
 type Counts = Record<string, number | undefined>;
 
@@ -11,27 +10,28 @@ export function AssistantReview({ topic, counts, onAdd }: { topic: string; count
   const [added, setAdded] = useState<string[]>([]);
   const production = topic === "הזמנות בבינה";
   const questions = production
-    ? ["מי הלקוחות שיושפעו?", "מה צריך לצאת היום?", "אילו חומרים חסרים?"]
+    ? [{ text: "מי הלקוחות שיושפעו?", icon: Users }, { text: "מה צריך לצאת היום?", icon: Truck }, { text: "אילו חומרים חסרים?", icon: Layers3 }]
     : topic === "גבייה"
-      ? ["למי לפנות קודם?", "אילו חשבוניות בפיגור מעל חודש?"]
-      : ["מי הלקוחות המובילים?", "מה השתנה לעומת אשתקד?"];
+      ? [{ text: "למי לפנות קודם?", icon: Users }, { text: "אילו חשבוניות בפיגור מעל חודש?", icon: FileClock }]
+      : [{ text: "מי הלקוחות המובילים?", icon: Users }, { text: "מה השתנה לעומת אשתקד?", icon: ChartNoAxesCombined }];
   return (
     <section className="ask-review">
-      <div className="review-status">טיוטה לעריכה · טרם נשלחה<Registration /></div>
+      <div className="review-status"><PencilLine size={15} aria-hidden />טיוטה לעריכה · טרם נשלחה</div>
       <h3>{production ? "מה לתעדף בייצור?" : topic === "גבייה" ? "מה לתעדף בגבייה?" : "מה השתנה בהכנסות?"}</h3>
       {production && typeof counts.lateBinaOrders === "number" && typeof counts.late === "number" ? (
         <div className="review-sources">
-          <div><span>הזמנות באיחור בבינה</span><strong>{counts.lateBinaOrders}</strong></div>
-          <div><span>עבודות באיחור ברצפת הייצור</span><strong>{counts.late}</strong></div>
+          <div><span><Database size={16} aria-hidden />בינה</span><strong>{counts.lateBinaOrders}</strong>הזמנות באיחור</div>
+          <div><span><Factory size={16} aria-hidden />רצפת הייצור</span><strong>{counts.late}</strong>עבודות באיחור</div>
           <p>אותה פק״ע יכולה להופיע בשני המקורות. אין לחבר את המספרים.</p>
         </div>
       ) : null}
       <h4>אפשר להוסיף לשאלה</h4>
-      {questions.map(question => (
+      {questions.map(({ text: question, icon: Icon }) => (
         <button key={question} type="button" disabled={added.includes(question)} onClick={() => {
           onAdd(question);
           setAdded(prev => [...prev, question]);
         }}>
+          <Icon size={18} aria-hidden />
           {question}
           {added.includes(question) ? <span>נוסף <Check size={16} aria-hidden /></span> : <Plus size={18} aria-hidden />}
         </button>

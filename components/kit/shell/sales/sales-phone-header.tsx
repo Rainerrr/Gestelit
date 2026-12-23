@@ -15,7 +15,7 @@ import { tokens } from "@/components/kit/tokens";
 
 /**
  * Phone header (52px, sticky, spec §2.1): start = page title (or "→ {parent}" back link on detail pages);
- * end = 🔍 · ✦ · 🔔 · avatar menu. No logo on phone.
+ * end = 🔍 · ✦ · 🔔 · avatar menu. The home view carries the original Gestelit logo.
  */
 export function PhoneHeader({ title, back }: { title: string; back?: { href: string; label: string } | null }) {
   const session = useSalesSession();
@@ -35,7 +35,7 @@ export function PhoneHeader({ title, back }: { title: string; back?: { href: str
         ) : (
           <div className="flex min-w-0 flex-col leading-tight">
             <span className="text-[12px] font-medium text-primary">מכירות</span>
-            <p className="truncate text-[17px] font-semibold" aria-hidden>{title}</p>
+            <p className="truncate text-[17px] font-semibold" aria-hidden>{pathname === "/sales/ai" ? <><span className="sales-title-full">{title}</span><span className="sales-title-short">שאלו</span></> : title}</p>
           </div>
         )}
       </div>

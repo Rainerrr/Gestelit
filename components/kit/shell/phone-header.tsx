@@ -9,7 +9,7 @@ import { AccountMenu, Avatar, type AccountLink } from "@/components/kit/shell/ac
 import { GlobalSearch } from "@/components/kit/shell/global-search";
 
 /**
- * Portal phone header (52px, sticky, admin spec §5.1): title (or "→ {parent}") · 🔍 · avatar. No logo, no
+ * Portal phone header (sticky): title (or "→ {parent}") · 🔍 · avatar. Branded on the home view, no
  * hamburger: navigation is the bottom tabs + "עוד".
  */
 export function PhoneHeader({ title, back, userName, accountLinks, workspace = "ניהול" }: {

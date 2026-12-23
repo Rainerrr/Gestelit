@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpLeft, Plus } from "lucide-react";
+import { ArrowUpLeft, CalendarDays, ChartSpline, CircleHelp, FileClock, MessagesSquare, PackageSearch, PhoneOutgoing, UsersRound } from "lucide-react";
 import { useId, useState } from "react";
 import { SegmentedSwitch } from "@/components/kit/chart/segmented-switch";
 
@@ -12,53 +12,43 @@ const topics = [
 
 type Topic = typeof topics[number]["value"];
 
-/** A ring-bound desktop card file. The index stays put as the printed leaf turns. */
-function CardFile({ topic }: { topic: Topic }) {
-  const dots = useId();
-  const index = topics.findIndex(item => item.value === topic);
+/** Registration marks and offset layers echo a four-colour print run. */
+function PrintLayers() {
+  const gradient = useId();
   return (
-    <svg className="directory-art" viewBox="0 0 240 200" aria-hidden>
+    <svg className="directory-layers" viewBox="0 0 180 140" aria-hidden fill="none">
       <defs>
-        <pattern id={dots} width="4" height="4" patternUnits="userSpaceOnUse">
-          <circle cx="2" cy="2" r="1.05" fill="currentColor" />
-        </pattern>
+        <linearGradient id={gradient} x1="0" y1="0" x2="1" y2="1">
+          <stop stopColor="#b995ff" /><stop offset=".53" stopColor="#844ac9" /><stop offset="1" stopColor="hsl(var(--primary-fill))" />
+        </linearGradient>
       </defs>
-      <path d="M6 167 157 139 235 157 87 191Z" fill={`url(#${dots})`} />
-      <g transform="matrix(.95 -.18 .22 .96 -8 28)" stroke="currentColor" strokeWidth="2.2" strokeLinejoin="round">
-        <path d="M28 88 62 151 205 171 187 85Z" fill="currentColor" />
-        <path d="M36 118 29 20H45L50 8H97L102 20H189V119Z" fill="var(--directory-red)" />
-        <path d="M36 118 23 32H90L95 20H141L147 32H184L190 118Z" fill="var(--directory-paper)" />
-        <path d="M37 121 16 45H129L134 33H173L179 45H183L194 121Z" fill="var(--directory-green)" />
-        <path d="M39 136 11 57H181L198 140Z" fill="var(--directory-paper)" />
-        <path d="M39 136 7 66H180L198 140Z" fill="currentColor" />
-        <path d="M42 139 6 71H178L199 142Z" fill="var(--directory-paper)" />
-        <path d="M20 165 39 127H203L210 165Z" fill="var(--directory-green)" />
-        <path d="M20 165 39 127H51L43 165Z" fill="currentColor" />
-        <g key={topic} className="directory-leaf">
-          <path d={`M33 139 12 78H${127-index*48}l3-12h37l8 12H180L202 139Z`} fill="var(--directory-paper)" />
-          <g stroke="none" transform="matrix(1 0 .33 1 23 83)">
-            <rect x="6" y="5" width="42" height="40" fill={`url(#${dots})`} />
-            <g fill={topic === "clients" ? "var(--directory-green)" : "var(--directory-red)"}>
-              {topic === "overview" ? <>
-                <circle cx="29" cy="16" r="11" />
-                <path d="M9 43a20 15 0 0 1 40 0Z" />
-              </> : topic === "clients" ? <>
-                <circle cx="19" cy="17" r="9" /><circle cx="39" cy="17" r="9" />
-                <path d="M6 43a13 14 0 0 1 26 0ZM26 43a13 14 0 0 1 26 0Z" />
-              </> : <path d="M8 43V27H19V43ZM24 43V18H35V43ZM40 43V6H51V43Z" />}
-            </g>
-            <path d="M57 9H150M57 26H150M78 36H150" stroke="currentColor" strokeWidth="3" />
-            <path d="M60 15H115" stroke="var(--directory-green)" strokeWidth="5" />
-          </g>
+      <g stroke="currentColor" strokeWidth="1.2" opacity=".56">
+        <path d="M20 37V23H34M146 116H160V102M18 96H36M27 87V105M141 30H159M150 21V39" />
+        <circle cx="27" cy="96" r="5" /><circle cx="150" cy="30" r="5" />
+      </g>
+      {["#edb137", "#e3539b", "#41b5eb", `url(#${gradient})`].map((fill, index) => (
+        <g key={fill} transform={`translate(90 ${92 - index * 15}) scale(1 .56) rotate(45)`}>
+          <rect className="directory-layer" x="-46" y="-46" width="92" height="92" rx="8"
+            fill={fill} fillOpacity={index === 3 ? 1 : .77} stroke="white" strokeOpacity=".7" strokeWidth="1.5"
+            style={{ animationDelay: index * 65 + "ms" }} />
         </g>
-        {[68, 158].map(x => <g key={x} transform={`translate(${x} 138)`}>
-          <circle cy="-5" r="5" fill="currentColor" />
-          <path d="M0-5C-11-22-18 15 1 14C9 14 11 7 9 2" fill="none" strokeWidth="5" />
-          <path d="M0-5C-11-22-18 15 1 14C9 14 11 7 9 2" fill="none" stroke="var(--directory-paper)" strokeWidth="1.5" />
-        </g>)}
+      ))}
+      <g className="directory-glint" fill="white">
+        <path d="M86 22C89 40 93 43 111 46 93 49 89 52 86 70 83 52 79 49 61 46 79 43 83 40 86 22Z" />
+        <path d="M106 25Q107 33 115 34Q107 35 106 43Q105 35 97 34Q105 33 106 25Z" />
       </g>
     </svg>
   );
+}
+
+function suggestionIcon(question: string) {
+  if (/שיחות ופגישות|השתנתה/.test(question)) return ChartSpline;
+  if (/דיברתי|לחזור/.test(question)) return PhoneOutgoing;
+  if (/עבוד/.test(question)) return PackageSearch;
+  if (/הצעות/.test(question)) return FileClock;
+  if (/פגישות|נפגשתי/.test(question)) return CalendarDays;
+  if (/דיווח/.test(question)) return UsersRound;
+  return MessagesSquare;
 }
 
 export function SalesIndex({ firstName, client, team, suggestions, onAsk, help }: {
@@ -85,25 +75,30 @@ export function SalesIndex({ firstName, client, team, suggestions, onAsk, help }
       <header>
         <div>
           <p>{firstName ? <>שלום <bdi>{firstName}</bdi></> : team ? "פעילות הצוות" : "מכירות"}</p>
-          <h2>{client ? <bdi>{client}</bdi> : team ? <>מה קורה<br />בצוות?</> : <>מה על<br />הפרק?</>}</h2>
+          <h2>{client ? <bdi>{client}</bdi> : team ? "מה קורה בצוות?" : "מה על הפרק היום?"}</h2>
         </div>
-        <CardFile topic={grouped ? topic : "overview"} />
+        <PrintLayers />
       </header>
       <div className="directory-questions">
-        {grouped && <SegmentedSwitch ariaLabel="נושא השאלות" className="directory-tabs" value={topic} onChange={setTopic} options={[...topics]} />}
-        <ol key={topic}>
-          {questions.slice(0, 3).map((text, index) => (
-            <li key={text}>
-              <button type="button" onClick={() => onAsk(text)}>
-                <span aria-hidden>0{index + 1}</span>
-                <bdi>{text}</bdi>
-                <ArrowUpLeft size={21} aria-hidden />
-              </button>
-            </li>
-          ))}
-        </ol>
+        <div className="directory-suggestions">
+          {grouped && <SegmentedSwitch ariaLabel="נושא השאלות" className="directory-tabs" value={topic} onChange={setTopic} options={[...topics]} />}
+          <ol key={topic}>
+            {questions.slice(0, 3).map(text => {
+              const Icon = suggestionIcon(text);
+              return (
+                <li key={text}>
+                  <button type="button" onClick={() => onAsk(text)}>
+                    <span aria-hidden><Icon size={19} strokeWidth={1.8} /></span>
+                    <bdi>{text}</bdi>
+                    <ArrowUpLeft size={17} aria-hidden />
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
         {help && <details>
-          <summary><Plus aria-hidden size={16} />מה אפשר לשאול כאן?</summary>
+          <summary><CircleHelp aria-hidden size={16} />מה אפשר לשאול כאן?</summary>
           <p>אפשר לבדוק מתי דיברתם עם לקוח, לאתר הצעות פתוחות ולהשוות בין חודשים. בחרו טבלה או גרף לפני השליחה כדי לבקש תצוגה מתאימה.</p>
         </details>}
       </div>

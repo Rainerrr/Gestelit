@@ -11,7 +11,8 @@ import { useRouter } from "next/navigation";
 import { Search, X } from "lucide-react";
 import { useSessionClaimListener } from "@/hooks/useSessionBroadcast";
 import { getOrCreateInstanceId } from "@/lib/utils/instance-id";
-import { PageHeader } from "@/components/layout/page-header";
+import { GestelitLogo } from "@/components/brand/gestelit-logo";
+import { ThemeToggle } from "@/components/theme/theme-toggle";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -27,7 +28,7 @@ import { persistSessionState, clearPersistedSessionState } from "@/lib/utils/ses
 import type { SessionAbandonReason } from "@/lib/types";
 import type { StationWithOccupancy } from "@/lib/data/stations";
 import { BackButton } from "@/components/navigation/back-button";
-import { StationTypeGroup } from "@/components/worker/station-selection/station-type-group";
+import { StationGroup } from "./station-group";
 import type { StationTileData } from "@/components/worker/station-selection/station-tile";
 import { cn } from "@/lib/utils";
 import {
@@ -85,7 +86,7 @@ function groupStationsByType(
 
 export default function StationPage() {
   const router = useRouter();
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const {
     worker,
     station,
@@ -432,19 +433,48 @@ export default function StationPage() {
   // ===== Render =====
   return (
     <>
-      <BackButton href="/login" />
-      <PageHeader
-        eyebrow={worker.full_name}
-        title={t("station.title")}
-        subtitle={t("station.subtitle")}
-        actions={
-          job ? (
-            <Badge variant="secondary" className="border-border bg-secondary text-foreground/80">
-              {`${t("common.job")}: ${job.job_number}`}
-            </Badge>
-          ) : null
-        }
-      />
+      {/* Leave room for the worker layout's fixed language switch. */}
+      <header className="sticky top-0 z-20 flex min-h-12 items-center gap-1 bg-background ps-28 shadow-[0_-2rem_0_0_hsl(var(--background))] sm:gap-3 min-[1300px]:ps-0">
+        <GestelitLogo size="sm" />
+        <span dir="ltr" className="hidden text-lg font-semibold tracking-tight min-[390px]:inline sm:text-xl">Gestelit</span>
+        <div className="ms-auto flex items-center [&>button]:mb-0 [&>button]:h-11 [&>button]:min-w-11 [&>button]:px-2">
+          <ThemeToggle />
+          <BackButton href="/login" />
+        </div>
+      </header>
+      <div className="flex flex-col gap-4 border-t border-border pt-4 sm:flex-row sm:items-center sm:justify-between sm:pt-6">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <h1 className="text-2xl font-semibold sm:text-3xl">{t("station.title")}</h1>
+          <bdi className="text-base font-medium text-primary [overflow-wrap:anywhere]">{worker.full_name}</bdi>
+          {job && <Badge variant="secondary">{t("common.job")}: {job.job_number}</Badge>}
+          <p className="w-full text-sm text-muted-foreground sm:text-base">{t("station.subtitle")}</p>
+        </div>
+        {!isLoading && !loadError && hasAnyStations && hasAnyJobItems && (
+          <div className="relative sm:w-2/5 sm:shrink-0">
+            <Search className="absolute right-3 top-1/2 -translate-y-1/2 h-5 w-5 text-muted-foreground pointer-events-none" />
+            <Input
+              type="text"
+              disabled={isRecoveryBlocking || isNavigating}
+              aria-label={t("station.searchPlaceholder")}
+              placeholder={t("station.searchPlaceholder")}
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="h-12 rounded-lg border-rule-strong px-11 text-base md:h-12 lg:text-base"
+            />
+            {searchQuery && (
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={language === "he" ? "ניקוי החיפוש" : "Очистить поиск"}
+                onClick={() => setSearchQuery("")}
+                className="absolute left-1 top-1/2 -translate-y-1/2 h-11 w-11 text-muted-foreground hover:text-foreground"
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
 
       {/* Recovery Banner */}
       {pendingRecovery ? (
@@ -478,17 +508,17 @@ export default function StationPage() {
             {[1, 2].map((i) => (
               <div
                 key={i}
-                className="h-48 rounded-2xl border border-dashed border-border bg-muted/30 animate-pulse"
+                className="h-48 rounded-lg border border-border bg-card motion-safe:animate-pulse"
               />
             ))}
           </div>
         ) : loadError ? (
           // Error state
-          <div className="rounded-2xl border-2 border-red-500/30 bg-red-500/10 p-8 text-center">
-            <p className="text-lg font-semibold text-red-400">{t("station.error.load")}</p>
+          <div className="rounded-lg border border-late/30 bg-late-tint p-8 text-center">
+            <p className="text-lg font-semibold text-late">{t("station.error.load")}</p>
             <Button
               variant="outline"
-              className="mt-4"
+              className="mt-4 h-12"
               onClick={() => window.location.reload()}
             >
               {t("station.tryAgain")}
@@ -496,76 +526,47 @@ export default function StationPage() {
           </div>
         ) : !hasAnyStations ? (
           // No stations assigned
-          <div className="rounded-2xl border-2 border-amber-500/30 bg-amber-500/10 p-8 text-center">
-            <p className="text-lg font-semibold text-amber-400">
+          <div className="rounded-lg border border-due/30 bg-due-tint p-8 text-center">
+            <p className="text-lg font-semibold text-due">
               {t("station.noAssignedStations")}
             </p>
-            <p className="mt-2 text-sm text-amber-400/70">
+            <p className="mt-2 text-sm text-due">
               {t("station.contactAdmin")}
             </p>
           </div>
         ) : !hasAnyJobItems ? (
           // No job items available
-          <div className="rounded-2xl border-2 border-border bg-muted/30 p-8 text-center">
+          <div className="rounded-lg border border-border bg-card p-8 text-center">
             <p className="text-lg font-semibold text-muted-foreground">
               {t("station.noJobsAvailable")}
             </p>
-            <p className="mt-2 text-sm text-muted-foreground/70">
+            <p className="mt-2 text-sm text-muted-foreground">
               {t("station.allStationsEmpty")}
             </p>
           </div>
         ) : (
           // Station groups with search
           <div className="space-y-4">
-            {/* Search Bar */}
-            <div className="relative max-w-md">
-              <Search className="absolute right-3 top-1/2 -translate-y-1/2 h-5 w-5 text-muted-foreground pointer-events-none" />
-              <Input
-                type="text"
-                placeholder={t("station.searchPlaceholder")}
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className={cn(
-                  "pr-11 h-12 text-base",
-                  "bg-card/50 border-input",
-                  "placeholder:text-muted-foreground",
-                  "focus:border-cyan-500 focus:ring-cyan-500/20"
-                )}
-              />
-              {searchQuery && (
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => setSearchQuery("")}
-                  className="absolute left-2 top-1/2 -translate-y-1/2 h-8 w-8 text-muted-foreground hover:text-foreground"
-                >
-                  <X className="h-4 w-4" />
-                </Button>
-              )}
-            </div>
-
             {/* No search results */}
             {!hasSearchResults && searchQuery && (
-              <div className="rounded-2xl border-2 border-border bg-muted/30 p-8 text-center">
+              <div className="rounded-lg border border-border bg-card p-8 text-center">
                 <p className="text-lg font-semibold text-muted-foreground">
                   {t("station.noStationsFound")}
                 </p>
-                <p className="mt-2 text-sm text-muted-foreground/70">
+                <p className="mt-2 text-sm text-muted-foreground">
                   {t("station.tryDifferentSearch")}
                 </p>
               </div>
             )}
 
             {/* Station groups */}
-            {Array.from(stationGroups.entries()).map(([stationType, stationTiles], groupIndex) => (
-              <StationTypeGroup
+            {Array.from(stationGroups.entries()).map(([stationType, stationTiles]) => (
+              <StationGroup
                 key={stationType}
                 stationType={stationType}
                 stations={stationTiles}
                 selectedStationId={selectedStationId}
                 onStationSelect={handleStationSelect}
-                baseAnimationDelay={groupIndex * 100}
-                defaultExpanded={true}
               />
             ))}
           </div>
@@ -574,7 +575,7 @@ export default function StationPage() {
         {/* Navigation error display */}
         {navigationError && (
           <div className="mt-4 rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-center">
-            <p className="text-sm font-medium text-red-400">{navigationError}</p>
+            <p className="text-sm font-medium text-late">{navigationError}</p>
           </div>
         )}
       </div>

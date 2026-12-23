@@ -43,7 +43,8 @@ it("checks current profile access and identity before offering a call, and reset
   const profile = vi.mocked(getClientProfile);
   type Profile = Awaited<ReturnType<typeof getClientProfile>>;
   const response = (access: "full" | "limited", ref: string) => ({
-    access, client: { client_ref: ref, phone: "+1 202 555 0100" }
+    access, client: { client_ref: ref, phone: "+1 202 555 0100" },
+    activities: { rows: [{ clientRef: ref, contactPerson: "אורי", callbackDate: "2026-12-28", nextStep: "לבדוק אישור הגהה" }] },
   }) as Profile;
   profile.mockResolvedValueOnce(response("limited", "bina:32"))
     .mockResolvedValueOnce(response("full", "bina:32"))
@@ -53,14 +54,19 @@ it("checks current profile access and identity before offering a call, and reset
   const reveal = () => fireEvent.click(screen.getByRole("button", { name: /הצגת טלפון/ }));
   reveal();
   await screen.findByText("אין מספר זמין");
+  expect(screen.queryByText("אורי")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "בחירת הכריכה" }));
   reveal();
   await screen.findByText("אין מספר זמין");
+  expect(screen.queryByText("אורי")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "בחירת דפוס" }));
   reveal();
   expect((await screen.findByRole("link", { name: /התקשרות אל דפוס/ })).getAttribute("href")).toBe("tel:+12025550100");
+  expect(screen.getByText("אורי")).toBeTruthy();
+  expect(screen.getByText("לבדוק אישור הגהה")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "בחירת הכריכה" }));
   expect(screen.queryByRole("link", { name: /התקשרות אל/ })).toBeNull();
+  expect(screen.queryByText("אורי")).toBeNull();
 });
 
 it("uses the actual sales_activity export columns and carries the selected identity into follow-ups", () => {

@@ -1,36 +1,36 @@
 .ask-welcome { max-width:620px;margin-inline:auto }
-.ask-welcome .ask-fan {width:92px;margin:10px auto 2px;filter:drop-shadow(0 6px 10px #4e1d9415)}
-.ask-symbol {display:grid;place-items:center;width:36px;height:36px;border-radius:11px;background:hsl(var(--primary-tint));color:hsl(var(--primary))}
+.ask-emblem {
+  display:grid;place-items:center;isolation:isolate;
+  width:64px;height:72px;margin:16px auto 12px;color:white;
+}
+.ask-emblem::before,.ask-emblem svg {grid-area:1/1;transform:translateY(-7px)}
+.ask-emblem::before {
+  content:"";z-index:-1;width:78%;aspect-ratio:1;border-radius:11px;
+  transform:translateY(-7px) scaleY(.67) rotate(45deg);
+  background:linear-gradient(130deg,#aa76e8,hsl(var(--primary-fill)) 85%);
+  box-shadow:9px 9px 0 -1px #a885ec,18px 18px 0 -2px hsl(var(--primary)/.17),
+             21px 21px 22px -7px hsl(var(--primary)/.22),inset 0 0 0 1px #ffffff4d;
+}
+.ask-symbol {flex:none;display:grid;place-items:center;width:36px;height:36px;border-radius:11px;background:hsl(var(--primary-tint));color:hsl(var(--primary))}
 .ask-symbol[data-symbol=team],.ask-symbol[data-symbol=trend]{background:hsl(var(--ok-tint));color:hsl(var(--ok))}
 .ask-symbol[data-symbol=lateJobs],.ask-symbol[data-symbol=quote]{background:hsl(var(--due-tint));color:hsl(var(--due))}
 [data-assistant-panel] [role=tab]:focus-visible,[data-assistant-panel] button:focus-visible {outline:2px solid hsl(var(--primary));outline-offset:1px}
 [data-assistant-panel] [role=log] {scroll-padding-block:12px}
 [data-assistant-panel] [role=log] > article {scroll-margin-top:4px}
 [data-assistant-panel] [role=log] [data-chart-type] {background:hsl(var(--card))}
-[data-assistant-panel=sheet] form:has(textarea:placeholder-shown:not(:focus)) > div:first-child {display:flex;align-items:center;flex-wrap:wrap}
-[data-assistant-panel=sheet] form textarea:placeholder-shown:not(:focus) {flex:1;min-width:75px;height:44px!important}
-[data-assistant-panel=sheet] form:has(textarea:placeholder-shown:not(:focus)) > div:first-child>div {margin:0;flex:0 1 auto}
-[data-assistant-panel=sheet] form:has(textarea:placeholder-shown:not(:focus)) button[aria-pressed=false] span {display:none}
 @media (max-height:720px) {
-  .ask-welcome .ask-fan {width:58px;margin:0 auto}
+  .ask-emblem {width:50px;height:58px;margin:4px auto 10px}
+  .ask-emblem svg {width:21px}
   .ask-welcome h3 {font-size:20px}
   .ask-welcome li button {padding-block:6px;min-height:50px}
 }
 @media (prefers-reduced-motion:no-preference) {
-  .ask-fan g {transform-origin:48px 53px;animation:print-fan .67s cubic-bezier(.24,.75,.31,1.16) both}
   .press-grow {animation:print-grow .5s cubic-bezier(.2,.74,.28,1) both}
-  [data-assistant-panel][data-expanded=true] {animation:press-open .32s cubic-bezier(.2,.74,.28,1) both; transform-origin:left center}
   [data-assistant-panel=sheet] {animation:press-rise .36s cubic-bezier(.18,.84,.24,1) both}
-  button:active .press-mark {transform:scale(.92)}
-  .press-mark path {transition:transform .26s ease}
-  button:hover .press-mark path:first-child,button:focus-visible .press-mark path:first-child{transform:translateY(2px)}
-  button:hover .press-mark path:last-child,button:focus-visible .press-mark path:last-child{transform:translateY(-2px)}
   .ask-welcome li button {transition:transform .2s,background-color .2s}
   .ask-welcome li button:active {transform:scale(.98)}
 }
-@keyframes print-fan {from{transform:rotate(0deg) scale(.76);opacity:0}}
 @keyframes print-grow {from{transform:scaleX(0)}}
-@keyframes press-open {from{opacity:.6;clip-path:inset(0 60% 0 0 round 20px)}to{clip-path:inset(0 0 0 0 round 0)}}
 @keyframes press-rise {from{transform:translateY(100%)}to{transform:none}}
 @keyframes press-answer {from{opacity:0;transform:translateY(7px)}}
 
@@ -38,17 +38,9 @@
 .press-download[data-export-card]>svg{width:24px;height:24px}
 .press-download[data-export-card]>a:not([aria-busy=true]){background:hsl(var(--sunken));color:hsl(var(--foreground));min-height:40px}
 @media (max-width: 639px) {
-  [data-assistant-panel=sheet] [role=log] {padding-inline:18px}
   .ask-welcome {padding-inline:3px}
   .ask-welcome li button {padding-inline:13px}
   [data-assistant-panel] [role=log] article>div>p:first-child {text-wrap:balance}
-  [data-assistant-panel=sheet] form:has(textarea:placeholder-shown:not(:focus))>div>div>[role=group] {display:none}
-}
-@media(min-width:370px) and (max-width:639px) {
-  form:has(textarea:not(:placeholder-shown)) [aria-label="צורת התשובה"] button span,
-  form:has(textarea:focus) [aria-label="צורת התשובה"] button span,
-  form:has(textarea[aria-label="הקלידו שאלה…"]) [aria-label="צורת התשובה"] button span {display:inline}
-  form [aria-label="צורת התשובה"] button {padding-inline:4px}
 }
 
 .press-chart-export[data-export-card]{max-width:44%;gap:0}
@@ -66,7 +58,6 @@
 .ask-topics[role=radiogroup]{display:flex;padding:4px;border-radius:15px;background:hsl(var(--foreground)/.055)}
 .ask-topics [role=radio]{height:38px;flex:1;justify-content:center;border-radius:11px;font-size:14px}
 .ask-topics [aria-checked=true]{color:hsl(var(--primary));font-weight:650}
-.ask-welcome:has(.ask-topics) .ask-fan{width:112px;margin-block:22px 4px}
 .ask-welcome:has(.ask-topics) li button{min-height:66px}
 .press-more{display:none}
 @media(max-width:639px){
@@ -77,7 +68,6 @@
   .press-followups:has(>button:nth-child(3)) button span[aria-hidden]{display:none}
   .press-more{display:block;font-size:14px;min-width:44px;border-radius:12px;color:hsl(var(--primary));background:hsl(var(--primary-tint))}
 }
-[data-assistant-panel=sheet] [role=log] {padding-bottom:24px}
 .call-list{padding:0 12px 12px;background:hsl(var(--card));border-radius:20px;border:1px solid hsl(var(--border));box-shadow:0 4px 16px -12px #33185340}
 .call-list>header,.call-row,.call-row button,.call-report,.call-list header button{display:flex;align-items:center;gap:9px}
 .call-list>header{justify-content:space-between;min-height:52px;padding-inline:4px;font-size:15px}
@@ -86,9 +76,9 @@
 .call-row button{flex:1;min-width:0;text-align:start;padding-block:6px}
 .call-row a{display:grid;place-items:center;min-width:44px;min-height:44px;color:hsl(var(--primary))}
 .call-row strong{font-size:16px;font-weight:600}
-.call-fields{display:flex;flex-wrap:wrap;column-gap:5px;font-size:13px;color:hsl(var(--ink-2))}
+.call-fields{display:flex;flex-wrap:wrap;column-gap:5px;font-size:13px;color:hsl(var(--muted-foreground))}
 .call-fields span+span:before{content:"· ";margin-inline-end:1px}
-.call-initial{width:37px;height:37px;display:grid;place-items:center;border-radius:13px;background:hsl(var(--sunken));color:hsl(var(--ink-2));font-weight:550;flex:none}
+.call-initial{width:37px;height:37px;display:grid;place-items:center;border-radius:13px;background:hsl(var(--sunken));color:hsl(var(--muted-foreground));font-weight:550;flex:none}
 .call-row[data-selected=true]{background:hsl(var(--primary-tint));border-color:hsl(var(--primary)/.38)}
 .call-row[data-selected=true] .call-initial{background:hsl(var(--primary-fill));color:hsl(var(--primary-fill-foreground))}
 .call-report{margin-top:10px;min-height:48px;border-radius:13px;padding:6px 12px;justify-content:center;background:hsl(var(--primary-fill));color:hsl(var(--primary-fill-foreground));font-size:15px;font-weight:550}
@@ -115,7 +105,6 @@
 }
 @keyframes sales-question{from{opacity:.72;transform:translateY(3px)}}
 @media(max-width:639px) and (max-height:860px) {
- .ask-welcome:has(.ask-topics) .ask-fan{width:88px;margin:8px auto 0}
  .ask-welcome:has(.ask-topics) li button{min-height:60px}
 }
 @media(prefers-reduced-motion:no-preference){

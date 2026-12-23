@@ -42,6 +42,19 @@ describe("Operations brief and assistant drill-down", () => {
     fireEvent.click(screen.getByRole("button", { name: /המלצה לתעדוף/ }));
     expect(open).toHaveBeenCalledWith({ prefill: expect.stringContaining("בין הזמנות בבינה לעבודות") });
   });
+  it("carries the selected stage into the draft and picker without a request", () => {
+    const orders = { ...data.orders, stages: [
+      ...data.orders.stages, { label: "כריכה", code: "9", late: 4, dueWeek: 2, open: 9, quantity: 40 },
+    ] };
+    render(<DashboardBrief data={{ ...data, orders }} selected="production" setSelected={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "כריכה · 4 באיחור" }));
+    expect(screen.getByText(/ועוד 2 לאספקה תוך 7 ימים/)).toBeTruthy();
+    fireEvent.click(screen.getByText("המלצה לתעדוף"));
+    expect(open).toHaveBeenCalledWith({ prefill: expect.stringContaining("התמקד בשלב כריכה") });
+    fireEvent.click(screen.getByRole("button", { name: "איחורים לפי שלב" }));
+    expect(screen.getByRole("button", { name: "בחירת כריכה לפירוט" }).getAttribute("aria-pressed")).toBe("true");
+    expect(ask).not.toHaveBeenCalled();
+  });
   it("keeps floor counts out of the BINA summary and does not invent a denominator", () => {
     const { rerender } = render(<DashboardBrief selected="production" setSelected={vi.fn()} data={data} />);
     expect(screen.getByText(/מתוך/).textContent).toContain("מתוך 60 פתוחות");
@@ -55,7 +68,14 @@ describe("Operations brief and assistant drill-down", () => {
   it("keeps the previous snapshot readable without assistant actions", () => {
     render(<DashboardBrief selected="production" setSelected={vi.fn()} data={data} stale />);
     expect(screen.getByRole("heading").textContent).toContain("17 הזמנות באיחור");
-    expect(screen.queryByRole("button")).toBeNull();
+    const chart = screen.getByRole("button", { name: "גרף שלבים" });
+    expect(screen.getAllByRole("button")).toEqual([chart]);
+    expect(chart.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(chart);
+    expect(chart.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getAllByRole("button")).toEqual([chart]);
+    expect(open).not.toHaveBeenCalled();
+    expect(ask).not.toHaveBeenCalled();
     expect(screen.getByRole("link").getAttribute("href")).toBe("#production");
   });
   it("offers no delay query when there are no orders", () => {

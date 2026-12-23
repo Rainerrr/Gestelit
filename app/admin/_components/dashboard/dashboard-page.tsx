@@ -2,9 +2,9 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
+import { LockKeyhole, CloudOff, LoaderCircle, ChevronLeft } from "lucide-react";
 import { DashboardBrief, type Topic } from "./dashboard-brief";
 import { PressIcon, PressMark } from "@/components/kit/press-icons";
-import { ChevronLeft } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useAssistantDock } from "@/components/ai/assistant-dock";
 import { AppPage } from "@/components/kit/page/app-page";
@@ -167,6 +167,8 @@ export function DashboardPage() {
   );
 
   const [topic, setTopic] = useState<Topic>("production");
+  const [stage, setStage] = useState("");
+  const chosenStage = topic === "production" && stage && data?.orders.stages.some(row => row.label === stage && row.late > 0) ? stage : "";
   const [trend, setTrend] = useState<Trend>("revenue");
   const metric = trends[trend];
   const trendHref = trend === "orders" ? links.orders : links[trend](range);
@@ -226,6 +228,7 @@ export function DashboardPage() {
           screen: "today",
           filters: {
             "נושא": topic === "production" ? "הזמנות בבינה" : topic === "revenue" ? "הכנסות" : "גבייה",
+            ...(chosenStage && !previousSnapshot ? { "שלב ייצור": chosenStage } : {}),
             "תקופת הדוח": `${date(range.from)}–${date(range.to)}`,
             "מדד בתרשים": metric.title,
           },
@@ -252,7 +255,7 @@ export function DashboardPage() {
         </p>
       ) : null}
       <div className="daily-operations">
-        {data ? <DashboardBrief data={data} selected={topic} setSelected={setTopic} stale={previousSnapshot} /> :
+        {data ? <DashboardBrief data={data} selected={topic} setSelected={setTopic} stale={previousSnapshot} activeStage={chosenStage} onStageChange={setStage} /> :
           <div className="press-pending" role="status">
             <ProofSheet state="pending" />
             <span>בטעינה · הזמנות, הכנסות וגבייה</span>
@@ -598,7 +601,7 @@ function AttentionCard({ items, loading, data, stale }: { items: AttentionItem[]
     >
       <ul id="urgent-items" className="divide-y divide-border" data-expanded={expanded}>
         {items.map((item) => (
-          <li key={item.key}>
+          <li key={item.key} data-task={item.key} data-tone={item.tone}>
             <button type="button" aria-expanded={selected === item.key} aria-controls={"urgent-" + item.key}
               className={cn("flex min-h-14 w-full items-center gap-3 rounded-xl px-2 py-2 text-start hover:bg-sunken", tokens.focusRing)}
               onClick={() => select(selected === item.key ? null : item.key)}>
@@ -608,12 +611,12 @@ function AttentionCard({ items, loading, data, stale }: { items: AttentionItem[]
                 {item.key === "lateJobs" && data ? (
                   <small className="block font-normal text-muted-foreground">
                     {data.attention.openJobs >= item.count ? <>מתוך {int(data.attention.openJobs)} פתוחות</> : "סך הפתוחות לא זמין"}
-                    {data.orders.late > 0 ? " · תיתכן חפיפה עם בינה" : null}
+                    {data.orders.late > 0 ? " · ייתכן שכבר נספרו בהזמנות בינה" : null}
                   </small>
                 ) : null}
                 {item.detail ? <bdi className="num block text-right text-sm font-normal text-muted-foreground">{item.detail}</bdi> : null}
               </span>
-              <PressIcon name={item.key} className="size-5 shrink-0 text-ink-2" />
+              <span className="task-symbol"><PressIcon name={item.key} className="size-5" /></span>
               <ChevronLeft aria-hidden className={cn("size-4 shrink-0 text-ink-3 motion-safe:transition-transform",selected === item.key ? "rotate-90" : "-rotate-90")} />
             </button>
             <div id={"urgent-" + item.key} className="urgent-options" hidden={selected !== item.key}>
@@ -645,27 +648,9 @@ function AttentionCard({ items, loading, data, stale }: { items: AttentionItem[]
   );
 }
 
-/** Registration marks stay fixed while the plates align. The sheet never suggests a measured value. */
 function ProofSheet({ state }: { state: "locked" | "offline" | "pending" }) {
-  return (
-    <svg aria-hidden="true" width="158" viewBox="0 0 158 116" fill="none" stroke="currentColor" strokeWidth="1.6">
-      <path d="M12 20V10H22 M136 10H146V20 M12 96V106H22 M136 106H146V96" opacity=".55" />
-      <g transform="translate(79 57) rotate(-12)">
-        <rect className="proof-plate" x="-37" y="-31" width="63" height="78" fill="#009f92" />
-        <rect className="proof-plate" x="-26" y="-45" width="63" height="78" fill="#e85d33" />
-        <path d="M-31 -39H31V39H-31Z" fill="#faf6e9" />
-        <g stroke="#18352f" strokeWidth="2.4">
-          {state === "locked" ? <>
-            <path d="M-10 -4V-10A10 10 0 0 1 10 -10V-4"/><rect x="-15" y="-4" width="30" height="23" fill="#ffbc42"/>
-            <path d="M0 4V12" strokeWidth="4"/>
-          </> : state === "offline" ? <>
-            <path d="M-20 -17H16 M-20 -9H6 M-20 -1H-6 M-20 18H14"/>
-            <path d="M3 -1L16 12M16 -1L3 12" stroke="#bd391b" strokeWidth="4"/>
-          </> : <>
-            <circle r="13"/><path d="M-22 0H22M0 -22V22"/>
-          </>}
-        </g>
-      </g>
-    </svg>
-  );
+  const Icon = state === "locked" ? LockKeyhole : state === "offline" ? CloudOff : LoaderCircle;
+  return <span className="grid size-14 place-items-center rounded-2xl bg-primary-tint text-primary" aria-hidden>
+    <Icon size={28} className={state === "pending" ? "motion-safe:animate-spin" : ""} />
+  </span>;
 }

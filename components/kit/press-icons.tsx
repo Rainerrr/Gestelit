@@ -1,12 +1,11 @@
 import { cn } from "@/lib/utils";
 
-/** The three leaves reference the colour separations of a print job. */
+/** Assistant actions share the same paired spark on mobile and desktop. */
 export function PressMark({ className }: { className?: string }) {
   return (
     <svg aria-hidden viewBox="0 0 32 32" className={cn("press-mark size-6", className)} fill="currentColor">
-      <path opacity=".53" d="M2 16C2 8 8 3 16 3v6c-5 0-8 3-8 8v10H2z" />
-      <path opacity=".78" d="M10 18c0-8 6-13 14-13v6c-5 0-8 3-8 8v10h-6z" />
-      <path d="M18 21c0-6 5-10 12-10v6c-4 0-6 2-6 5v5h-6z" />
+      <path d="M14 3c1 0 1.35.75 1.55 1.6C17.05 12 19 14 26.4 15.45a1.57 1.57 0 0 1 0 3.1C19 20 17 22 15.55 29.4a1.57 1.57 0 0 1-3.1 0C11 22 9 20 1.6 18.55a1.57 1.57 0 0 1 0-3.1C9 14 11 12 12.45 4.6 12.65 3.75 13 3 14 3Z" />
+      <path d="M26 0q.75 0 1.1 1.55Q27.8 5 31 5.2q2 .8 0 1.6Q27.8 7 27 10.5q-1 3-2 0Q24.2 7 21 6.8q-2-.8 0-1.6Q24.2 5 25 1.55 25.25 0 26 0Z" opacity=".78"/>
     </svg>
   );
 }

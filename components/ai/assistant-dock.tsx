@@ -20,7 +20,7 @@ import {
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { ArrowRight, ChevronDown, FileDown, Maximize2, Minimize2, Plus, X } from "lucide-react";
+import { ArrowRight, ChartColumn, ChevronDown, ClipboardList, FileDown, Layers3, Maximize2, MessageSquare, Minimize2, Plus, ShoppingCart, Table2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { usePortal } from "@/contexts/PortalContext";
 import { activeNavKey, titleForPath } from "@/lib/nav/app-nav";
@@ -895,7 +895,9 @@ export function AssistantDock({ variant }: { variant: "docked" | "sheet" }) {
     const note = chart ? chart.type === "bar_list" ? chart.points.length + " קטגוריות" : "תרשים" : table
       ? table.totalRows === 1 ? "שורה אחת" : table.totalRows.toLocaleString("he-IL") + " שורות"
       : "תשובה";
-    return [{ index, title, note }];
+    const icon = chart ? ChartColumn : !table ? MessageSquare
+      : singleOrderReadiness(table) ? Layers3 : singleOpenRequest(table) ? ShoppingCart : Table2;
+    return [{ index, title, note, icon }];
   }) : [];
   const activeStep = historySteps.find(step => step.index === readingIndex) ?? historySteps.at(-1);
   const lastResult = state.tab === "chat" && activeStep ? state.conversation.messages[activeStep.index]?.answer : undefined;
@@ -919,9 +921,9 @@ export function AssistantDock({ variant }: { variant: "docked" | "sheet" }) {
   const answerPath = historySteps.length > 0 ? (
         <nav aria-label="תחנות בשיחה" className="index-path">
           <h3 className="font-medium text-muted-foreground">בשיחה הזו</h3>
-          {historySteps.map(({ title, index, note }, i) => (
+          {historySteps.map(({ title, index, note, icon: Icon }, i) => (
             <button type="button" key={index} aria-current={index === activeStep?.index ? "step" : undefined} onClick={() => visitAnswer(index)}>
-              <bdi>{String(i + 1).padStart(2, "0")}</bdi>
+              <span className="step-icon" aria-hidden><Icon size={16} /></span>
               <span>{title}<small>{i === historySteps.length - 1 ? "תשובה אחרונה · " : ""}{note}</small></span>
             </button>
           ))}
@@ -936,7 +938,7 @@ export function AssistantDock({ variant }: { variant: "docked" | "sheet" }) {
       </div>
       {order ? (
         <div className="index-job">
-          <h3>פק״ע <bdi>{order.id}</bdi></h3>
+          <h3><ClipboardList size={19} aria-hidden />פק״ע <bdi>{order.id}</bdi></h3>
           {earlierInventory ? <>
             <p>לפי בדיקת החומרים בשיחה</p>
             <dl>

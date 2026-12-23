@@ -1,7 +1,6 @@
 "use client";
 
 import { PressMark } from "@/components/kit/press-icons";
-
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -75,14 +74,14 @@ export function AssistantLauncher({ open, onOpen, suggestion, onSuggestion, onDi
         aria-keyshortcuts="Control+J Meta+J"
         title={`שאלו את הנתונים (${shortcut})`}
         className={cn(
-          "relative inline-flex h-12 items-center gap-2 rounded-sm bg-foreground pe-4 ps-4 text-[15px] font-medium text-background shadow-float transition-[transform,box-shadow] duration-200 ease-out hover:-translate-y-0.5 active:translate-y-0 motion-reduce:transition-none motion-reduce:hover:translate-y-0 animate-in fade-in-0 zoom-in-95 duration-200",
+          "relative inline-flex h-12 items-center gap-2 rounded-full bg-primary-fill pe-5 ps-5 text-[15px] font-medium text-primary-fill-foreground shadow-float transition-[transform,box-shadow] duration-200 ease-out hover:-translate-y-0.5 active:translate-y-0 motion-reduce:transition-none motion-reduce:hover:translate-y-0 animate-in fade-in-0 zoom-in-95 duration-200",
           tokens.focusRing,
         )}
       >
-        <PressMark aria-hidden className="h-[18px] w-[18px]" />
+        <PressMark className="h-[18px] w-[18px]" />
         <span>שאלו</span>
         {text ? (
-          <span aria-hidden className="absolute -end-0.5 -top-0.5 flex h-3.5 w-3.5">
+          <span aria-hidden className="absolute end-0.5 top-0.5 flex h-3.5 w-3.5">
             {pulse ? <span className="absolute inline-flex h-full w-full rounded-full bg-primary/50 motion-safe:animate-ping" /> : null}
             <span className="relative inline-flex h-3.5 w-3.5 rounded-full border-2 border-background bg-due" data-suggestion-dot />
           </span>
