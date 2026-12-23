@@ -59,6 +59,29 @@ afterEach(() => {
 });
 
 describe("✦ dock", () => {
+  it("preserves a draft across expanded screen context and applies the chosen format only once", async () => {
+    nav.search = "ask=1";
+    const fetchMock = vi.fn(async () => json({ answer: "לפי ספק", sessionId: "s1" }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<Harness><Publish /></Harness>);
+    const input = await screen.findByLabelText("הודעה לעוזר");
+    fireEvent.change(input, { target: { value: "מה קנינו?" } });
+    fireEvent.click(screen.getByRole("button", { name: "טבלה" }));
+    fireEvent.click(screen.getByLabelText("הרחבת השיחה"));
+    expect(screen.getByLabelText("הקשר השיחה").textContent).toContain("למינציה");
+    expect(document.body.style.overflow).toBe("hidden");
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.queryByLabelText("הקשר השיחה")).toBeNull();
+    expect(screen.getByDisplayValue("מה קנינו?")).toBe(input);
+    expect(fetchMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByLabelText("שליחת הודעה"));
+    await waitFor(() => expect(screen.getByRole("log").textContent).toContain("לפי ספק"));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(init.body)).message).toBe("מה קנינו?\nהציגו את התוצאה בטבלה.");
+    expect(screen.getByRole("button", { name: "טבלה" }).getAttribute("aria-pressed")).toBe("false");
+  });
+
   it("opens from ?ask=1&askq= and sends the question once (the page's own ?q= is never sent)", async () => {
     nav.search = "ask=1&q=" + encodeURIComponent("למינציה") + "&askq=" + encodeURIComponent("מה באיחור?");
     const fetchMock = vi.fn(async () => json({ answer: "3 עבודות באיחור", sessionId: "s1" }));

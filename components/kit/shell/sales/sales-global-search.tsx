@@ -270,7 +270,7 @@ function SearchField({ className }: { className?: string }) {
         onFocus={() => setOpen(true)}
         onBlur={() => setTimeout(() => setOpen(false), 150)}
         onKeyDown={(event) => keyHandler(model.options, activeIndex, setActiveIndex, select, close)(event)}
-        className={cn("h-10 w-full rounded-md border border-input bg-background pe-16 ps-9 text-sm placeholder:text-muted-foreground", "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring")}
+        className={cn("h-9 w-full rounded-lg border border-border bg-sunken/60 transition-colors focus-visible:bg-card pe-16 ps-9 text-sm placeholder:text-muted-foreground", "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring")}
       />
       <span className="pointer-events-none absolute end-2 top-1/2 flex -translate-y-1/2 items-center gap-1">
         {model.search.searching ? <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" aria-label="מחפש…" /> : null}

@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { usePortal } from "@/contexts/PortalContext";
 import { useAssistantDock } from "@/components/ai/assistant-dock";
+import { useSalesSession } from "@/lib/sales/use-sales-session";
 import { useOverlay } from "@/lib/sales/overlay-links";
 import { NewClientSheet } from "@/components/sales/report/new-client-sheet";
 import { AskSheet } from "@/components/sales/ai/ask-sheet";
@@ -23,6 +24,7 @@ export function OverlayHost({ pathname }: { pathname: string }) {
   const isDesktop = useIsDesktop();
 
   const { user } = usePortal();
+  const session = useSalesSession();
   const dock = useAssistantDock();
   const toDock = user?.portal_role === "admin";
   const askQ = current?.kind === "ask" ? current.params.q : null;
@@ -64,7 +66,7 @@ export function OverlayHost({ pathname }: { pathname: string }) {
         onClose={close}
       />
       <AskSheet
-        open={current?.kind === "ask" && isDesktop !== null && !toDock}
+        open={askOpen && isDesktop !== null && Boolean(user) && !toDock && !session.loading && session.canAskAi}
         layout={isDesktop ? "side" : "bottom"}
         q={askQ}
         scope={askScope}

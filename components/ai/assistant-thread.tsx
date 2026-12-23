@@ -51,6 +51,10 @@ export function AssistantThread({ turns, busy, startedAt, stages, error, errorTo
   };
 
   useEffect(() => {
+    if (!busy && !turns.length) {
+      scroller.current?.scrollTo({ top: 0 });
+      return;
+    }
     if (!busy && last?.role === "assistant" && lastAnswer.current && scroller.current) {
       scroller.current.scrollTo({ top: lastAnswer.current.offsetTop - 8, behavior: "smooth" });
     } else bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -62,7 +66,7 @@ export function AssistantThread({ turns, busy, startedAt, stages, error, errorTo
       {turns.map((turn, index) => (
         turn.role === "user" ? (
           <div key={index} className="flex justify-start animate-in fade-in-0 slide-in-from-bottom-1 duration-200 motion-reduce:animate-none">
-            <p className="max-w-[88%] rounded-2xl rounded-se-md bg-sunken px-3.5 py-2 text-[14px] leading-5">{(turn.label ?? turn.content).replace(/\s*›\s*$/, "")}</p>
+            <p className="max-w-[88%] rounded-2xl rounded-se-md bg-primary-tint px-3.5 py-2.5 [overflow-wrap:anywhere] text-[14px] leading-5">{(turn.label ?? turn.content).replace(/\s*›\s*$/, "")}</p>
           </div>
         ) : (
           <article key={index} ref={index === turns.length - 1 ? lastAnswer : undefined} aria-label="תשובה">

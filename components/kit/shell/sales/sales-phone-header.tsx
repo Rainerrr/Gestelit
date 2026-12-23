@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Sparkles } from "lucide-react";
 import { SalesNotificationsBell } from "@/components/sales/sales-notifications-bell";
 import { useSalesSession } from "@/lib/sales/use-sales-session";
 import { askContextForPath, askHref } from "@/lib/sales/overlay-links";
@@ -34,9 +34,9 @@ export function PhoneHeader({ title, back }: { title: string; back?: { href: str
         )}
       </div>
       <GlobalSearch variant="icon" />
-      {session.canAskAi ? (
+      {session.canAskAi && pathname !== "/sales/ai" ? (
         <Link href={askLink} aria-label="שאלו את הנתונים" className={cn("flex h-11 w-11 items-center justify-center rounded-md hover:bg-accent", tokens.focusRing)}>
-          <span aria-hidden className="text-[20px] leading-none text-primary">✦</span>
+          <Sparkles aria-hidden className="h-5 w-5 text-primary" />
         </Link>
       ) : null}
       <SalesNotificationsBell />

@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Mic, Send, Square } from "lucide-react";
+import { useAnswerFormat } from "@/components/ai/answer-format";
+import { ArrowUp, Mic, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AssistantAnswerView } from "@/components/ai/assistant-answer";
 import { ErrorCard, ThinkingIndicator, Welcome } from "@/components/ai/assistant-states";
@@ -198,20 +199,32 @@ export function AskPanel({ variant, q, scope, client, title, closeButton, onQues
   }, [userId]);
 
   /* ---------- Composer ---------- */
+  const format = useAnswerFormat(input);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const dictation = useDictation((text) => setInput((current) => (current.trim() ? `${current.trim()} ${text}` : text)));
   useEffect(() => {
     if (isDesktop) textareaRef.current?.focus();
   }, [isDesktop]);
 
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = el.scrollHeight + "px";
+  }, [input]);
+  const submitDraft = () => {
+    if (!input.trim() || busy || session.loading || format.tooLong) return;
+    ask(format.question(input));
+    format.reset();
+  };
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
-    ask(input);
+    submitDraft();
   };
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
-    ask(input);
+    submitDraft();
   };
 
   /* ---------- Scroll to the newest turn ---------- */
@@ -258,7 +271,7 @@ export function AskPanel({ variant, q, scope, client, title, closeButton, onQues
         // The user's own question sits on the right (start in RTL), as in the owner's other Hebrew chats.
         return (
           <div key={turn.id} className="space-y-1">
-            <article aria-label="שאלה" className="me-auto w-fit max-w-[88%] scroll-mt-20 rounded-2xl rounded-se-md bg-sunken px-3.5 py-2 text-[15px] animate-in fade-in-0 slide-in-from-bottom-1 duration-200 motion-reduce:animate-none lg:text-sm">
+            <article aria-label="שאלה" className="me-auto w-fit max-w-[88%] scroll-mt-20 rounded-2xl rounded-se-md bg-primary-tint px-3.5 py-2.5 [overflow-wrap:anywhere] text-[15px] animate-in fade-in-0 slide-in-from-bottom-1 duration-200 motion-reduce:animate-none lg:text-sm">
               <p className="whitespace-pre-wrap">{turn.content}</p>
             </article>
             {turn.failure === "blocked" ? (
@@ -282,44 +295,49 @@ export function AskPanel({ variant, q, scope, client, title, closeButton, onQues
       className={cn(
         variant === "page"
           ? "sticky bottom-[calc(80px+env(safe-area-inset-bottom))] z-10 -mx-1 bg-background px-1 pb-1 pt-2 lg:bottom-4"
-          : "shrink-0 border-t bg-background p-3",
+          : "shrink-0 bg-card p-3",
       )}
     >
       {dictation.error ? <p className="mb-1.5 text-[12px] text-muted-foreground">{dictation.error}</p> : null}
-      <div className="flex items-end gap-1 rounded-lg border border-input bg-card p-1 focus-within:ring-2 focus-within:ring-ring">
-        {dictation.supported ? (
-          <button
-            type="button"
-            onClick={dictation.listening ? dictation.stop : dictation.start}
-            aria-label={dictation.listening ? "עצירת הקלטה" : "הקלטת שאלה"}
-            aria-pressed={dictation.listening}
-            className={cn("flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground", dictation.listening && "text-primary", tokens.focusRing)}
-          >
-            {dictation.listening ? <Square className="h-4 w-4 fill-current" /> : <Mic className="h-5 w-5" />}
-          </button>
-        ) : null}
+      <div className="rounded-2xl border border-input bg-card p-2 shadow-sm transition-shadow focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/10">
         <textarea
           ref={textareaRef}
           rows={1}
           value={input}
-          maxLength={3000}
+          maxLength={format.maxLength}
           onChange={(event) => setInput(event.target.value)}
           onKeyDown={handleKeyDown}
           placeholder="הקלידו שאלה…"
           aria-label="הקלידו שאלה…"
-          className={cn("max-h-32 min-h-11 flex-1 resize-none bg-transparent px-2 py-2.5 leading-6 outline-none placeholder:text-muted-foreground", tokens.input)}
+          className={cn("block max-h-32 min-h-11 w-full resize-none bg-transparent px-2 py-2.5 leading-6 outline-none placeholder:text-muted-foreground", tokens.input)}
         />
-        <Button type="submit" size="icon" aria-label="שליחה" disabled={!input.trim() || busy || session.loading} className="h-11 w-11 shrink-0 rounded-lg">
-          <Send className="h-4 w-4 -scale-x-100" aria-hidden />
-        </Button>
+        <div className="flex items-center gap-1">
+          {format.controls}
+          <div className="ms-auto" />
+          {dictation.supported ? (
+            <button
+              type="button"
+              onClick={dictation.listening ? dictation.stop : dictation.start}
+              aria-label={dictation.listening ? "עצירת הקלטה" : "הקלטת שאלה"}
+              aria-pressed={dictation.listening}
+              className={cn("flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground", dictation.listening && "text-primary", tokens.focusRing)}
+            >
+              {dictation.listening ? <Square className="h-4 w-4 fill-current" /> : <Mic className="h-5 w-5" />}
+            </button>
+          ) : null}
+          <Button type="submit" size="icon" aria-label="שליחה" disabled={!input.trim() || busy || session.loading || format.tooLong} className="h-10 w-10 shrink-0 rounded-full lg:h-9 lg:w-9">
+            <ArrowUp className="h-5 w-5" aria-hidden />
+          </Button>
+        </div>
+        {format.tooLong ? <p role="alert" className="text-[12px] text-late">השאלה ארוכה מדי. קצרו אותה או הסירו את בחירת התצוגה.</p> : null}
       </div>
     </form>
   );
 
   if (variant === "sheet") {
     return (
-      <div className="flex h-full min-h-0 flex-col">
-        <div className="flex h-[52px] shrink-0 items-center gap-2 border-b ps-5 pe-1">
+      <div className="flex h-full min-h-0 flex-col bg-card">
+        <div className="flex min-h-16 shrink-0 items-center gap-2 border-b bg-card ps-5 pe-1">
           <div className="min-w-0 flex-1">{title}</div>
           {scopeSwitch}
           {closeButton}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { X } from "lucide-react";
+import { Sparkles, X } from "lucide-react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { usePathname } from "next/navigation";
 import { tokens } from "@/components/sales/ui/tokens";
@@ -85,7 +85,7 @@ export function AskSheet({ open, q, scope, client, onClose, layout = "side" }: A
               client={client}
               title={(
                 <div className="min-w-0 leading-tight">
-                  <Dialog.Title className="truncate text-[17px] font-semibold"><span aria-hidden className="text-primary">✦ </span>שאלו</Dialog.Title>
+                  <Dialog.Title className="flex items-center gap-2 text-[16px] font-semibold"><Sparkles aria-hidden className="h-4 w-4 text-primary" />שאלו</Dialog.Title>
                   {context ? <p className="truncate text-[12px] text-muted-foreground">{context}</p> : null}
                 </div>
               )}

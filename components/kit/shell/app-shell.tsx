@@ -219,7 +219,7 @@ function PortalChrome({ children, role, groups, badges }: { children: ReactNode;
           <TopBar
             search={<GlobalSearch variant="field" />}
             freshness={<FreshnessChip latest={latest} href={syncHref} />}
-            onAsk={dock.toggle}
+            onAsk={dock.available ? dock.toggle : undefined}
             askOpen={dock.isOpen}
             bell={bell}
           />
@@ -229,7 +229,7 @@ function PortalChrome({ children, role, groups, badges }: { children: ReactNode;
           <main id="portal-main" className={cn("min-w-0 flex-1 overflow-x-clip", dock.available && "pb-20")}>{children}</main>
         </div>
         <AssistantDock variant="docked" />
-        <AssistantDockLauncher />
+        {pathname !== "/sales/ai" ? <AssistantDockLauncher /> : null}
       </div>
     );
   }
@@ -240,7 +240,7 @@ function PortalChrome({ children, role, groups, badges }: { children: ReactNode;
     tabs.push({ key: item.key, label: item.label, href: navHref(item), icon: item.icon, badge: item.badge ? badges[item.badge] : undefined, badgeTone: item.badgeTone });
   }
   // The centre ✦ is the phone's floating entry; a page suggestion shows as one dot on it.
-  tabs.push({ key: "ask", label: "שאלו", centre: true, glyph: "✦", onSelect: () => dock.open({ tab: "chat" }), badge: suggestion ? 1 : undefined });
+  if (dock.available) tabs.push({ key: "ask", label: "שאלו", centre: true, glyph: "✦", onSelect: () => dock.open({ tab: "chat" }), badge: suggestion ? 1 : undefined });
   tabs.push({ key: "alerts", label: "התראות", href: "/alerts", icon: Bell });
   tabs.push({ key: "more", label: "עוד", icon: MoreHorizontal, onSelect: () => setMoreOpen(true) });
 

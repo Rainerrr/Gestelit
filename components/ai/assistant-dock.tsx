@@ -14,7 +14,7 @@ import {
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Plus, X } from "lucide-react";
+import { ArrowUpLeft, FileDown, Maximize2, Minimize2, PanelRight, Plus, Sparkles, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { usePortal } from "@/contexts/PortalContext";
 import { activeNavKey, titleForPath } from "@/lib/nav/app-nav";
@@ -35,7 +35,7 @@ import { Welcome, type WelcomeExample } from "@/components/ai/assistant-states";
 import { AssistantLauncher } from "@/components/ai/assistant-launcher";
 import { useFocusTrap } from "@/components/ai/use-focus-trap";
 import type { AiChartArtifact } from "@/lib/ai/charts/types";
-import { compactHebrewDates } from "@/lib/format/hebrew";
+import { compactHebrewDates, hebrewDate } from "@/lib/format/hebrew";
 import { ASK_LIMIT_MS } from "@/components/ai/ask-progress";
 import type { AiTableArtifact } from "@/lib/ai/tables/types";
 import type { AskInput, AssistantConversation, AssistantStreamEvent, StageLine } from "@/components/ai/assistant-types";
@@ -568,7 +568,14 @@ function useHeaderContext(title: string, pathname: string, answerScope: string |
   // The page search leads ("רכש · קרטון · …"), then the other filters.
   const search = searchFromFilters(published);
   const others = Object.values(published).filter((value) => Boolean(value) && value !== search);
-  const filters = [...(search ? [search] : []), ...others].slice(0, 2);
+  // Period labels often arrive with the two exact ISO boundaries. Never show just one endpoint.
+  const boundaries = others.filter((value) => /^\d{4}-\d{2}-\d{2}$/.test(value));
+  const labels = others.filter((value) => !boundaries.includes(value));
+  if (boundaries.length === 2) {
+    const [from, to] = boundaries.sort();
+    labels.push(hebrewDate(from) + " עד " + hebrewDate(to));
+  } else labels.push(...boundaries.map((value) => hebrewDate(value)));
+  const filters = [...(search ? [search] : []), ...labels].slice(0, 2);
   return [title || "כל הנתונים", ...filters, countPhrase(context)].filter(Boolean).join(" · ");
 }
 
@@ -667,6 +674,8 @@ export function AssistantDock({ variant }: { variant: "docked" | "sheet" }) {
   const composer = useRef<ComposerHandle>(null);
   const panelRef = useRef<HTMLElement>(null);
   const resizing = useRef<{ startX: number; startWidth: number } | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const focused = variant === "docked" && expanded;
   const [seenNote, setSeenNote] = useState(false);
   // A digest chip ("מה השתנה מאתמול") shows the page's own list here, with no model call (§4.4).
   const [digestKey, setDigestKey] = useState<string | null>(null);
@@ -704,14 +713,23 @@ export function AssistantDock({ variant }: { variant: "docked" | "sheet" }) {
   }, [dock?.isOpen, screenKey, user?.id]);
 
   useEffect(() => {
-    if (dock?.isOpen && variant === "sheet") {
+    if (dock?.isOpen && (variant === "sheet" || focused)) {
       const previous = document.body.style.overflow;
       document.body.style.overflow = "hidden";
       return () => {
         document.body.style.overflow = previous;
       };
     }
-  }, [dock?.isOpen, variant]);
+  }, [dock?.isOpen, variant, focused]);
+
+  useEffect(() => {
+    if (!dock?.isOpen) {
+      queueMicrotask(() => {
+        setExpanded(false);
+        setDigestKey(null);
+      });
+    }
+  }, [dock?.isOpen]);
 
   if (!dock || !dock.isOpen || !state) return null;
 
@@ -817,31 +835,88 @@ export function AssistantDock({ variant }: { variant: "docked" | "sheet" }) {
   ) : null;
 
   const handleClose = () => dock.close();
+  const rows = liveContext.table?.rowCount ?? liveContext.counts?.rows;
+  const selected = liveContext.selection ?? liveContext.table?.selection ?? [];
+  const filters = Object.entries(liveFilters).filter(([, value]) => typeof value === "string" && value.trim());
+  const exportAction = chips.find((chip) => chip.kind === "export");
+  const contextPane = focused ? (
+    <aside aria-label="הקשר השיחה" className="w-[268px] shrink-0 space-y-6 overflow-y-auto border-e bg-background px-5 py-6 text-[13px]">
+      <div>
+        <p className="flex items-center gap-2 font-medium text-muted-foreground"><PanelRight aria-hidden className="h-4 w-4" />המסך הנוכחי</p>
+        <p className="mt-1 text-lg font-semibold">{dock.title}</p>
+        {typeof rows === "number" ? <p className="mt-1 num"><bdi>{rows.toLocaleString("he-IL")}</bdi> שורות</p> : null}
+      </div>
+      {filters.length ? (
+        <div>
+          <h3 className="font-medium text-muted-foreground">סינונים פעילים</h3>
+          <dl className="mt-1 divide-y divide-border [overflow-wrap:anywhere]">
+            {filters.map(([name, value]) => (
+              <div key={name} className="flex justify-between gap-3 py-2">
+                <dt className="text-muted-foreground">{/^[a-z]/i.test(name) ? (name === "search" || name === "q" ? "חיפוש" : "סינון") : name}</dt>
+                <dd className="text-end"><bdi>{compactHebrewDates(/^\d{4}-\d{2}-\d{2}$/.test(value) ? hebrewDate(value) : value)}</bdi></dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      ) : null}
+      {selected.length ? (
+        <div>
+          <h3 className="font-medium text-muted-foreground">רשומות שנבחרו ({selected.length})</h3>
+          <ul className="mt-2 space-y-1">
+            {selected.slice(0, 8).map((record) => <li key={record.type + record.id} className="truncate" title={record.label}>{record.label}</li>)}
+          </ul>
+        </div>
+      ) : null}
+      {state.conversation.messages.length && state.tab === "chat" && chips.some((chip) => chip.kind === "ask") ? (
+        <div>
+          <h3 className="mb-1 font-medium text-muted-foreground">שאלות המשך על המסך</h3>
+          {chips.filter((chip) => chip.kind === "ask").map((chip) => (
+            <button type="button" key={chip.label} disabled={state.busy} onClick={() => handleChip(chip)}
+              className={cn("flex w-full items-center justify-between gap-1 rounded-md py-2 text-start hover:text-primary disabled:opacity-50", tokens.focusRing)}>
+              {chip.label}<ArrowUpLeft aria-hidden className="h-4 w-4 shrink-0" />
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <div className="space-y-2 border-t pt-4">
+        {exportAction ? (
+          <button type="button" onClick={() => handleChip(exportAction)} disabled={state.busy}
+            className={cn("flex min-h-9 w-full items-center gap-2 rounded-lg border bg-card px-3 py-2 text-start font-medium hover:border-primary/40 disabled:opacity-50", tokens.focusRing)}>
+            <FileDown aria-hidden className="h-4 w-4 shrink-0 text-primary" />{exportAction.label}
+          </button>
+        ) : null}
+        <button type="button" onClick={() => setExpanded(false)} className={cn("flex w-full items-center gap-2 rounded-lg py-2 text-muted-foreground hover:text-primary", tokens.focusRing)}>
+          <Minimize2 aria-hidden className="h-4 w-4" />חזרה למסך עם השיחה
+        </button>
+      </div>
+    </aside>
+  ) : null;
 
   const panel = (
     <section
       ref={panelRef}
       tabIndex={-1}
       role="dialog"
-      aria-modal={variant === "sheet" ? true : undefined}
+      aria-modal={variant === "sheet" || focused ? true : undefined}
       aria-label="שאלו את הנתונים"
       dir="rtl"
       data-assistant-panel={variant}
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           event.preventDefault();
-          handleClose();
+          if (focused) setExpanded(false);
+          else handleClose();
         }
       }}
       className={cn(
         "flex flex-col bg-card text-foreground outline-none",
-        variant === "docked"
+        focused ? "fixed inset-0 z-[60] h-dvh" : variant === "docked"
           ? "sticky top-0 h-dvh shrink-0 border-s animate-in fade-in-0 slide-in-from-left-6 duration-200 ease-out motion-reduce:animate-none"
           : "fixed inset-x-0 bottom-0 z-[60] h-[92dvh] rounded-t-2xl border-t shadow-float animate-in slide-in-from-bottom duration-300 ease-out motion-reduce:animate-none",
       )}
-      style={variant === "docked" ? { width: dock.width } : undefined}
+      style={variant === "docked" && !focused ? { width: dock.width } : undefined}
     >
-      {variant === "docked" ? (
+      {focused ? null : variant === "docked" ? (
         <div
           role="separator"
           aria-orientation="vertical"
@@ -857,21 +932,27 @@ export function AssistantDock({ variant }: { variant: "docked" | "sheet" }) {
           <span aria-hidden className="h-1 w-10 rounded-full bg-rule-strong" />
         </button>
       )}
-      <header className="shrink-0 border-b px-4 pt-3">
-        <div className="flex items-start gap-1">
+      <header className={cn("shrink-0 border-b px-4 py-3", focused && "flex items-center gap-6 px-6")}>
+        <div className="flex flex-1 items-center gap-1">
+          <span aria-hidden className="me-1.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary-tint text-primary"><Sparkles className="h-5 w-5" /></span>
           <div className="min-w-0 flex-1">
-            <h2 className="text-[15px] font-semibold"><span aria-hidden className="text-primary">✦</span> שאלו</h2>
+            <h2 className="text-[15px] font-semibold">שאלו</h2>
             {/* Up to two lines, so the range the answer used ("… · 1.1–10.12.2026") is never cut off. */}
             <p className="line-clamp-2 text-[12px] leading-4 text-muted-foreground" title={headerContext}><HeaderScope text={compactHebrewDates(headerContext)} /></p>
           </div>
           <button type="button" onClick={dock.newChat} disabled={state.busy || !state.conversation.messages.length} aria-label="שיחה חדשה" title="שיחה חדשה" className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-sunken hover:text-foreground disabled:opacity-40", tokens.focusRing)}>
             <Plus className="h-4 w-4" aria-hidden />
           </button>
+          {variant === "docked" ? (
+            <button type="button" onClick={() => setExpanded((open) => !open)} aria-label={focused ? "מזעור השיחה" : "הרחבת השיחה"} title={focused ? "מזעור השיחה (Esc)" : "הרחבת השיחה"} className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-sunken hover:text-foreground", tokens.focusRing)}>
+              {focused ? <Minimize2 className="h-4 w-4" aria-hidden /> : <Maximize2 className="h-4 w-4" aria-hidden />}
+            </button>
+          ) : null}
           <button type="button" onClick={handleClose} aria-label="סגירה" title="סגירה (Esc)" className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-sunken hover:text-foreground", tokens.focusRing)}>
             <X className="h-4 w-4" aria-hidden />
           </button>
         </div>
-        <div role="tablist" aria-label="שאלו" className="mt-1.5 flex gap-4">
+        <div role="tablist" aria-label="שאלו" className={cn("grid grid-cols-4 gap-1 rounded-xl bg-sunken p-1", focused ? "order-first w-96" : "mt-3")}>
           {TABS.map((tab) => (
             <button
               key={tab.id}
@@ -879,39 +960,43 @@ export function AssistantDock({ variant }: { variant: "docked" | "sheet" }) {
               role="tab"
               aria-selected={state.tab === tab.id}
               onClick={() => dock.setTab(tab.id)}
-              className={cn("relative h-9 text-[13px] transition-colors duration-150", state.tab === tab.id ? "font-semibold text-foreground" : "text-muted-foreground hover:text-foreground", tokens.focusRing)}
+              className={cn("relative h-8 rounded-lg text-[13px] transition-colors duration-150", state.tab === tab.id ? "bg-card font-semibold text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground", tokens.focusRing)}
             >
               {tab.label}
-              {state.tab === tab.id ? <span aria-hidden className="absolute inset-x-0 -bottom-px h-0.5 rounded-full bg-primary" /> : null}
             </button>
           ))}
         </div>
       </header>
-      {state.tab === "chat" ? (
-        <>
-          <AssistantThread
-            turns={state.conversation.messages}
-            busy={state.busy}
-            startedAt={state.startedAt}
-            stages={state.stages}
-            error={state.error ? failureCopy(state.error.code) : null}
-            errorTone={state.error?.code === "CHAT_CANCELLED" ? "stopped" : "error"}
-            onRetry={state.error?.input.prompt ? dock.retry : undefined}
-            onAsk={(input) => dock.ask(input)}
-            onStop={dock.stop}
-            empty={empty}
-            pending={live}
-            className="px-5 py-5"
-          />
-          <AssistantComposer ref={composer} busy={state.busy} startedAt={state.startedAt} onSend={handleSend} onStop={dock.stop} large={variant === "sheet"} />
-        </>
-      ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          {state.tab === "history" ? <AssistantHistory onOpen={dock.openConversation} screen={dock.title} /> : null}
-          {state.tab === "saved" ? <AssistantSaved onRun={(input) => dock.ask(input)} /> : null}
-          {state.tab === "memory" ? <AssistantMemory onNavigate={variant === "sheet" ? dock.close : undefined} /> : null}
+      <div className="flex min-h-0 flex-1">
+        {contextPane}
+        <div className={cn("flex min-w-0 flex-1 flex-col", focused && "mx-auto max-w-[800px] pb-3 pt-4")}>
+          {state.tab === "chat" ? (
+            <>
+              <AssistantThread
+                turns={state.conversation.messages}
+                busy={state.busy}
+                startedAt={state.startedAt}
+                stages={state.stages}
+                error={state.error ? failureCopy(state.error.code) : null}
+                errorTone={state.error?.code === "CHAT_CANCELLED" ? "stopped" : "error"}
+                onRetry={state.error?.input.prompt ? dock.retry : undefined}
+                onAsk={(input) => dock.ask(input)}
+                onStop={dock.stop}
+                empty={empty}
+                pending={live}
+                className="px-5 py-5"
+              />
+              <AssistantComposer ref={composer} busy={state.busy} startedAt={state.startedAt} onSend={handleSend} onStop={dock.stop} large={variant === "sheet"} />
+            </>
+          ) : (
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              {state.tab === "history" ? <AssistantHistory onOpen={dock.openConversation} screen={dock.title} /> : null}
+              {state.tab === "saved" ? <AssistantSaved onRun={(input) => dock.ask(input)} /> : null}
+              {state.tab === "memory" ? <AssistantMemory onNavigate={variant === "sheet" || focused ? dock.close : undefined} /> : null}
+            </div>
+          )}
         </div>
-      )}
+      </div>
     </section>
   );
 

@@ -2,7 +2,7 @@
 
 import { useState, useSyncExternalStore, type ReactNode } from "react";
 import Link from "next/link";
-import { ChevronDown, ChevronLeft, Plus, type LucideIcon } from "lucide-react";
+import { BriefcaseBusiness, ChevronDown, ChevronLeft, Factory, Plus, Settings2, ShoppingCart, UsersRound, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { GestelitLogo } from "@/components/brand/gestelit-logo";
@@ -17,7 +17,7 @@ import { tokens } from "@/components/kit/tokens";
  *
  * Two modes:
  *  - `groups` (portal): accordion groups (the active group is open; manual opens are remembered), 32px rows, the
- *    active item gets primary-tint + a 2px start bar, badges "9+" (red only when `badgeTone="late"`).
+ *    active item gets a raised surface + a 2px start bar, badges "9+" (red only when `badgeTone="late"`).
  *    `rail` collapses it to a 56px icon rail with tooltips.
  *  - `items` (sales, unchanged API): flat list with the muted `secondary` items under a divider and the filled
  *    "⊕ דיווח מהיר" button when `onReport` is given.
@@ -35,6 +35,10 @@ export type SideNavItem = {
 };
 
 export type SideNavGroup = { group: string; label: string; items: SideNavItem[] };
+
+const groupIcons: Record<string, LucideIcon> = {
+  production: Factory, sales: BriefcaseBusiness, purchasing: ShoppingCart, people: UsersRound, settings: Settings2,
+};
 
 export type SideNavProps = {
   items?: SideNavItem[];
@@ -130,10 +134,10 @@ export function SideNav({
         aria-current={active ? "page" : undefined}
         aria-label={rail ? item.label : undefined}
         className={cn(
-          "relative flex h-8 items-center gap-2.5 rounded-md text-[13px]",
+          "relative flex h-[34px] items-center gap-2.5 rounded-lg text-[13px] transition-colors",
           rail ? "justify-center px-0" : "px-2.5",
           tokens.focusRing,
-          active ? "bg-primary-tint font-semibold text-foreground" : "text-foreground/85 hover:bg-sunken hover:text-foreground",
+          active ? "bg-card font-semibold text-foreground shadow-sm ring-1 ring-border" : "text-foreground/85 hover:bg-card/80 hover:text-foreground",
         )}
       >
         {active ? <span aria-hidden className="absolute inset-y-1 start-0 w-0.5 rounded-full bg-primary" /> : null}
@@ -154,7 +158,7 @@ export function SideNav({
     );
   };
 
-  /* ---------- Sales row (40px, unchanged look) ---------- */
+  /* ---------- Sales row (40px) ---------- */
   const renderSalesItem = (item: SideNavItem) => {
     const active = item.key === activeKey;
     const Icon = item.icon;
@@ -165,10 +169,10 @@ export function SideNav({
           aria-current={active ? "page" : undefined}
           aria-label={rail ? item.label : undefined}
           className={cn(
-            "relative flex h-10 items-center gap-3 rounded-md text-[14px]",
+            "relative flex h-10 items-center gap-3 rounded-lg text-[14px] transition-colors",
             rail ? "justify-center px-0" : "px-3",
             tokens.focusRing,
-            active ? "bg-primary-tint font-semibold text-foreground" : item.secondary ? "text-muted-foreground hover:bg-sunken hover:text-foreground" : "text-foreground/80 hover:bg-sunken hover:text-foreground",
+            active ? "bg-card font-semibold text-foreground shadow-sm ring-1 ring-border" : item.secondary ? "text-muted-foreground hover:bg-card/80 hover:text-foreground" : "text-foreground/80 hover:bg-card/80 hover:text-foreground",
           )}
         >
           {active ? <span aria-hidden className="absolute inset-y-1.5 start-0 w-[3px] rounded-full bg-primary" /> : null}
@@ -198,11 +202,11 @@ export function SideNav({
 
   return (
     <TooltipProvider delayDuration={200}>
-      <aside className={cn("sticky top-0 flex h-dvh shrink-0 flex-col border-e border-border bg-card transition-[width] duration-150", width)}>
-        <div className={cn("flex h-[52px] shrink-0 items-center", rail ? "justify-center" : "justify-between px-4")}>
+      <aside className={cn("sticky top-0 flex h-dvh shrink-0 flex-col border-e border-border bg-sunken transition-[width] duration-150", width)}>
+        <div className={cn("mb-3 flex h-14 shrink-0 items-center border-b", rail ? "justify-center" : "justify-between px-4")}>
           <Link href={homeHref} className={cn("flex items-center gap-2.5 rounded-md", tokens.focusRing)} aria-label="Gestelit, דף הבית">
             <GestelitLogo size="sm" />
-            {rail ? null : <span className="text-[15px] font-semibold">Gestelit</span>}
+            {rail ? null : <span className="text-[17px] font-semibold tracking-tight">Gestelit</span>}
           </Link>
           {onToggleRail && !rail ? (
             <button type="button" onClick={onToggleRail} aria-label="כיווץ התפריט" className={cn("flex h-7 w-7 items-center justify-center rounded-md text-ink-3 hover:bg-sunken", tokens.focusRing)}>
@@ -229,6 +233,7 @@ export function SideNav({
                     </ul>
                   );
                 }
+                const GroupIcon = groupIcons[group.group];
                 const isOpen = openGroups.includes(group.group);
                 // A collapsed group sums its exception badges; it is red only when one of them is red (late), amber
                 // when they are all amber (due: BINA 2–6h behind).
@@ -240,13 +245,14 @@ export function SideNav({
                       type="button"
                       aria-expanded={isOpen}
                       onClick={() => toggleGroup(group.group)}
-                      className={cn("flex h-7 w-full items-center gap-1.5 rounded-md px-2.5 text-start text-[12px] font-semibold text-ink-3 hover:text-foreground", tokens.focusRing)}
+                      className={cn("flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-start text-[13px] font-medium text-foreground/90 transition-colors hover:bg-card/80 hover:text-foreground", tokens.focusRing)}
                     >
+                      {GroupIcon ? <GroupIcon className="h-4 w-4 text-muted-foreground" strokeWidth={1.75} aria-hidden /> : null}
                       <span className="flex-1">{group.label}</span>
                       {!isOpen && groupBadge > 0 ? <BadgeCount value={groupBadge} tone={groupTone} /> : null}
                       {isOpen ? <ChevronDown className="h-3.5 w-3.5" aria-hidden /> : <ChevronLeft className="h-3.5 w-3.5" aria-hidden />}
                     </button>
-                    {isOpen ? <ul className="space-y-px pb-1">{group.items.map(renderPortalItem)}</ul> : null}
+                    {isOpen ? <ul className="ms-[18px] space-y-0.5 border-s border-rule-strong py-1 ps-2">{group.items.map(renderPortalItem)}</ul> : null}
                   </div>
                 );
               })}
@@ -280,6 +286,7 @@ export function SideNav({
                     <span className="block truncate text-[12px] text-muted-foreground">{user?.roleLine ?? ""}</span>
                   </span>
                 )}
+                {!rail ? <ChevronDown aria-hidden className="h-4 w-4 text-muted-foreground" /> : null}
               </button>
             )}
           />

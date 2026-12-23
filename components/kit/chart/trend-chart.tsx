@@ -79,7 +79,7 @@ export function TrendChart({ data, seriesLabel, compareLabel, format = (v) => in
 
   return (
     <figure className={cn("min-w-0", className)}>
-      <div className="mb-2 flex items-center gap-4" aria-hidden={!hasCompare}>
+      <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1" aria-hidden={!hasCompare}>
         <LegendItem color={CURRENT} label={seriesLabel} />
         {hasCompare ? <LegendItem color={PREVIOUS} label={compareLabel} /> : null}
         {data.some((point) => point.partial) ? <LegendItem color={CURRENT} hollow label="חודש חלקי" /> : null}
@@ -98,7 +98,7 @@ export function TrendChart({ data, seriesLabel, compareLabel, format = (v) => in
               width={64}
               // One unwrapped line per tick ("600 אלף"); Recharts' own tick wraps at spaces.
               tick={({ x, y, payload }: { x: number; y: number; payload: { value: number } }) => (
-                <text x={x + 8} y={y} dy={4} textAnchor="start" fontSize={AXIS.fontSize} fill={AXIS.fill} direction="rtl" unicodeBidi="plaintext">
+                <text x={x + 50} y={y} dy={4} textAnchor="start" fontSize={AXIS.fontSize} fill={AXIS.fill} direction="rtl" unicodeBidi="isolate">
                   {formatAxis(payload.value)}
                 </text>
               )}

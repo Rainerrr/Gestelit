@@ -2,8 +2,9 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { ChevronLeft } from "lucide-react";
+import { ArrowUpLeft, ChevronLeft, Sparkles } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useAssistantDock } from "@/components/ai/assistant-dock";
 import { AppPage } from "@/components/kit/page/app-page";
 import { PageHeader } from "@/components/kit/page/page-header";
 import { ExportButton } from "@/components/kit/data/export-button";
@@ -17,7 +18,7 @@ import { ChartCard } from "@/components/kit/chart/chart-card";
 import { SegmentedSwitch } from "@/components/kit/chart/segmented-switch";
 import { tokens } from "@/components/kit/tokens";
 import { xlsxFilename } from "@/lib/export/xlsx-filename";
-import { DASH, int, money, moneyShort, pct } from "@/lib/format/display";
+import { DASH, date, int, money, moneyShort, pct } from "@/lib/format/display";
 import { compareText, israelToday, monthLabel, periodTitle, rangeFromParams, rangeQuery, rangeText, type DashboardPeriod } from "@/lib/dashboard/period";
 import { completeMonths, type AdminDashboard } from "@/lib/dashboard/types";
 import { cn } from "@/lib/utils";
@@ -43,14 +44,21 @@ import {
 
 /**
  * תמונת מצב (/admin): the owner's dashboard. Read top to bottom in five seconds:
- *   1. five headline tiles (revenue, orders in, overdue customer debt, purchasing, sales activity), each with its
+ *   1. a selectable brief and five headline tiles (revenue, orders in, overdue customer debt, purchasing, sales activity), each with its
  *      change against the same days of the previous period and a 12-month trend, each a link to its list;
- *   2. revenue by month against last year, beside "דורש טיפול היום" (the old היום board, condensed);
+ *   2. revenue, orders or purchasing by month against last year, beside "דורש טיפול היום" (the old היום board, condensed);
  *   3. open orders by production stage · customer debt by age;
  *   4. top customers / suppliers · sales activity by rep.
  * Everything comes from ONE request (GET /api/admin/dashboard/summary → one database call). The period lives in
  * the URL (?period=month|quarter|year|custom&from=&to=).
  */
+
+const trends = {
+  revenue: { label: "הכנסות", title: "הכנסות לפני מע״מ", link: "לפי נציג", format: money, sheets: revenueSheets },
+  orders: { label: "הזמנות", title: "הזמנות שנכנסו", link: "דוח שבועי", format: int, sheets: ordersSheets },
+  purchasing: { label: "רכש", title: "הוצאות רכש", link: "לפי ספק", format: money, sheets: purchasingSheets },
+};
+type Trend = keyof typeof trends;
 
 const TITLE = "תמונת מצב";
 const POLL_MS = 5 * 60_000;
@@ -149,9 +157,13 @@ export function DashboardPage() {
     ))
   );
 
-  /* ---------- Revenue trend ---------- */
-  const points = useMemo(() => (data ? trendPoints(data.revenue.months, data.today) : []), [data]);
-  const year = data ? rollingYear(data.revenue.months, data.today) : null;
+  const dock = useAssistantDock();
+  const [trend, setTrend] = useState<Trend>("revenue");
+  const metric = trends[trend];
+  const trendHref = trend === "orders" ? links.orders : links[trend](range);
+  const trendOptions = (Object.keys(trends) as Trend[]).map((value) => ({ value, label: trends[value].label }));
+  const points = useMemo(() => (data ? trendPoints(data[trend].months, data.today) : []), [data, trend]);
+  const year = data ? rollingYear(data[trend].months, data.today) : null;
   const yearChange = year && year.previous > 0 ? ((year.current - year.previous) / year.previous) * 100 : null;
 
   /* ---------- Rankings ---------- */
@@ -180,9 +192,10 @@ export function DashboardPage() {
         }));
 
   const attention = data ? attentionItems(data, money) : [];
+  const focus = data && !stale && !source.error ? data : null;
 
   return (
-    <AppPage variant="fluid" className="dash space-y-5 lg:px-6 lg:py-5">
+    <AppPage variant="fluid" className="dash space-y-4 lg:px-6 lg:py-5 [&_section]:rounded-xl">
       <PageHeader
         title={TITLE}
         context={
@@ -198,54 +211,64 @@ export function DashboardPage() {
         showTitleOnPhone
         screen={{
           screen: "today",
-          filters: { "תקופה": periodTitle(range) },
+          filters: { "תקופה": `${date(range.from)}–${date(range.to)}`, "מדד": metric.title },
           counts: data
             ? { late: data.attention.lateJobs, dueToday: data.attention.dueTodayJobs, toRelease: data.attention.toRelease, openMalfunctions: data.attention.openMalfunctions, overdueFollowUps: data.sales.overdueFollowUps, salesReadable: 1 }
             : {},
         }}
       />
 
+      {focus && dock.available ? <DashboardBrief data={focus} /> : null}
+      {source.error && data ? (
+        <p role="alert" className="text-sm text-due">
+          העדכון נכשל. מוצגים הנתונים מהטעינה האחרונה.{" "}
+          <button type="button" className="underline" onClick={source.retry}>רענון</button>
+        </p>
+      ) : null}
+
       {/* 1. Headline tiles */}
       {/* Laid out by the width the page really has (container queries in globals.css), not the window: with the AI panel open a 1366 laptop gets 3 + 2, not 5 squeezed tiles. */}
-      <section aria-label="מדדים מרכזיים" className="dash-tiles">
+      <section aria-label="מדדים מרכזיים" className="dash-tiles overflow-hidden border !gap-px bg-border">
         {tiles.map((tile, index) => (
-          <div key={index} className="flex min-w-0 [&>*]:flex-1">{tile}</div>
+          <div key={index} className="flex min-w-0 bg-card [&>*]:flex-1 max-sm:[&>*]:min-h-0 max-sm:[&>*]:px-3 max-sm:[&>*]:py-2 max-sm:[&_bdi]:text-[clamp(16px,5.4vw,23px)] max-sm:[&_.mt-auto]:hidden [&>*]:rounded-none [&>*]:border-0">{tile}</div>
         ))}
       </section>
 
-      {/* 2. Revenue trend · needs attention */}
+      {/* Compare monthly measures and act on open items. */}
       <div className="dash-main">
         <ChartCard
           id="revenue"
-          title="הכנסות לפי חודש"
+          title={metric.title + " לפי חודש"}
+          className="[&>header]:flex-wrap [&>header]:gap-y-2 [&>header>div:last-child]:max-w-full [&>header>div:last-child]:flex-wrap"
+          headerAddon={<SegmentedSwitch ariaLabel="מדד להשוואה" value={trend} options={trendOptions} onChange={setTrend} />}
           meaning={
             year ? (
               <>
-                12 החודשים האחרונים שהסתיימו: <bdi className="num font-medium text-foreground">{money(year.current)}</bdi>
+                {monthLabel(year.from, { short: true })} – {monthLabel(year.to, { short: true })} · <bdi className="num font-medium text-foreground">{metric.format(year.current)}</bdi>
                 {yearChange !== null ? (
-                  <span className={cn("num", yearChange >= 0 ? "text-ok" : "text-late")}> {yearChange >= 0 ? "▲" : "▼"} {pct(Math.abs(yearChange))}</span>
+                  <span className={cn("num", trend === "purchasing" ? "text-ink-2" : yearChange >= 0 ? "text-ok" : "text-late")}> {yearChange >= 0 ? "▲" : "▼"} {pct(Math.abs(yearChange))}</span>
                 ) : null}{" "}
-                מול השנה שלפניהם
+                {yearChange !== null ? "מול השנה הקודמת" : null}
               </>
             ) : (
-              "חשבוניות לקוח ב-BINA לפי חודש, לפני מע״מ, מול אותו חודש אשתקד"
+              "נתוני בינה מול החודש המקביל אשתקד"
             )
           }
-          href={links.revenue(range)}
-          linkLabel="לפי נציג"
+          href={trendHref}
+          linkLabel={metric.link}
           loading={loading}
           error={error}
           onRetry={source.retry}
           empty={Boolean(data) && points.every((p) => !p.value && !p.compare)}
-          emptyText="אין עדיין חשבוניות לקוח מ-BINA ב-12 החודשים האחרונים."
+          emptyText="אין נתונים למדד הזה בחודשים המוצגים."
           bodyHeight={236}
-          exportSlot={data ? <ExportButton filename={filename("הכנסות")} sheets={revenueSheets(data)} details={exportDetails(data, "הכנסות")} iconOnly label="ייצוא ל-Excel" /> : null}
+          exportSlot={data ? <ExportButton filename={filename(metric.title)} sheets={metric.sheets(data)} details={exportDetails(data, metric.title)} iconOnly label="ייצוא ל-Excel" /> : null}
           table={data ? {
-            caption: "הכנסות לפי חודש מול אשתקד",
+            caption: metric.title + " לפי חודש מול אשתקד",
             columns: [
               { key: "m", label: "חודש", value: (p) => p.title },
-              { key: "v", label: "הכנסות", numeric: true, value: (p) => (p.value === null ? null : `${int(p.value)} ₪`) },
-              { key: "c", label: "אשתקד", numeric: true, value: (p) => (p.compare === null || p.compare === undefined ? null : `${int(p.compare)} ₪`) },
+              { key: "v", label: metric.label, numeric: true, value: (p) => (p.value === null ? null : metric.format(p.value)) },
+              { key: "c", label: "אשתקד", numeric: true, value: (p) => (p.compare === null || p.compare === undefined ? null : metric.format(p.compare)) },
               { key: "d", label: "שינוי", numeric: true, value: (p) => (p.value !== null && p.compare ? `${p.value >= p.compare ? "▲" : "▼"} ${pct(Math.abs(((p.value - p.compare) / p.compare) * 100))}` : null) },
             ],
             rows: points,
@@ -255,10 +278,10 @@ export function DashboardPage() {
             data={points}
             seriesLabel={points.length ? `12 החודשים עד ${monthLabel(points[points.length - 1].key)}` : "השנה"}
             compareLabel="אשתקד"
-            format={(v) => `${int(v)} ₪`}
-            formatAxis={axisMoney}
+            format={metric.format}
+            formatAxis={trend === "orders" ? int : axisMoney}
             height={208}
-            ariaLabel={`הכנסות לפי חודש: ${points.map((p) => `${p.title} ${p.value === null ? DASH : moneyShort(p.value)}`).join(", ")}`}
+            ariaLabel={`${metric.title} לפי חודש: ${points.map((p) => `${p.title} ${p.value === null ? DASH : metric.format(p.value)}`).join(", ")}`}
           />
         </ChartCard>
 
@@ -503,11 +526,12 @@ function DebtAging({ debt }: { debt: AdminDashboard["debt"] }) {
 }
 
 function AttentionCard({ items, loading, error, onRetry }: { items: AttentionItem[]; loading: boolean; error: boolean; onRetry: () => void }) {
+  const dock = useAssistantDock();
   return (
     <ChartCard
       id="attention"
       title="דורש טיפול היום"
-      meaning="מה פתוח עכשיו, בלי קשר לתקופה"
+      meaning="לפי דחיפות · נכון להיום"
       href={links.today}
       linkLabel="לוח היום"
       loading={loading}
@@ -520,18 +544,87 @@ function AttentionCard({ items, loading, error, onRetry }: { items: AttentionIte
     >
       <ul className="-mx-2 divide-y divide-border">
         {items.map((item) => (
-          <li key={item.key}>
-            <Link href={item.href} className={cn("group flex min-h-[38px] items-center gap-3 rounded-md px-2 hover:bg-sunken", tokens.focusRing)}>
-              <bdi className={cn("num w-8 shrink-0 text-end text-[17px] font-semibold", item.tone === "late" ? "text-late" : item.tone === "due" ? "text-due" : "text-foreground")}>{int(item.count)}</bdi>
-              <span className="min-w-0 flex-1 truncate text-[13px]">
+          <li key={item.key} className="group flex items-center gap-1 rounded-md hover:bg-sunken">
+            <Link href={item.href} className={cn("flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-md px-2", tokens.focusRing)}>
+              <bdi className={cn("num flex min-h-7 min-w-8 shrink-0 items-center justify-center rounded-md bg-sunken px-1.5 text-[15px] font-semibold", item.tone === "late" ? "bg-late/10 text-late" : item.tone === "due" ? "bg-due/10 text-due" : "text-foreground")}>{int(item.count)}</bdi>
+              <span className="min-w-0 flex-1 text-[13px]">
                 {item.text}
                 {item.detail ? <span className="text-ink-3"> · <bdi className="num">{item.detail}</bdi></span> : null}
               </span>
               <ChevronLeft aria-hidden className="h-4 w-4 shrink-0 text-ink-3 opacity-0 transition-opacity group-hover:opacity-100" />
             </Link>
+            {dock.available ? (
+              <button
+                type="button"
+                aria-label={`בירור עם העוזר על ${item.text}`}
+                title="בירור עם העוזר"
+                className={cn("inline-flex size-10 shrink-0 items-center justify-center rounded-md text-ink-3 hover:bg-primary-tint hover:text-primary", tokens.focusRing)}
+                onClick={() => dock.open({ prefill: `בלוח היום מופיעות ${item.count} רשומות בנושא ${item.text}. בדוק את המצב העדכני, הצג את הפריטים הדחופים עם מקורות ותאריכים והצע סדר טיפול.` })}
+              >
+                <Sparkles className="size-4" aria-hidden />
+              </button>
+            ) : null}
           </li>
         ))}
       </ul>
     </ChartCard>
+  );
+}
+
+/** Highlights are computed from the loaded dashboard. Only an explicit question starts an AI request. */
+function DashboardBrief({ data }: { data: AdminDashboard }) {
+  const dock = useAssistantDock();
+  const [selected, setSelected] = useState<"production" | "revenue" | "debt">("production");
+  const { orders, revenue, debt, range } = data;
+  const stage = orders.stages.reduce<(typeof orders.stages)[number] | undefined>(
+    (highest, row) => !highest || row.late > highest.late ? row : highest, undefined,
+  );
+  const difference = revenue.current - revenue.previous;
+  const briefs = {
+    production: {
+      headline: orders.late ? `${int(orders.late)} מתוך ${int(orders.open)} הזמנות פתוחות באיחור` : "אין הזמנות פתוחות באיחור",
+      detail: stage && stage.late > 0
+        ? `השלב עם הכי הרבה איחורים הוא ${stage.label} (${int(stage.late)}).`
+        : `${int(orders.dueWeek)} הזמנות לאספקה בשבעת הימים הקרובים.`,
+      action: "תעדוף הייצור",
+      question: "בדוק את ההזמנות הפתוחות בבינה לפי שלב ומועד אספקה. אילו הזמנות דורשות טיפול קודם ולמה? צרף מספרי פק״ע ותאריכים והפרד בין הזמנות בבינה לעבודות שכבר שוחררו לייצור.",
+    },
+    revenue: {
+      headline: difference === 0 ? "ההכנסות זהות לתקופה הקודמת" : `ההכנסות ${difference > 0 ? "עלו" : "ירדו"} ב־${money(Math.abs(difference))}`,
+      detail: `${int(revenue.invoices)} חשבוניות בתקופה שנבחרה מול ${int(revenue.prevInvoices)} בתקופה הקודמת.`,
+      action: "ניתוח ההכנסות",
+      question: `השווה הכנסות לפני מע״מ לפי לקוח מ־${date(range.from)} עד ${date(range.to)} מול ${date(range.prevFrom)} עד ${date(range.prevTo)}. מי הלקוחות שתרמו הכי הרבה לשינוי? הצג סכומים ומקורות.`,
+    },
+    debt: {
+      headline: debt.overdue > 0 ? `${money(debt.overdue)} בחוב לקוחות באיחור לפי הערכה` : "אין חוב לקוחות באיחור לפי ההערכה",
+      detail: `${int(debt.overdueDocs)} חשבוניות בפיגור אצל ${int(debt.overdueCustomers)} לקוחות.`,
+      action: "תעדוף הגבייה",
+      question: "דרג את חובות הלקוחות בפיגור לפי גיל החוב והסכום. ציין אילו יתרות הן הערכה, צרף מקורות והצע סדר פנייה ללקוחות.",
+    },
+  };
+  const brief = briefs[selected];
+  return (
+    <section aria-label="תובנות מהנתונים" className="flex flex-wrap items-center gap-x-5 gap-y-3 border border-primary/15 bg-primary-tint px-4 py-3">
+      <div className="flex min-w-0 flex-1 basis-80 items-center gap-3" aria-live="polite">
+        <Sparkles className="size-5 shrink-0 text-primary" aria-hidden />
+        <div className="min-w-0">
+          <h2 className="text-[15px] font-semibold leading-6">{brief.headline}</h2>
+          <p className="text-[13px] leading-5 text-ink-2">{brief.detail}</p>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 max-sm:w-full max-sm:justify-between">
+        <SegmentedSwitch
+          ariaLabel="נושא לבדיקה"
+          options={[{ label: "ייצור", value: "production" }, { label: "הכנסות", value: "revenue" }, { label: "גבייה", value: "debt" }]}
+          value={selected}
+          onChange={setSelected}
+          className="bg-transparent max-sm:[&_button]:px-2 max-sm:[&_button]:h-9"
+        />
+        <button type="button" onClick={() => dock.open({ prefill: brief.question })}
+          className={cn("flex min-h-10 items-center gap-2 rounded-lg bg-primary-fill px-3 max-sm:px-2 text-[13px] font-medium text-primary-fill-foreground hover:brightness-110", tokens.focusRing)}>
+          {brief.action}<ArrowUpLeft className="size-4" aria-hidden />
+        </button>
+      </div>
+    </section>
   );
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -19,11 +20,11 @@ export function TopBar({ search, freshness, onAsk, askOpen, bell, className }: {
   return (
     <div className={cn("sticky top-0 z-30 flex h-14 shrink-0 items-center gap-3 border-b bg-card px-5", className)}>
       <div className="min-w-0 flex-1">{search}</div>
-      <div className="flex shrink-0 items-center gap-1">
+      <div className="flex shrink-0 items-center gap-2">
         {freshness}
         {onAsk ? (
-          <Button type="button" variant="ghost" className="h-9 gap-1.5 px-3 text-[14px]" aria-pressed={askOpen} aria-keyshortcuts="Control+J" onClick={onAsk}>
-            <span aria-hidden className="text-primary">✦</span>
+          <Button type="button" variant="ghost" className="h-9 gap-2 rounded-lg bg-primary-tint px-3 text-[14px] font-medium text-primary hover:bg-primary/15 hover:text-primary aria-pressed:bg-primary-fill aria-pressed:text-primary-fill-foreground" aria-pressed={askOpen} aria-keyshortcuts="Control+J" onClick={onAsk}>
+            <Sparkles aria-hidden className="h-4 w-4" />
             שאלו
           </Button>
         ) : null}

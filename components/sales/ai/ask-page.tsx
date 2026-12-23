@@ -25,8 +25,7 @@ export function AskPage() {
   const handleConsumed = useCallback(() => set({ q: null }), [set]);
   return (
     <AppPage className="flex min-h-[calc(100dvh-124px-env(safe-area-inset-bottom))] flex-col lg:min-h-[calc(100dvh-56px)]">
-      {/* The shared 1120 frame keeps the h1 where every other page's sits; the 760 chat column starts at it (as settings does). */}
-      <div className="flex w-full max-w-[760px] flex-1 flex-col space-y-6">
+      <div className="mx-auto flex w-full max-w-[760px] flex-1 flex-col space-y-6">
         <PageHeader title="שאלו את הנתונים" />
         {!session.loading && session.user && !session.canAskAi ? (
           <EmptyState text="אין הרשאה לפעולה הזו." />

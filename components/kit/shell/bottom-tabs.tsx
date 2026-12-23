@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Plus } from "lucide-react";
+import { Plus, Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { BottomTab as SalesBottomTab } from "@/components/kit/shell/sales/sales-nav";
 import { badgeCount } from "@/lib/format/display";
@@ -35,9 +35,9 @@ export function BottomTabs({ tabs, activeKey, onReport, reportContext, canReport
   return (
     <nav
       aria-label={ariaLabel}
-      className="fixed inset-x-0 bottom-0 z-40 border-t bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur"
+      className="fixed inset-x-0 bottom-0 z-40 border-t bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur"
     >
-      <ul className="mx-auto grid h-16 max-w-lg grid-cols-5">
+      <ul className={cn("mx-auto grid h-16 max-w-lg", tabs.length === 4 ? "grid-cols-4" : "grid-cols-5")}>
         {tabs.map((tab) => {
           if (tab.centre) {
             return (
@@ -48,10 +48,10 @@ export function BottomTabs({ tabs, activeKey, onReport, reportContext, canReport
                   aria-label={tab.badge ? `${tab.label} · יש הצעה למסך הזה` : tab.label}
                   className={cn("-mt-3 flex flex-col items-center gap-0.5 rounded-full", tokens.focusRing)}
                 >
-                  <span className="relative flex h-14 w-14 items-center justify-center rounded-full border bg-card text-[22px] text-primary ring-4 ring-background">
-                    <span aria-hidden>{tab.glyph ?? "✦"}</span>
+                  <span className="relative flex h-14 w-14 items-center justify-center rounded-full bg-primary-fill text-primary-fill-foreground shadow-float ring-4 ring-card">
+                    {tab.key === "ask" ? <Sparkles aria-hidden className="h-6 w-6" /> : <span aria-hidden>{tab.glyph}</span>}
                     {/* A proactive suggestion for this page (✦ שאלו): one quiet dot, never a number. */}
-                    {tab.badge ? <span aria-hidden data-suggestion-dot className="absolute end-1 top-1 h-2.5 w-2.5 rounded-full bg-primary ring-2 ring-card" /> : null}
+                    {tab.badge ? <span aria-hidden data-suggestion-dot className="absolute end-1 top-1 h-2.5 w-2.5 rounded-full bg-due ring-2 ring-card" /> : null}
                   </span>
                   <span className="text-[11px] font-medium text-primary">{tab.label}</span>
                 </button>
@@ -99,7 +99,7 @@ export function BottomTabs({ tabs, activeKey, onReport, reportContext, canReport
               <Link
                 href={tab.href ?? "/sales"}
                 aria-current={active ? "page" : undefined}
-                className={cn("relative flex h-16 flex-col items-center justify-center gap-1 text-[11px] font-medium", tokens.focusRing, active ? "text-primary" : "text-muted-foreground")}
+                className={cn("relative flex h-16 flex-col items-center justify-center gap-1 text-[11px] font-medium", tokens.focusRing, active ? "font-semibold text-primary before:absolute before:inset-x-1/4 before:top-0 before:h-0.5 before:rounded-full before:bg-primary" : "text-muted-foreground")}
               >
                 {Icon ? <Icon className="h-5 w-5" aria-hidden /> : null}
                 <span>{tab.label}</span>

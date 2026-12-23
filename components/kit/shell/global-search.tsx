@@ -81,13 +81,14 @@ function useSearch(query: string) {
 function useOptions(query: string) {
   const pathname = usePathname() || "/admin";
   const search = useSearch(query);
+  const canAsk = Boolean(useAssistantDock().available);
   const context = useCurrentScreenContext(pathname);
   // Re-read on every keystroke so a question asked a moment ago shows up (client-only: the list renders on focus).
   const recents = useMemo(() => (typeof window === "undefined" ? [] : readRecent(search.userId)), [search.userId, query]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const options = useMemo<Option[]>(() => {
     if (!search.q) {
-      const chips = search.role
+      const chips = canAsk && search.role
         ? chipsForScreen(activeNavKey(pathname), {
           role: search.role,
           counts: (context.counts as Record<string, number> | undefined) ?? {},
@@ -96,13 +97,13 @@ function useOptions(query: string) {
         : [];
       return [
         ...chips.map((chip) => ({ kind: "chip" as const, label: chip.label, prompt: chip.prompt || chip.label })),
-        ...recents.map((recent) => ({ kind: "recent" as const, recent })),
+        ...recents.filter((recent) => canAsk || recent.kind === "record").map((recent) => ({ kind: "recent" as const, recent })),
       ];
     }
-    return [...search.hits.map((hit) => ({ kind: "hit" as const, hit })), { kind: "ask" as const, q: search.q }];
-  }, [search.q, search.hits, search.role, recents, pathname, context.counts, context.filters]);
+    return [...search.hits.map((hit) => ({ kind: "hit" as const, hit })), ...(canAsk ? [{ kind: "ask" as const, q: search.q }] : [])];
+  }, [canAsk, search.q, search.hits, search.role, recents, pathname, context.counts, context.filters]);
 
-  return { ...search, options };
+  return { ...search, canAsk, options };
 }
 
 function OptionList({ options, activeIndex, setActiveIndex, onSelect, listId, searching, q }: {
@@ -166,6 +167,7 @@ function useSelect(userId: string, onDone: () => void) {
   const router = useRouter();
   const dock = useAssistantDock();
   return (option: Option) => {
+    if (!dock.available && option.kind !== "hit" && !(option.kind === "recent" && option.recent.href)) return;
     onDone();
     if (option.kind === "hit") {
       pushRecent(userId, { kind: "record", label: option.hit.label, href: option.hit.href });
@@ -189,7 +191,7 @@ function useSelect(userId: string, onDone: () => void) {
 function defaultOptionIndex(options: Option[], q: string): number {
   if (!q.trim()) return 0;
   const exact = options.findIndex((option) => option.kind === "hit" && option.hit.exact);
-  return exact >= 0 ? exact : Math.max(0, options.length - 1);
+  return exact >= 0 ? exact : options.at(-1)?.kind === "ask" ? options.length - 1 : 0;
 }
 
 function keyHandler(options: Option[], activeIndex: number, setActiveIndex: (index: number) => void, select: (option: Option) => void, onEscape: () => void, q: string) {
@@ -259,13 +261,13 @@ function SearchField({ className }: { className?: string }) {
       <input
         ref={inputRef}
         role="combobox"
-        aria-label="חיפוש או שאלה"
+        aria-label={model.canAsk ? "חיפוש או שאלה" : "חיפוש"}
         aria-expanded={showDropdown}
         aria-controls={listId}
         aria-activedescendant={showDropdown && model.options[activeIndex] ? `${listId}-${activeIndex}` : undefined}
         autoComplete="off"
         value={query}
-        placeholder={SEARCH_PLACEHOLDER}
+        placeholder={model.canAsk ? SEARCH_PLACEHOLDER : "חיפוש במערכת"}
         onChange={(event) => {
           setQuery(event.target.value);
           resetActive();
@@ -274,11 +276,11 @@ function SearchField({ className }: { className?: string }) {
         onFocus={() => setOpen(true)}
         onBlur={() => setTimeout(() => setOpen(false), 150)}
         onKeyDown={(event) => keyHandler(model.options, activeIndex, setActiveIndex, select, close, query)(event)}
-        className="h-9 w-full rounded-md border border-input bg-card pe-20 ps-9 text-[13px] placeholder:text-ink-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="h-9 w-full rounded-lg border border-border bg-sunken/60 transition-colors focus-visible:bg-card pe-20 ps-9 text-[13px] placeholder:text-ink-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       />
       <span className="pointer-events-none absolute end-2 top-1/2 flex -translate-y-1/2 items-center gap-1">
         {model.searching ? <Loader2 className="h-3.5 w-3.5 animate-spin text-ink-3" aria-label="מחפש…" /> : null}
-        {!query ? <kbd className="rounded border bg-sunken px-1.5 font-sans text-[11px] text-muted-foreground">Ctrl K</kbd> : null}
+        {!query ? <kbd className="rounded border bg-card px-1.5 font-sans text-[11px] text-muted-foreground">Ctrl K</kbd> : null}
       </span>
       {showDropdown ? (
         <div className="absolute start-0 top-full z-50 mt-1 max-h-[min(70dvh,520px)] w-full min-w-[420px] overflow-y-auto rounded-lg border bg-popover text-popover-foreground shadow-float" onMouseDown={(event) => event.preventDefault()}>
@@ -314,14 +316,14 @@ function SearchOverlay({ onClose }: { onClose: () => void }) {
           <input
             autoFocus
             role="combobox"
-            aria-label="חיפוש או שאלה"
+            aria-label={model.canAsk ? "חיפוש או שאלה" : "חיפוש"}
             aria-expanded
             aria-controls={listId}
             autoComplete="off"
             inputMode={/^\d+$/.test(query) ? "numeric" : "search"}
             enterKeyHint="search"
             value={query}
-            placeholder="חיפוש או שאלה"
+            placeholder={model.canAsk ? "חיפוש או שאלה" : "חיפוש במערכת"}
             onChange={(event) => {
               setQuery(event.target.value);
               resetActive();
