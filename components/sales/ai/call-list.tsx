@@ -74,7 +74,7 @@ export function CallList({ rows, table, content, onChange }: { onChange?: (row: 
           <Table2 aria-hidden size={16} />{showTable ? "חזרה לרשימה" : "טבלה ואקסל"}
         </button>
       </header>
-      <div key={String(showTable)} className="call-view" style={{ minHeight: rows.length * 71 }}>
+      <div key={String(showTable)} className="call-view" style={{ minHeight: Math.max(rows.length * 71, 85 + rows.length * 46) }}>
       {showTable ? <AiTableArtifactView table={{...table, columns}} selectedClient={current.ref} embedded /> : (
         <>
           {rows.map(({name,ref,fields}, index) => (

@@ -58,12 +58,15 @@ export function AssistantThread({ turns, busy, startedAt, stages, error, errorTo
       scroller.current?.scrollTo({ top: 0 });
       return;
     }
-    const result = busy ? pendingAnswer.current : last?.role === "assistant" && !error ? lastAnswer.current : null;
+    // Leave the previous result on screen during follow-ups. Only the short
+    // progress row scrolls into view until the new answer is ready.
+    const result = busy ? (turns.length === 1 ? pendingAnswer.current : null)
+      : last?.role === "assistant" && !error ? lastAnswer.current : null;
     if (result && scroller.current) {
       const question = result.previousElementSibling;
       const anchor = question instanceof HTMLElement && question.hasAttribute("data-thread-question") &&
         question.offsetHeight < scroller.current.clientHeight / 3 ? question : result;
-      scroller.current.scrollTo({ top: anchor.offsetTop - 12, behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "instant" : "smooth" });
+      scroller.current.scrollTo({ top: anchor.offsetTop - 10, behavior: turns.length > 2 || window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "instant" : "smooth" });
     } else bottom.current?.scrollIntoView({ behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "instant" : "smooth", block: "end" });
   }, [turns.length, busy, last?.role, error]);
 
@@ -85,7 +88,7 @@ export function AssistantThread({ turns, busy, startedAt, stages, error, errorTo
                 onAsk={onAsk}
                 disabled={busy}
                 onSaveReport={(tableId) => handleSaveReport(index, tableId)}
-                animate={Boolean(turn.at && index === turns.length - 1 && fresh(turn.at))}
+                animate={Boolean(turn.at && index === 1 && index === turns.length - 1 && fresh(turn.at))}
               />
             ) : (
               <p className="text-[14px]">{turn.content}</p>

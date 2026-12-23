@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { ArrowUpLeft, Copy } from "lucide-react";
 import type { AiTableArtifact } from "@/lib/ai/tables/types";
@@ -22,7 +22,7 @@ export function singleOpenRequest(table: AiTableArtifact) {
   return { doc, id, item, supplier, remaining, unit };
 }
 
-export function PurchaseCheck({ data }: { data: NonNullable<ReturnType<typeof singleOpenRequest>> }) {
+export function PurchaseCheck({ data, notes }: { notes?: ReactNode; data: NonNullable<ReturnType<typeof singleOpenRequest>> }) {
   const { doc, id, item, supplier, remaining, unit } = data;
   const [copy, setCopy] = useState<"idle" | "done" | "failed">("idle");
   const quantity = remaining.toLocaleString("he-IL", { maximumSignificantDigits: 16 }) + (unit ? " " + unit : "");
@@ -35,6 +35,8 @@ export function PurchaseCheck({ data }: { data: NonNullable<ReturnType<typeof si
         <div><dt>ספק</dt><dd><Link href={"/purchasing/suppliers?q=" + encodeURIComponent(supplier)} target="_blank" rel="noopener noreferrer" aria-label={"חיפוש ספק בחלון חדש · " + supplier}>{supplier}<ArrowUpLeft size={16} aria-hidden /></Link></dd></div>
         <div><dt>יתרה בבקשה</dt><dd><bdi>{quantity}</bdi>{!unit && <small> ללא יחידה</small>}</dd></div>
       </dl>
+      <div className="purchase-action">
+      {notes}
       <details>
         <summary><PressIcon name="followUps" />נוסח לבירור מול הספק</summary>
         <p>{draft}</p>
@@ -42,6 +44,7 @@ export function PurchaseCheck({ data }: { data: NonNullable<ReturnType<typeof si
           <Copy size={16} aria-hidden /><span aria-live="polite">{copy === "done" ? "הנוסח הועתק" : copy === "failed" ? "ההעתקה נכשלה · נסו שוב" : "העתקת הנוסח"}</span>
         </button>
       </details>
+      </div>
     </section>
   );
 }

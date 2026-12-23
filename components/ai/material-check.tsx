@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { AiTableArtifact } from "@/lib/ai/tables/types";
 import { PressIcon } from "@/components/kit/press-icons";
 import type { AskInput } from "./assistant-types";
@@ -15,7 +16,8 @@ export function singleOrderReadiness(table: AiTableArtifact) {
   return { id, required, ready, requested, unknown };
 }
 
-export function MaterialCheck({ data, onAsk, disabled }: {
+export function MaterialCheck({ data, onAsk, disabled, notes }: {
+  notes?: ReactNode;
   data: NonNullable<ReturnType<typeof singleOrderReadiness>>;
   onAsk?: (input: AskInput) => void;
   disabled?: boolean;
@@ -38,6 +40,7 @@ export function MaterialCheck({ data, onAsk, disabled }: {
           <div key={s.label}><dt><i style={{ background: s.color }} />{s.label}</dt><dd>{s.count}</dd></div>
         ))}
       </dl>
+      {notes}
       {onAsk && unknown > 0 ? (
         <button type="button" className="inventory-evidence" disabled={disabled} onClick={() => onAsk({
           label: "פירוט פריטים לאימות במחסן · פק״ע " + id,

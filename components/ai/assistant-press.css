@@ -153,7 +153,7 @@
  .ask-welcome:has(.ask-topics) li button{min-height:60px}
 }
 @media(prefers-reduced-motion:no-preference){
- .call-view{animation:sales-question .2s ease-out}
+ .call-view{animation:press-answer .24s ease-out}
 }
 
 /* Reading the thread by its returned artifacts. */
@@ -184,7 +184,7 @@
 
 /* Reserve one reading position while the answer replaces its progress line. */
 [data-assistant-panel] [role=log]{overflow-anchor:none}
-[data-assistant-panel] [role=log]>.thread-pending,
+[data-assistant-panel] [role=log]>.thread-pending:nth-child(2),
 [data-assistant-panel] [role=log][aria-busy=false]>article:last-of-type:not(:has(~ [data-thread-question])){min-height:calc(100% - 64px)}
 [data-assistant-panel] [role=log]>article:has(~ [data-thread-question]) .press-followups{display:none}
 .purchase-check dl{margin:12px 0 10px}
@@ -210,6 +210,25 @@
 [data-assistant-panel=sheet] [role=log] article>div>*+*{margin-top:8px}
 .material-check .inventory-evidence{background:hsl(var(--primary-tint));color:hsl(var(--primary));margin-top:8px}
 .material-check .inventory-evidence+button{margin-top:6px}
-[data-assistant-panel][data-expanded=true] .material-check{max-width:590px;padding:22px}
+[data-assistant-panel][data-expanded=true] .material-check{padding:22px}
 [data-assistant-panel][data-expanded=true] .purchase-check details:not([open]) summary{background:hsl(var(--primary-fill));color:hsl(var(--primary-fill-foreground))}
 [data-assistant-panel][data-expanded=true] header p,[data-assistant-panel][data-expanded=true] form button,[data-assistant-panel][data-expanded=true] form textarea{font-size:15px}
+
+.material-check ul{margin:6px 0 10px}
+.purchase-action ul{margin:0 0 12px}
+[data-assistant-panel][data-expanded=true] .purchase-check{display:grid;grid-template-columns:1fr 1fr;column-gap:28px;row-gap:16px}
+[data-assistant-panel][data-expanded=true] .purchase-check h3{grid-column:1/-1}
+[data-assistant-panel][data-expanded=true] .purchase-check dl{margin:0}
+[data-assistant-panel][data-expanded=true] .purchase-action{border-inline-start:1px solid hsl(var(--border));padding-inline-start:24px}
+[data-assistant-panel][data-expanded=true] .purchase-action ul{font-size:16px}
+[data-assistant-panel][data-expanded=true] article>div>p:first-child{font-size:21px}
+[data-assistant-panel][data-expanded=true] article>div>div:has(>details)>details summary{font-size:15px}
+[data-assistant-panel=sheet] [role=log]>[data-thread-question]:has(+article [data-chart-type=bar_list]){margin-bottom:0}
+[data-assistant-panel=sheet] [role=log] article:has([data-chart-type=bar_list])>div>*{margin-block:6px 0}
+[data-assistant-panel=sheet] [data-chart-type=bar_list] ol+button{margin-top:6px}
+[data-assistant-panel=sheet] [data-chart-type=bar_list]>div{padding-block:4px 8px}
+[data-assistant-panel=sheet] [data-chart-type=bar_list]>header{padding-top:8px}
+[data-assistant-panel=sheet] [role=log] article:has([data-chart-type=bar_list])>div>ul{line-height:21px}
+@media(prefers-reduced-motion:no-preference){
+ [data-assistant-panel] [role=log] article:not([data-answer-index="1"]){animation:sales-question .2s ease-out}
+}

@@ -207,6 +207,17 @@ export function AssistantAnswerView({ answer, stages, question, onAsk, disabled,
   const later = (ms: number) => (animate ? { animationDelay: `${ms}ms` } : undefined);
   const appear = animate ? "animate-in fade-in-0 slide-in-from-bottom-1 fill-mode-both duration-300 motion-reduce:animate-none" : "";
 
+  const answerNotes = notes.length ? (
+        <ul className={cn("space-y-1.5 text-[15px] leading-6", appear)} style={later(220)}>
+          {notes.map((note, index) => (
+            <li key={index} className="flex gap-2">
+              <span aria-hidden className="mt-2 h-1 w-1 shrink-0 rounded-full bg-ink-3" />
+              <span className="min-w-0"><BidiText text={note} />{index === undoNote && memoryUndo ? <MemoryUndo action={memoryUndo} /> : null}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null;
+
   return (
     <div className={cn("min-w-0 space-y-3.5", className)}>
       {answer.headline ? (
@@ -247,8 +258,8 @@ export function AssistantAnswerView({ answer, stages, question, onAsk, disabled,
       ) : null}
       {readiness || purchase ? (
         <div className={appear} style={later(160)}>
-          {readiness && <MaterialCheck data={readiness} onAsk={onAsk} disabled={disabled} />}
-          {purchase && <PurchaseCheck key={tables[0].id} data={purchase} />}
+          {readiness && <MaterialCheck notes={answerNotes} data={readiness} onAsk={onAsk} disabled={disabled} />}
+          {purchase && <PurchaseCheck notes={answerNotes} key={tables[0].id} data={purchase} />}
           {tables[0].note ? <p className="mt-2 text-sm text-muted-foreground">{tables[0].note}</p> : null}
           <details className="mt-1">
             <summary className="cursor-pointer py-3 font-medium">טבלת המקור וייצוא לאקסל</summary>
@@ -273,16 +284,7 @@ export function AssistantAnswerView({ answer, stages, question, onAsk, disabled,
           {fold ? <button type="button" onClick={() => setExpanded(true)} className="mt-1 text-[13px] font-medium text-primary hover:underline">הצג עוד</button> : null}
         </div>
       ) : null}
-      {notes.length ? (
-        <ul className={cn("space-y-1.5 text-[15px] leading-6", appear)} style={later(220)}>
-          {notes.map((note, index) => (
-            <li key={index} className="flex gap-2">
-              <span aria-hidden className="mt-2 h-1 w-1 shrink-0 rounded-full bg-ink-3" />
-              <span className="min-w-0"><BidiText text={note} />{index === undoNote && memoryUndo ? <MemoryUndo action={memoryUndo} /> : null}</span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      {!readiness && !purchase ? answerNotes : null}
 
       {materialId && onAsk ? (
         <button type="button" disabled={disabled} onClick={() => onAsk({
