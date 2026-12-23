@@ -27,6 +27,7 @@ const IGNORED_WRITE = new Set([
   "sync_bina_changed_rows", "refresh_procurement_invoice_lines", "refresh_bina_data_quality", "prune_bina_sync_history",
   "bina_sync_runs", "bina_sync_table_runs", "bina_sync_log",
   "cleanup_old_notifications", "check_due_jobs_and_notify", "check_maintenance_due_and_notify", "notifications",
+  "portal_briefings", "portal_push_devices", "portal_deliveries", "claim_portal_deliveries",
   "portal_access_audit", "consume_sales_login_rate_limit", "sales_login_rate_limits",
 ]);
 const IGNORED_PREFIX = /^(ai_|whatsapp_message)/;

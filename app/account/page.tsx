@@ -55,6 +55,7 @@ export default function Account() {
   return (
     <AppPage variant="reading" className="max-w-[720px]">
       <PageHeader title="החשבון שלי" context={user ? roleLabels[user.portal_role] : undefined} showTitleOnPhone />
+      <Button variant="outline" onClick={() => router.push("/account/automations")}>דוח יומי והתראות</Button>
       <Section title="פרטים">
         <dl className="grid grid-cols-[120px_1fr] gap-y-2 text-[14px]">
           <dt className="text-muted-foreground">שם</dt>

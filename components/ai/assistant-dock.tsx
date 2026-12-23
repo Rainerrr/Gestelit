@@ -1,5 +1,7 @@
 "use client";
 
+import { briefingTime } from "@/lib/automations/schedule";
+
 import { singleOrderReadiness } from "./material-check";
 import { singleOpenRequest } from "./purchase-check";
 import { AssistantReview } from "./assistant-review";
@@ -286,6 +288,12 @@ export function AssistantDockProvider({ children, enabled = true }: { children: 
   const ask = useCallback(async (input: AskInput, scope?: Record<string, unknown>) => {
     const prompt = input.prompt.trim();
     if (!enabled || !prompt || busyRef.current) return;
+    const time = briefingTime(prompt);
+    if (time) {
+      setOpenFor(false);
+      router.push("/account/automations?time=" + encodeURIComponent(time));
+      return;
+    }
     busyRef.current = true;
     setOpenFor(true);
     setUrlOpen(true);
@@ -398,7 +406,7 @@ export function AssistantDockProvider({ children, enabled = true }: { children: 
         setState((previous) => ({ ...previous, busy: false, startedAt: null, liveTables: [], liveCharts: [] }));
       }
     }
-  }, [enabled, pathname, setUrlOpen, setOpenFor, title, userKey]);
+  }, [enabled, pathname, router, setUrlOpen, setOpenFor, title, userKey]);
 
   const stop = useCallback(() => {
     const pending = active.current;

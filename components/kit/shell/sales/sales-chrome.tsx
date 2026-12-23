@@ -126,7 +126,7 @@ export function SalesChrome({ children, portalNav }: { children: ReactNode; port
     ? `${todayCount === 1 ? "לקוח אחד" : `${todayCount} לקוחות`} לחזור אליהם היום. למי קודם? ›`
     : null;
   const handleAsk = (q?: string) => router.push(askHref(q ?? null, currentPath(), { phone: false, ...askContextForPath(pathname) }), { scroll: false });
-  const launcher = reportOpen || !session.canAskAi || pathname === "/sales/ai" ? null : (
+  const launcher = (!isDesktop && pathname === "/account/automations") || reportOpen || !session.canAskAi || pathname === "/sales/ai" ? null : (
     <AssistantLauncher
       open={askOpen}
       onOpen={() => handleAsk()}

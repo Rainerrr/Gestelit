@@ -125,6 +125,7 @@ export type PageEntry = { path: string; label: string; roles: NavRole[] | "all";
 
 export const PAGE_ENTRIES: PageEntry[] = [
   { path: "/alerts", label: "התראות", roles: "all" },
+  { path: "/account/automations", label: "דוח יומי והתראות", roles: "all" },
   { path: "/account/memory", label: "מה העוזר זוכר", roles: "all" },
   { path: "/account", label: "החשבון שלי", roles: "all" },
   { path: "/admin/ask/table", label: "שאלו", roles: ["admin", "purchasing"] },

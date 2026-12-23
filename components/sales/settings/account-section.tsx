@@ -1,5 +1,7 @@
 "use client";
 
+import { detachDevice } from "@/lib/automations/device";
+
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
@@ -18,6 +20,7 @@ export function AccountSection() {
 
   const handleLogout = async () => {
     setBusy(true);
+    await detachDevice().catch(() => null);
     await fetch("/api/auth/session", { method: "DELETE" }).catch(() => null);
     try {
       localStorage.removeItem("isAdmin");
@@ -41,6 +44,7 @@ export function AccountSection() {
             {user.email ? <span className="text-muted-foreground"> · <bdi dir="ltr">{user.email}</bdi></span> : null}
           </p>
         ) : null}
+        <Button variant="outline" className="h-11 w-full sm:w-auto lg:h-9" onClick={() => router.push("/account/automations")}>דוח יומי והתראות</Button>
         <Button variant="outline" className="h-11 w-full sm:w-auto lg:h-9" disabled={busy} onClick={() => void handleLogout()}>יציאה</Button>
       </div>
     </Section>

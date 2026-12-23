@@ -1,8 +1,10 @@
 "use client";
 
+import { briefingTime } from "@/lib/automations/schedule";
+
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { TODAY_CALLS_QUESTION } from "@/lib/sales/call-queue";
 import { CallList, callListRows, todayCallRows } from "./call-list";
 import { useAnswerFormat } from "@/components/ai/answer-format";
@@ -237,9 +239,12 @@ export function AskPanel({ variant, q, scope, client, title, closeButton, onQues
     el.style.height = "auto";
     el.style.height = el.scrollHeight + "px";
   }, [input]);
+  const router = useRouter();
   const submitDraft = () => {
     if (!input.trim() || busy || session.loading || format.tooLong) return;
-    ask(format.question(input));
+    const time = briefingTime(input);
+    if (time) router.push("/account/automations?time=" + encodeURIComponent(time));
+    else ask(format.question(input));
     setInput("");
     format.reset();
   };

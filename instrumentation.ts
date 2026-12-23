@@ -13,4 +13,8 @@ export async function register() {
   }
   const { scheduleBootWarmup } = await import("./lib/server/warmup");
   scheduleBootWarmup();
+  if (process.env.GESTELIT_AUTOMATIONS === "enabled" && process.env.NEXT_PHASE !== "phase-production-build") {
+    const { startDispatcher } = await import("./lib/automations/dispatch");
+    startDispatcher();
+  }
 }

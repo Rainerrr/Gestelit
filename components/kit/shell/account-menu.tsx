@@ -1,5 +1,7 @@
 "use client";
 
+import { detachDevice } from "@/lib/automations/device";
+
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -89,6 +91,7 @@ export type AccountLink = { label: string; href: string };
 /** Portal account items (admin spec §2.2): החשבון שלי · מה העוזר זוכר. */
 export const PORTAL_ACCOUNT_LINKS: AccountLink[] = [
   { label: "החשבון שלי", href: "/account" },
+  { label: "דוח יומי והתראות", href: "/account/automations" },
   { label: "מה העוזר זוכר", href: "/account/memory" },
 ];
 
@@ -107,6 +110,7 @@ export function AccountMenu({ trigger, showClients, align = "end", side, links }
 
   const handleLogout = async () => {
     setOpen(false);
+    await detachDevice().catch(() => null);
     await fetch("/api/auth/session", { method: "DELETE" }).catch(() => null);
     try {
       localStorage.removeItem("isAdmin");
