@@ -47,6 +47,21 @@ const cellHref = (key: string, value: AiTableCell) => {
   return null;
 };
 
+/** Sales answers stay in the scoped directory. Without a stable reference, show matches instead of guessing an account. */
+export function salesClientRef(row: Record<string, AiTableCell>) {
+  if (typeof row.client_ref === "string" && /^(?:bina:\d+|local:[a-f0-9-]{36})$/i.test(row.client_ref)) {
+    return row.client_ref;
+  }
+  const code = String(row.customer_code ?? "").trim();
+  return /^[1-9]\d*$/.test(code) ? "bina:" + code : null;
+}
+
+function salesClientHref(row: Record<string, AiTableCell>, name: string) {
+  const ref = salesClientRef(row);
+  if (ref) return "/sales/clients/" + encodeURIComponent(ref);
+  return "/sales/clients?q=" + encodeURIComponent(name);
+}
+
 /** The row's own currency when it has a currency column; otherwise the column's, then the table's. */
 const rowCurrency = (columns: AiTableColumn[], row: Record<string, AiTableCell>, fallback: string) => {
   for (const column of columns) {
@@ -173,7 +188,8 @@ const toTsv = (table: AiTableArtifact) =>
  * Table links no longer expire (P7: the store keeps the owner and hash checks and ignores expires_at), so a table
  * from an older conversation still downloads; `expiresAt` on stored answers is ignored. `now` is kept for callers.
  */
-export function AiTableArtifactView({ table, openHref, question, className, full = false, embedded = false }: {
+export function AiTableArtifactView({ table, openHref, question, className, full = false, embedded = false, selectedClient }: {
+  selectedClient?: string;
   table: AiTableArtifact;
   now?: number;
   openHref?: string | null;
@@ -234,22 +250,22 @@ export function AiTableArtifactView({ table, openHref, question, className, full
   const note = table.note?.replace(REFRESH_NOTE, "").trim() || null;
 
   return (
-    <section ref={surfaceRef} dir="rtl" aria-label={table.title} className={cn(embedded ? "" : "overflow-hidden rounded-lg border bg-card", className)}>
-      <header className={cn("flex flex-wrap items-center gap-2", embedded ? "pb-2" : "border-b px-3 py-2")}>
-        <h4 className="min-w-0 flex-1 truncate text-[13px] font-semibold" title={table.title}><BidiText text={table.title} /></h4>
-        {loaded > 0 ? <span className="num text-[12px] text-muted-foreground">{rowsText}</span> : null}
+    <section ref={surfaceRef} dir="rtl" aria-label={table.title} className={cn(embedded ? "" : "overflow-hidden rounded-2xl border bg-card shadow-sm", className)}>
+      <header hidden={Boolean(embedded && selectedClient)} className={cn(embedded && selectedClient ? "hidden" : "flex flex-wrap items-center gap-2", embedded ? "pb-2" : "border-b px-3 py-2")}>
+        <h4 className="min-w-0 flex-1 truncate text-[14px] font-semibold" title={table.title}><BidiText text={table.title} /></h4>
+
         {tableHref && loaded > 0 ? (
-          <Button asChild variant="ghost" size="sm" className="h-8 px-2 text-[12px]">
+          <Button asChild variant="ghost" size="sm" className="h-10 px-2 text-[13px]">
             <Link href={tableHref}>⤢ פתיחה כטבלה</Link>
           </Button>
-        ) : !full && loaded > 0 ? (
+        ) : !selectedClient && !full && loaded > 0 ? (
           // A table without its own page (the sales chat): the same "⤢ פתיחה כטבלה", as a wide view of every column.
-          <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-[12px]" onClick={() => setExpanded(true)}>⤢ פתיחה כטבלה</Button>
+          <Button type="button" variant="ghost" size="sm" className="h-10 px-2 text-[13px]" onClick={() => setExpanded(true)}>⤢ פתיחה כטבלה</Button>
         ) : null}
       </header>
       {loaded > 0 ? (
         <div className={cn("overflow-x-auto overscroll-x-contain", embedded && "rounded-md border")} tabIndex={0} role="region" aria-label={`תצוגה מקדימה: ${table.title}`}>
-          <table className={cn("w-full border-collapse text-[13px]", !fitted && "min-w-max")}>
+          <table className={cn("w-full border-collapse text-[14px]", !fitted && "min-w-max")}>
             <thead className="bg-sunken">
               <tr className="border-b border-rule-strong">
                 {columns.map((column, index) => (
@@ -257,7 +273,7 @@ export function AiTableArtifactView({ table, openHref, question, className, full
                     key={column.key}
                     scope="col"
                     title={column.derived ? "נגזר מתיאור הפריט" : undefined}
-                    className={cn("h-8 text-[12px] font-semibold text-muted-foreground", fitted ? cn(narrowPad ? "px-1.5" : "px-2", "py-1 leading-4") : "whitespace-nowrap px-2.5", isNumeric(column) ? "text-end" : "text-start", index === 0 && "sticky start-0 bg-sunken")}
+                    className={cn("h-9 text-[13px] font-semibold text-muted-foreground", fitted ? cn(narrowPad ? "px-1.5" : "px-2", "py-1 leading-4") : "whitespace-nowrap px-2.5", isNumeric(column) ? "text-end" : "text-start", index === 0 && "sticky start-0 bg-sunken")}
                   >
                     {/* Hours read h:mm on screen, so the unit in the header says so ("השבתה (ש:ד)"); the file keeps (ש׳). */}
                     {column.type === "hours" ? column.label.replace(/\((?:ש׳|שעות)\)/, "(ש:ד)") : column.label}{column.derived ? " *" : ""}
@@ -268,10 +284,12 @@ export function AiTableArtifactView({ table, openHref, question, className, full
             </thead>
             <tbody className="divide-y divide-border">
               {rows.map((row, rowIndex) => (
-                <tr key={rowIndex} className="h-9 hover:bg-sunken">
+                <tr key={rowIndex} data-current-client={selectedClient && salesClientRef(row) === selectedClient ? "true" : undefined} className="h-10 hover:bg-sunken">
                   {columns.map((column, index) => {
                     const value = row[column.key];
                     const text = formatAiCell(column, value, cellCurrency(table.columns, column, row, currency), { agorot: agorot[column.key] });
+                    const customerHref = table.downloadUrl.startsWith("/api/sales/") && column.key === "customer_name" && text !== display.DASH
+                      ? salesClientHref(row, text) : null;
                     const jobHref = adminTable && text !== display.DASH ? cellHref(column.key, value) : null;
                     return (
                       <td
@@ -280,8 +298,12 @@ export function AiTableArtifactView({ table, openHref, question, className, full
                         style={fitted && textCaps[column.key] ? { maxWidth: textCaps[column.key] } : undefined}
                         className={cn(fitted ? (narrowPad ? "px-1.5" : "px-2") : "px-2.5", isNumeric(column) ? "whitespace-nowrap text-end num" : cn(fitted ? (textCaps[column.key] ? "" : "max-w-[7.5rem]") : "max-w-[16rem]", "truncate text-start"), index === 0 && "sticky start-0 bg-card", text === display.DASH && "text-ink-3")}
                       >
-                        {jobHref ? (
-                          <Link href={jobHref} className="text-primary hover:underline"><bdi dir="ltr">{text}</bdi></Link>
+                        {customerHref ? (
+                          <Link href={customerHref} className="inline-flex min-h-11 max-w-full items-center font-semibold text-primary underline decoration-primary/40 underline-offset-4">
+                            <bdi className="truncate">{text}</bdi>
+                          </Link>
+                        ) : jobHref ? (
+                          <Link href={jobHref} className="inline-flex min-h-10 items-center font-semibold text-primary underline decoration-primary/40 underline-offset-4"><bdi dir="ltr">{text}</bdi></Link>
                         ) : isNumeric(column) || column.type === "id" ? <bdi dir="ltr">{text}</bdi> : <BidiText text={text} />}
                       </td>
                     );
@@ -309,8 +331,8 @@ export function AiTableArtifactView({ table, openHref, question, className, full
       ) : (
         <p className="px-3 py-3 text-[13px] text-ink-3">לא נמצאו שורות בטווח ובחיפוש הזה. נסו טווח רחב יותר או חיפוש לפי ספק.</p>
       )}
-      {loaded > 0 ? <footer className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted-foreground", embedded ? "pt-2" : "border-t px-3 pb-3 pt-2")}>
-        <span className="num">{countLine}</span>
+      {loaded > 0 ? <footer className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted-foreground", embedded ? "pt-2" : "border-t px-3 py-2")}>
+        {rows.length < table.totalRows || table.truncated ? <span className="num">{countLine}</span> : null}
         {hidden > 0 ? (
           <button type="button" onClick={() => setShowAll(true)} className="font-medium text-primary hover:underline">הצג הכל ({display.int(loaded)})</button>
         ) : showAll && loaded > PREVIEW && !full ? (
@@ -324,7 +346,7 @@ export function AiTableArtifactView({ table, openHref, question, className, full
         {loaded > 0 ? (
           <button
             type="button"
-            className="ms-auto inline-flex items-center gap-1 rounded px-1 hover:bg-sunken"
+            className="inline-flex min-h-9 items-center gap-1 rounded px-1 text-[13px] hover:bg-sunken"
             onClick={async () => {
               setCopied(await copyTextToClipboard(toTsv(table)));
               window.setTimeout(() => setCopied(false), 1800);
@@ -337,12 +359,13 @@ export function AiTableArtifactView({ table, openHref, question, className, full
         {note ? <p className="basis-full"><BidiText text={note.replace(/(^|[^\d.,])1 שורות/g, "$1שורה אחת")} /></p> : null}
         {hasDerived && !table.note?.includes("*") ? <p className="basis-full">עמודות עם * נגזרו מתיאור הפריט.</p> : null}
         <ExportCard
-          className="mt-1 basis-full"
+          compact
+          className={full || table.truncated || rows.length < table.totalRows ? "press-download mt-1 basis-full" : "press-download press-chart-export ms-auto"}
           href={table.downloadUrl}
           filename={table.filename ?? titleFilename(table.title)}
           rows={table.totalRows}
           columns={table.columns.length}
-          note="מתעדכן בכל הורדה"
+          note={full ? "מתעדכן בכל הורדה" : undefined}
         />
       </footer> : null}
       {expanded ? <ExpandedTable table={table} open={expanded} onOpenChange={setExpanded} /> : null}

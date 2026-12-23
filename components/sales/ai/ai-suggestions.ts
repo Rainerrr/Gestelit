@@ -18,6 +18,9 @@ export function askSuggestions(input: { isManager: boolean; scope: AskScope; cus
   if (input.customerName) out.push(`מה רשמתי מול ${input.customerName} החודש?`);
   out.push("אילו הצעות מחכות לתשובה?");
   if (input.jobNo !== null && input.jobNo !== undefined && input.jobNo !== "") out.push(`איפה עבודה ${input.jobNo}?`);
+  if (out.length < 3 && !input.customerName && !input.jobNo) {
+    out.push("לאילו לקוחות לא חזרתי החודש?", "כמה פגישות היו לי בכל שבוע החודש?");
+  }
   return out.slice(0, 4);
 }
 

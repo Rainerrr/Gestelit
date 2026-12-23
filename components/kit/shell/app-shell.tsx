@@ -229,7 +229,7 @@ function PortalChrome({ children, role, groups, badges }: { children: ReactNode;
           <main id="portal-main" className={cn("min-w-0 flex-1 overflow-x-clip", dock.available && "pb-20")}>{children}</main>
         </div>
         <AssistantDock variant="docked" />
-        {pathname !== "/sales/ai" ? <AssistantDockLauncher /> : null}
+        {pathname !== "/admin" && pathname !== "/sales/ai" ? <AssistantDockLauncher /> : null}
       </div>
     );
   }
@@ -240,13 +240,13 @@ function PortalChrome({ children, role, groups, badges }: { children: ReactNode;
     tabs.push({ key: item.key, label: item.label, href: navHref(item), icon: item.icon, badge: item.badge ? badges[item.badge] : undefined, badgeTone: item.badgeTone });
   }
   // The centre ✦ is the phone's floating entry; a page suggestion shows as one dot on it.
-  if (dock.available) tabs.push({ key: "ask", label: "שאלו", centre: true, glyph: "✦", onSelect: () => dock.open({ tab: "chat" }), badge: suggestion ? 1 : undefined });
+  if (dock.available) tabs.push({ key: "ask", label: "שאלו", centre: pathname !== "/admin", glyph: "✦", onSelect: () => dock.open({ tab: "chat" }), badge: suggestion && pathname !== "/admin" ? 1 : undefined });
   tabs.push({ key: "alerts", label: "התראות", href: "/alerts", icon: Bell });
   tabs.push({ key: "more", label: "עוד", icon: MoreHorizontal, onSelect: () => setMoreOpen(true) });
 
   return (
     <div className="min-h-dvh bg-background">
-      <PhoneHeader title={ownMeta?.title || routeTitle} back={ownMeta?.back ?? null} userName={user?.full_name ?? ""} accountLinks={PORTAL_ACCOUNT_LINKS} />
+      <PhoneHeader workspace={pathname.startsWith("/sales") ? "מכירות" : role === "purchasing" ? "רכש" : "ניהול"} title={ownMeta?.title || routeTitle} back={ownMeta?.back ?? null} userName={user?.full_name ?? ""} accountLinks={PORTAL_ACCOUNT_LINKS} />
       <OfflineBar />
       <main id="portal-main" className="min-w-0 overflow-x-clip pb-[calc(72px+env(safe-area-inset-bottom))]">{children}</main>
       <BottomTabs tabs={tabs} activeKey={pathname === "/alerts" ? "alerts" : activeKey} ariaLabel="ניווט ראשי" />

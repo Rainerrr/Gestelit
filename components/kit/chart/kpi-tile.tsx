@@ -90,7 +90,7 @@ export function KpiTile({ label, value, format = (n) => int(n), unit, delta, not
               <span>{unavailable}</span>
             ) : d ? (
               <span>
-                <span className={cn("num font-medium", TONE[d.tone])}>{d.text}</span> {delta?.compare}
+                <span className={cn("num font-medium", TONE[d.tone])}>{d.text}</span> <span className="kpi-comparison">{delta?.compare}</span>
               </span>
             ) : null}
             {note ? <span className={cn("block", d && "mt-0.5")}>{note}</span> : null}

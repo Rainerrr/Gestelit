@@ -1,5 +1,8 @@
 "use client";
 
+import { useState } from "react";
+import { PressMark } from "@/components/kit/press-icons";
+import type { AskInput } from "@/components/ai/assistant-types";
 import { cn } from "@/lib/utils";
 import type { AiChartArtifact } from "@/lib/ai/charts/types";
 import { chartTokens } from "@/components/ai/viz/palette";
@@ -10,30 +13,58 @@ import { useReducedMotion } from "@/components/ai/viz/use-reduced-motion";
  * A ranked list (top N): label · bar · value, one row each, RTL-native HTML (crisp at any width, readable labels
  * without rotation). The first bar is the highlight; "אחר" is quiet. Bars grow from the start edge.
  */
-export function BarList({ chart }: { chart: AiChartArtifact }) {
+export function BarList({ chart, onAsk, disabled }: { chart: AiChartArtifact; onAsk?: (input: AskInput) => void; disabled?: boolean }) {
+  const [indexSelected, select] = useState(0);
+  const pointSelected = chart.points[indexSelected] ?? chart.points[0];
+  const interactive = Boolean(onAsk && pointSelected && chart.xType === "category");
+  const count = pointSelected?.values[0];
+  const showCount = chart.unit === "count" && typeof count === "number" && Number.isInteger(count) && count > 0;
+  const orders = /הזמנות/.test(chart.title);
+  const caption = !showCount ? "בקשת פירוט בטבלה"
+    : count === 1 ? (orders ? "הצגת הזמנה אחת" : "הצגת רשומה אחת")
+    : "הצגת " + count.toLocaleString("he-IL") + (orders ? " הזמנות" : " רשומות");
   const reduced = useReducedMotion();
   const values = chart.points.map((point) => point.values[0] ?? 0);
   const max = Math.max(...values.map(Math.abs), 0) || 1;
   const currency = chart.series[0]?.currency ?? chart.currency;
   return (
-    <ol className="space-y-1.5" aria-label={chart.title}>
+    <>
+    <ol className="grid grid-cols-[fit-content(38%)_minmax(0,1fr)_fit-content(36%)] items-center gap-x-3" aria-label={chart.title}>
       {chart.points.map((point, index) => {
         const value = point.values[0];
         const share = Math.abs(value ?? 0) / max;
         const other = point.x === "אחר";
         return (
-          <li key={`${point.x}-${index}`} className="grid grid-cols-[minmax(0,9.5rem)_minmax(0,1fr)_auto] items-center gap-2 text-[13px]">
+          <li key={`${point.x}-${index}`} className={cn("relative col-span-full grid grid-cols-subgrid items-center text-sm",interactive ? "min-h-10 px-2" : "min-h-8")}>
+            {interactive ? (
+              <button type="button" aria-label={`בחירת ${point.x} לפירוט`} aria-pressed={index === indexSelected}
+                onClick={() => select(index)}
+                className="absolute inset-0 z-10 rounded-lg transition-colors hover:bg-primary/5 focus-visible:outline-primary aria-pressed:bg-primary/10" />
+            ) : null}
             <span className={cn("truncate", other && "text-muted-foreground")} title={point.x}><bdi>{point.x}</bdi></span>
-            <span className="h-2.5 overflow-hidden rounded-sm bg-sunken" aria-hidden>
+            <span className="h-2.5 overflow-hidden rounded-full bg-sunken" aria-hidden>
               <span
-                className={cn("block h-full origin-right rounded-sm", !reduced && "animate-in fade-in-0 duration-300")}
-                style={{ width: `${Math.max(2, share * 100)}%`, background: other ? chartTokens.muted : index === 0 ? chartTokens.highlight : "hsl(var(--chart-1))" }}
+                className={cn("block h-full origin-right rounded-full", !reduced && "press-grow")}
+                style={{ animationDelay: (index * 35) + "ms", width: `${share ? Math.max(2, share * 100) : 0}%`, background: other ? chartTokens.muted : index === indexSelected ? chartTokens.highlight : "hsl(var(--chart-1))" }}
               />
             </span>
-            <bdi dir="ltr" className="num min-w-[4.5rem] text-end font-medium">{formatChartValue(value, chart.unit, currency)}</bdi>
+            <bdi dir="ltr" className="num break-words text-right font-semibold">{formatChartValue(value, chart.unit, currency)}</bdi>
           </li>
         );
       })}
     </ol>
+    {interactive && onAsk && pointSelected ? (
+      <button
+        type="button" disabled={disabled}
+        onClick={() => onAsk({
+          label: `פירוט הרשומות · ${pointSelected.x}`,
+          prompt: `בהמשך לגרף ״${chart.title}״, הצג בטבלה את הרשומות שמאחורי הקטגוריה ״${pointSelected.x}״ באותו טווח ובאותם סינונים. צרף מזהים ותאריכים אם קיימים. אם הנתונים אינם זמינים, ציין זאת.`,
+        })}
+        className="mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary-fill px-3 py-2 text-sm font-medium text-primary-fill-foreground hover:brightness-110 disabled:opacity-50">
+        <PressMark className="size-5 shrink-0" />
+        <span className="min-w-0 break-words"><bdi>{pointSelected.x}</bdi> · {caption}</span>
+      </button>
+    ) : null}
+    </>
   );
 }

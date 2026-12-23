@@ -1,6 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { PurchaseCheck, singleOpenRequest } from "./purchase-check";
+import { MaterialCheck, singleOrderReadiness } from "./material-check";
+import { PressIcon } from "@/components/kit/press-icons";
+import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
 import { kit, tokens } from "@/components/kit/tokens";
@@ -137,7 +140,8 @@ export function tidyAnswer(answer: AssistantAnswer, question?: string) {
   return { caveat, notes, followups };
 }
 
-export function AssistantAnswerView({ answer, stages, question, onAsk, disabled, onSaveReport, animate = false, className }: {
+export function AssistantAnswerView({ answer, stages, question, onAsk, disabled, onSaveReport, animate = false, className, tableView }: {
+  tableView?: ReactNode;
   answer: AssistantAnswer;
   stages?: StageLine[];
   /** The question this answers (its label): follow-ups that re-ask it are dropped. */
@@ -151,6 +155,7 @@ export function AssistantAnswerView({ answer, stages, question, onAsk, disabled,
   className?: string;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [moreReplies, setMoreReplies] = useState(false);
   // Per table: saving → saved (the button turns into "★ נשמר", so a second click never makes a duplicate) or failed.
   const [saveState, setSaveState] = useState<Record<string, "saving" | "saved" | "failed">>({});
   const handleSave = async (tableId: string) => {
@@ -170,7 +175,18 @@ export function AssistantAnswerView({ answer, stages, question, onAsk, disabled,
   // has none (one tap → the rows as a table with its Excel card).
   const followups = rawFollowups.filter((followup) => !isExcelOffer(followup) || !hasTable);
   const offerExcel = !hasTable && !followups.some(isExcelOffer) && Boolean(answer.headline && /\d/.test(answer.headline)) && answer.confidence !== "missing_data" && !answer.actions?.some((action) => action.kind === "memory_undo");
-  const quickReplies = [...followups, ...(offerExcel ? [EXCEL_OFFER] : [])].slice(0, 3);
+  // Only promote an unambiguous follow-up whose exact order ID is in the returned administrative rows.
+  const workOrders = new Set(tables.filter(table => table.downloadUrl.startsWith("/api/admin/"))
+    .flatMap(table => table.previewRows.map(row => String(row.work_order_id ?? ""))).filter(id => /^[1-9]\d*$/.test(id)));
+  const standalone = tables.length === 1 && !charts.length && !tableView ? tables[0] : undefined;
+  const readiness = standalone && singleOrderReadiness(standalone);
+  const purchase = standalone && singleOpenRequest(standalone);
+  const checkMaterials = !readiness && !purchase && !charts.length && workOrders.size ? followups.find(text => {
+    const ids = text.match(/\d+/g);
+    return /חומר/.test(text) && ids?.length === 1 && workOrders.has(ids[0]);
+  }) : undefined;
+  const materialId = checkMaterials?.match(/\d+/)?.[0];
+  const quickReplies = [...followups.filter(reply => reply !== checkMaterials), ...(offerExcel ? [EXCEL_OFFER] : [])].slice(0, 3);
   const legacyText = answer.headline ? null : answer.answer;
   const lines = legacyText ? legacyText.split("\n").filter((line) => line.trim()).length : 0;
   const fold = Boolean(legacyText && !hasArtifact && lines > FOLD_LINES && !expanded);
@@ -194,10 +210,31 @@ export function AssistantAnswerView({ answer, stages, question, onAsk, disabled,
   return (
     <div className={cn("min-w-0 space-y-3.5", className)}>
       {answer.headline ? (
-        <p className="text-[15px] font-semibold leading-6 num">
+        <p className="text-balance text-[18px] font-semibold leading-[1.4] tracking-tight num">
           {animate ? <RevealText text={shekelSign(answer.headline)} /> : <BidiText text={shekelSign(answer.headline)} />}
           {undoInHeadline && memoryUndo ? <MemoryUndo action={memoryUndo} /> : null}
         </p>
+      ) : null}
+      {caveat || sources.length || freshness || steps.length ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-ink-2">
+          {caveat ? <span className="rounded-md bg-due-tint px-2 py-0.5 font-medium text-due"><BidiText text={caveat} /></span> : null}
+          {sources.length || freshness || steps.length ? (
+            <details className="text-[13px] text-ink-2">
+              <summary className="cursor-pointer list-none hover:text-muted-foreground">
+                מקור · {sources.slice(0, 2).join(" · ") || "BINA"}{freshness ? <> · <BidiText text={`עודכן ${freshness}`} /></> : null} ›
+              </summary>
+              <ul className="mt-1 space-y-0.5">
+                {steps.map((stage, index) => (
+                  <li key={`s${index}`}>✓ {stage.label}{typeof stage.rows === "number" && stage.rows > 0 ? <> · <span className="num">{stage.rows === 1 ? "שורה אחת" : `${stage.rows.toLocaleString("he-IL")} שורות`}</span></> : null}</li>
+                ))}
+                {(answer.evidence ?? []).map((item, index) => (
+                  <li key={`e${index}`}>{item.label}{item.source ? <> · <span title={item.source}>{aiSourceLabel(item.source)}</span></> : null}{item.freshness ? <> · <BidiText text={hebrewTimestamp(item.freshness) ?? ""} /></> : null}</li>
+                ))}
+                {(answer.sources ?? []).map((source) => <li key={source}><span title={source}>{aiSourceLabel(source)}</span></li>)}
+              </ul>
+            </details>
+          ) : null}
+        </div>
       ) : null}
       {failedSteps.length ? (
         <p className="text-[12px] text-late">✕ לא הצלחתי לקרוא {failedSteps.map((stage) => stage.label.replace(/^קורא\s+/, "")).join(", ")}. שאר התשובה מבוססת על מה שכן נקרא.</p>
@@ -205,10 +242,20 @@ export function AssistantAnswerView({ answer, stages, question, onAsk, disabled,
       {/* The artifact before any prose (A3): charts first, then tables not shown inside a chart. */}
       {charts.length ? (
         <div className={cn("space-y-3", appear)} style={later(120)}>
-          {charts.map((chart) => <ChartArtifactView key={chart.id} chart={chart} question={question} table={answer.tables?.find((table) => table.id === chart.sourceTableId) ?? null} />)}
+          {charts.map((chart) => <ChartArtifactView key={chart.id} chart={chart} onAsk={onAsk} disabled={disabled} question={question} table={answer.tables?.find((table) => table.id === chart.sourceTableId) ?? null} />)}
         </div>
       ) : null}
-      {tables.length && !charts.length ? <div className={appear} style={later(160)}><AiTableArtifacts tables={tables} question={question} /></div> : null}
+      {readiness || purchase ? (
+        <div className={appear} style={later(160)}>
+          {readiness && <MaterialCheck data={readiness} onAsk={onAsk} disabled={disabled} />}
+          {purchase && <PurchaseCheck key={tables[0].id} data={purchase} />}
+          {tables[0].note ? <p className="mt-2 text-sm text-muted-foreground">{tables[0].note}</p> : null}
+          <details className="mt-1">
+            <summary className="cursor-pointer py-3 font-medium">טבלת המקור וייצוא לאקסל</summary>
+            <AiTableArtifacts tables={tables} question={question} />
+          </details>
+        </div>
+      ) : tables.length && !charts.length ? <div className={appear} style={later(160)}>{tableView ?? <AiTableArtifacts tables={tables} question={question} />}</div> : null}
       {/* With a chart on screen, another table of the turn folds into one line (less density); it opens in place. */}
       {tables.length && charts.length ? tables.map((table) => (
         <details key={table.id} className="group rounded-lg border bg-card">
@@ -227,7 +274,7 @@ export function AssistantAnswerView({ answer, stages, question, onAsk, disabled,
         </div>
       ) : null}
       {notes.length ? (
-        <ul className={cn("space-y-1.5 text-[13px] leading-5", appear)} style={later(220)}>
+        <ul className={cn("space-y-1.5 text-[15px] leading-6", appear)} style={later(220)}>
           {notes.map((note, index) => (
             <li key={index} className="flex gap-2">
               <span aria-hidden className="mt-2 h-1 w-1 shrink-0 rounded-full bg-ink-3" />
@@ -236,9 +283,17 @@ export function AssistantAnswerView({ answer, stages, question, onAsk, disabled,
           ))}
         </ul>
       ) : null}
-      {caveat ? <p className="text-[12px] text-muted-foreground"><BidiText text={caveat} /></p> : null}
+
+      {materialId && onAsk ? (
+        <button type="button" disabled={disabled} onClick={() => onAsk({
+          label: "בדיקת חומרים לפק״ע " + materialId,
+          prompt: "בדוק את מוכנות החומרים לפק״ע " + materialId + ". הצג בטבלה את מספר הפריטים הנדרשים, הזמינים, החסרים או הלא מאומתים ואלו שבבקשת רכש. ציין מקור ועדכניות. ציין במפורש אם אין מספיק נתונים לקביעה.",
+        })} style={later(260)} className={cn("flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary-fill px-4 py-2 text-[15px] font-medium text-primary-fill-foreground hover:brightness-110 disabled:opacity-50", appear)}>
+          <PressIcon name="toRelease" className="size-5" />בדיקת חומרים לפק״ע {materialId}
+        </button>
+      ) : null}
       {quickReplies.length && onAsk ? (
-        <div className={cn("flex flex-wrap gap-2", appear)} style={later(280)}>
+        <div data-more={moreReplies} className={cn("press-followups flex flex-wrap gap-2", appear)} style={later(280)}>
           {quickReplies.map((reply) => {
             const excel = isExcelOffer(reply);
             return (
@@ -247,13 +302,16 @@ export function AssistantAnswerView({ answer, stages, question, onAsk, disabled,
                 type="button"
                 disabled={disabled}
                 onClick={() => onAsk(excel ? { prompt: `${EXCEL_PROMPT}${question ? `: ${question}` : ""}`, label: reply } : { prompt: reply, label: reply })}
-                className={cn(kit.askChip, "h-auto min-h-8 max-w-full whitespace-normal py-1 text-start transition-colors duration-150", excel && "border-solid border-[#107C41]/40 hover:bg-[#107C41]/10 dark:border-[#2F9E62]/50", tokens.focusRing, "disabled:opacity-50")}
+                className={cn(kit.askChip, "h-auto min-h-10 rounded-xl border-solid bg-primary-tint text-[14px] max-w-full whitespace-normal py-1 text-start transition-colors duration-150", excel && "border-solid border-[#107C41]/40 hover:bg-[#107C41]/10 dark:border-[#2F9E62]/50", tokens.focusRing, "disabled:opacity-50")}
               >
                 {excel ? <ExcelMark className="h-4 w-4" /> : <span aria-hidden className="text-primary">✦</span>}
                 <span>{reply}</span>
               </button>
             );
           })}
+          {quickReplies.length > 2 && !moreReplies ? (
+            <button type="button" className="press-more" onClick={() => setMoreReplies(true)} aria-label="עוד שאלות">עוד</button>
+          ) : null}
         </div>
       ) : null}
       {answer.actions?.some((action) => action.kind !== "memory_undo") ? (
@@ -284,22 +342,7 @@ export function AssistantAnswerView({ answer, stages, question, onAsk, disabled,
           })}
         </div>
       ) : null}
-      {sources.length || freshness || steps.length ? (
-        <details className="text-[12px] text-ink-3">
-          <summary className="cursor-pointer list-none hover:text-muted-foreground">
-            מקור: {sources.slice(0, 2).join(" · ") || "BINA"}{freshness ? <> · <BidiText text={`עודכן ${freshness}`} /></> : null} ›
-          </summary>
-          <ul className="mt-1 space-y-0.5">
-            {steps.map((stage, index) => (
-              <li key={`s${index}`}>✓ {stage.label}{typeof stage.rows === "number" && stage.rows > 0 ? <> · <span className="num">{stage.rows === 1 ? "שורה אחת" : `${stage.rows.toLocaleString("he-IL")} שורות`}</span></> : null}</li>
-            ))}
-            {(answer.evidence ?? []).map((item, index) => (
-              <li key={`e${index}`}>{item.label}{item.source ? <> · <span title={item.source}>{aiSourceLabel(item.source)}</span></> : null}{item.freshness ? <> · <BidiText text={hebrewTimestamp(item.freshness) ?? ""} /></> : null}</li>
-            ))}
-            {(answer.sources ?? []).map((source) => <li key={source}><span title={source}>{aiSourceLabel(source)}</span></li>)}
-          </ul>
-        </details>
-      ) : null}
+
     </div>
   );
 }

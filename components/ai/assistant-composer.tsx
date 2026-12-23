@@ -13,7 +13,7 @@ import { useDictation } from "@/components/sales/ai/use-dictation";
  * `large` (phone sheet) makes the mic the largest control.
  */
 
-export type ComposerHandle = { focus: () => void; setText: (text: string, selectAt?: number) => void };
+export type ComposerHandle = { append: (addition: string) => void; focus: () => void; setText: (text: string, selectAt?: number) => void };
 
 const MIC_COPY = { idle: "🎙 הקליטו שאלה", recording: "מקשיב… (הקישו לעצירה)", error: "לא שמעתי. נסו שוב או הקלידו." };
 
@@ -23,10 +23,11 @@ export const AssistantComposer = forwardRef<ComposerHandle, {
   startedAt: number | null;
   onSend: (text: string) => void;
   onStop: () => void;
+  onReviewChange?: (review: boolean) => void;
   initialText?: string;
   large?: boolean;
   disabled?: boolean;
-}>(function AssistantComposer({ busy, onSend, onStop, initialText = "", large, disabled }, ref) {
+}>(function AssistantComposer({ busy, onSend, onStop, onReviewChange, initialText = "", large, disabled }, ref) {
   const [text, setText] = useState(initialText);
   const format = useAnswerFormat(text);
   const [pendingVoice, setPendingVoice] = useState<string | null>(null);
@@ -36,11 +37,22 @@ export const AssistantComposer = forwardRef<ComposerHandle, {
     setPendingVoice(spoken);
   });
 
+  useEffect(() => () => onReviewChange?.(false), [onReviewChange]);
+
   useImperativeHandle(ref, () => ({
+    append: (addition: string) => {
+      setPendingVoice(null);
+      setText(current => current.includes(addition) ? current : (current.trimEnd() + " " + addition).trim());
+      requestAnimationFrame(() => {
+        textarea.current?.focus();
+        if (textarea.current) textarea.current.scrollTop = textarea.current.scrollHeight;
+      });
+    },
     focus: () => textarea.current?.focus(),
     setText: (value: string, selectAt?: number) => {
       setPendingVoice(null);
       setText(value);
+      onReviewChange?.(Boolean(value));
       requestAnimationFrame(() => {
         const element = textarea.current;
         if (!element) return;
@@ -64,6 +76,7 @@ export const AssistantComposer = forwardRef<ComposerHandle, {
     onSend(format.question(text));
     format.reset();
     setText("");
+    onReviewChange?.(false);
   };
 
   const sendVoice = useEffectEvent(submit);
@@ -106,7 +119,7 @@ export const AssistantComposer = forwardRef<ComposerHandle, {
           maxLength={format.maxLength}
           disabled={disabled}
           rows={1}
-          onChange={(event) => { setPendingVoice(null); setText(event.target.value); }}
+          onChange={(event) => { setPendingVoice(null); setText(event.target.value); if (!event.target.value.trim()) onReviewChange?.(false); }}
           onKeyDown={(event) => {
             if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();

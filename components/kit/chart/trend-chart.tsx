@@ -41,7 +41,7 @@ export type TrendChartProps = {
 
 const CURRENT = "hsl(var(--chart-current))";
 const PREVIOUS = "hsl(var(--chart-previous))";
-const AXIS = { fontSize: 11, fill: "hsl(var(--ink-3))" };
+const AXIS = { fontSize: 13, fill: "hsl(var(--ink-2))" };
 
 type TipProps = { active?: boolean; payload?: Array<{ payload: TrendPoint }>; format: (value: number) => string; seriesLabel: string; compareLabel?: string };
 

@@ -183,12 +183,13 @@ export function SalesChrome({ children, portalNav }: { children: ReactNode; port
       <PhoneHeader title={title} back={ownMeta?.back ?? null} />
       <OfflineBar />
       {/* Clearance for the fixed bottom tabs, applied once here so old pages clear the bar too. */}
-      <main id="sales-main" className={reportOpen ? "min-w-0" : "min-w-0 pb-[calc(136px+env(safe-area-inset-bottom))]"}>{children}</main>
+      <main id="sales-main" className={reportOpen ? "min-w-0" : pathname === "/sales/ai" ? "min-w-0 pb-[calc(80px+env(safe-area-inset-bottom))]" : "min-w-0 pb-[calc(136px+env(safe-area-inset-bottom))]"}>{children}</main>
       {launcher}
       {!reportOpen ? (
         <BottomTabs
-          tabs={bottomTabs(navUser, badges)}
-          activeKey={activeKey}
+          tabs={bottomTabs(navUser, badges).map(tab => pathname === "/sales/ai" && tab.key === "report"
+            ? { key: "ask", label: "שאלו", href: "/sales/ai" } : tab)}
+          activeKey={pathname === "/sales/ai" ? "ask" : activeKey}
           onReport={handleReport}
           reportContext={customerRef ? ownMeta?.title ?? null : null}
           canReport={session.canWrite || session.loading}

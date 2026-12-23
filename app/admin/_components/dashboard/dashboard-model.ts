@@ -64,14 +64,14 @@ export function rollingYear(months: MonthPoint[], today: string) {
 
 /* ---------- Needs attention today ---------- */
 
-export type AttentionItem = { key: string; count: number; text: string; href: string; tone: "late" | "due" | "neutral"; detail?: string };
+export type AttentionItem = { key: "lateJobs" | "malfunctions" | "dueToday" | "followUps" | "toRelease" | "debtWeek"; count: number; text: string; href: string; tone: "late" | "due" | "neutral"; detail?: string };
 
 /** Non-zero items only, most urgent first, at most 6. */
 export function attentionItems(data: Pick<AdminDashboard, "attention" | "sales" | "debt">, money: (value: number) => string): AttentionItem[] {
   const { attention, sales, debt } = data;
   const items: AttentionItem[] = [
-    { key: "lateJobs", count: attention.lateJobs, text: attention.lateJobs === 1 ? "עבודה באיחור ברצפה" : "עבודות באיחור ברצפה", href: "/admin/jobs?f=late", tone: "late" },
-    { key: "malfunctions", count: attention.openMalfunctions, text: attention.openMalfunctions === 1 ? "תקלה פתוחה ברצפה" : "תקלות פתוחות ברצפה", href: "/admin/reports?type=malfunction&status=open", tone: "late" },
+    { key: "lateJobs", count: attention.lateJobs, text: attention.lateJobs === 1 ? "עבודה באיחור ברצפת הייצור" : "עבודות באיחור ברצפת הייצור", href: "/admin/jobs?f=late", tone: "late" },
+    { key: "malfunctions", count: attention.openMalfunctions, text: attention.openMalfunctions === 1 ? "תקלה פתוחה ברצפת הייצור" : "תקלות פתוחות ברצפת הייצור", href: "/admin/reports?type=malfunction&status=open", tone: "late" },
     { key: "dueToday", count: attention.dueTodayJobs, text: attention.dueTodayJobs === 1 ? "עבודה לאספקה היום" : "עבודות לאספקה היום", href: "/admin/jobs?f=today", tone: "due" },
     { key: "followUps", count: sales.overdueFollowUps, text: "פולואפים באיחור במכירות", href: "/sales/activity?scope=team&due=late", tone: "due" },
     { key: "toRelease", count: attention.toRelease, text: attention.toRelease === 1 ? "פק״ע מ-BINA ממתינה לשחרור" : "פק״עות מ-BINA ממתינות לשחרור", href: "/admin/release", tone: "neutral" },

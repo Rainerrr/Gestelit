@@ -134,7 +134,7 @@ export function SideNav({
         aria-current={active ? "page" : undefined}
         aria-label={rail ? item.label : undefined}
         className={cn(
-          "relative flex h-[34px] items-center gap-2.5 rounded-lg text-[13px] transition-colors",
+          "relative flex h-9 items-center gap-2.5 rounded-lg text-[14px] transition-colors",
           rail ? "justify-center px-0" : "px-2.5",
           tokens.focusRing,
           active ? "bg-card font-semibold text-foreground shadow-sm ring-1 ring-border" : "text-foreground/85 hover:bg-card/80 hover:text-foreground",
@@ -169,7 +169,7 @@ export function SideNav({
           aria-current={active ? "page" : undefined}
           aria-label={rail ? item.label : undefined}
           className={cn(
-            "relative flex h-10 items-center gap-3 rounded-lg text-[14px] transition-colors",
+            "relative flex h-11 items-center gap-3 rounded-lg text-[15px] transition-colors",
             rail ? "justify-center px-0" : "px-3",
             tokens.focusRing,
             active ? "bg-card font-semibold text-foreground shadow-sm ring-1 ring-border" : item.secondary ? "text-muted-foreground hover:bg-card/80 hover:text-foreground" : "text-foreground/80 hover:bg-card/80 hover:text-foreground",

@@ -18,9 +18,12 @@ export function SegmentedSwitch<V extends string>({ options, value, onChange, ar
   size?: "sm" | "md";
   className?: string;
 }) {
-  const move = (from: number, step: number) => {
+  const move = (group: HTMLElement | null, from: number, step: number) => {
     const next = options[(from + step + options.length) % options.length];
-    if (next) onChange(next.value);
+    if (next) {
+      group?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[options.indexOf(next)]?.focus();
+      onChange(next.value);
+    }
   };
   return (
     <div role="radiogroup" aria-label={ariaLabel} className={cn("inline-flex shrink-0 items-center gap-0.5 rounded-md bg-sunken p-0.5", className)}>
@@ -39,10 +42,10 @@ export function SegmentedSwitch<V extends string>({ options, value, onChange, ar
               // RTL: ArrowLeft moves forward (to the next segment on the left).
               if (event.key === "ArrowLeft") {
                 event.preventDefault();
-                move(index, 1);
+                move(event.currentTarget.parentElement, index, 1);
               } else if (event.key === "ArrowRight") {
                 event.preventDefault();
-                move(index, -1);
+                move(event.currentTarget.parentElement, index, -1);
               }
             }}
             className={cn(

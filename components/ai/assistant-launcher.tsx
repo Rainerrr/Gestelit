@@ -1,7 +1,9 @@
 "use client";
 
+import { PressMark } from "@/components/kit/press-icons";
+
 import { useEffect, useState } from "react";
-import { Sparkles, X } from "lucide-react";
+import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { tokens } from "@/components/kit/tokens";
 
@@ -77,7 +79,7 @@ export function AssistantLauncher({ open, onOpen, suggestion, onSuggestion, onDi
           tokens.focusRing,
         )}
       >
-        <Sparkles aria-hidden className="h-[18px] w-[18px]" />
+        <PressMark aria-hidden className="h-[18px] w-[18px]" />
         <span>שאלו</span>
         {text ? (
           <span aria-hidden className="absolute -end-0.5 -top-0.5 flex h-3.5 w-3.5">

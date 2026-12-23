@@ -26,6 +26,8 @@ export function GestelitLogo({ size = "md", className, imageClassName }: Gesteli
     >
       <Image
         src="/brand/gestelit-logo.png"
+        unoptimized
+        loading="eager"
         alt=""
         width={120}
         height={120}

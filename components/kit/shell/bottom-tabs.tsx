@@ -1,7 +1,9 @@
 "use client";
 
+import { PressIcon, PressMark } from "@/components/kit/press-icons";
+
 import Link from "next/link";
-import { Plus, Sparkles } from "lucide-react";
+import { Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { BottomTab as SalesBottomTab } from "@/components/kit/shell/sales/sales-nav";
 import { badgeCount } from "@/lib/format/display";
@@ -35,7 +37,7 @@ export function BottomTabs({ tabs, activeKey, onReport, reportContext, canReport
   return (
     <nav
       aria-label={ariaLabel}
-      className="fixed inset-x-0 bottom-0 z-40 border-t bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur"
+      className="fixed inset-x-0 bottom-0 z-40 border-t bg-card shadow-[0_-8px_22px_-12px_#16112d26] pb-[env(safe-area-inset-bottom)] backdrop-blur"
     >
       <ul className={cn("mx-auto grid h-16 max-w-lg", tabs.length === 4 ? "grid-cols-4" : "grid-cols-5")}>
         {tabs.map((tab) => {
@@ -46,14 +48,14 @@ export function BottomTabs({ tabs, activeKey, onReport, reportContext, canReport
                   type="button"
                   onClick={tab.onSelect}
                   aria-label={tab.badge ? `${tab.label} · יש הצעה למסך הזה` : tab.label}
-                  className={cn("-mt-3 flex flex-col items-center gap-0.5 rounded-full", tokens.focusRing)}
+                  className={cn("-mt-1.5 flex flex-col items-center gap-0.5 rounded-full", tokens.focusRing)}
                 >
-                  <span className="relative flex h-14 w-14 items-center justify-center rounded-full bg-primary-fill text-primary-fill-foreground shadow-float ring-4 ring-card">
-                    {tab.key === "ask" ? <Sparkles aria-hidden className="h-6 w-6" /> : <span aria-hidden>{tab.glyph}</span>}
+                  <span className="relative flex h-12 w-12 items-center justify-center rounded-[17px] bg-primary-fill text-primary-fill-foreground shadow-float ring-4 ring-card">
+                    {tab.key === "ask" ? <PressMark aria-hidden className="h-7 w-7" /> : <span aria-hidden>{tab.glyph}</span>}
                     {/* A proactive suggestion for this page (✦ שאלו): one quiet dot, never a number. */}
-                    {tab.badge ? <span aria-hidden data-suggestion-dot className="absolute end-1 top-1 h-2.5 w-2.5 rounded-full bg-due ring-2 ring-card" /> : null}
+                    {tab.badge ? <span aria-hidden data-suggestion-dot className="absolute end-1 top-1 h-2.5 w-2.5 rounded-full bg-[#ffb078] ring-2 ring-card" /> : null}
                   </span>
-                  <span className="text-[11px] font-medium text-primary">{tab.label}</span>
+                  <span className="text-[13px] font-medium text-primary">{tab.label}</span>
                 </button>
               </li>
             );
@@ -66,12 +68,12 @@ export function BottomTabs({ tabs, activeKey, onReport, reportContext, canReport
                     type="button"
                     onClick={() => onReport?.()}
                     aria-label={reportContext ? `דיווח על ${reportContext}` : "דיווח מהיר"}
-                    className={cn("-mt-3 flex flex-col items-center gap-0.5", tokens.focusRing, "rounded-full")}
+                    className={cn("-mt-1.5 flex flex-col items-center gap-0.5", tokens.focusRing, "rounded-full")}
                   >
-                    <span className="flex h-14 w-14 items-center justify-center rounded-full bg-primary-fill text-primary-fill-foreground shadow-float ring-4 ring-background">
-                      <Plus className="h-6 w-6" aria-hidden />
+                    <span className="flex h-12 w-12 items-center justify-center rounded-[17px] bg-primary-fill text-primary-fill-foreground shadow-float ring-4 ring-background">
+                      <Plus className="h-7 w-7" aria-hidden />
                     </span>
-                    <span className="text-[11px] font-medium text-primary">{tab.label}</span>
+                    <span className="text-[13px] font-medium text-primary">{tab.label}</span>
                   </button>
                 ) : null}
               </li>
@@ -82,8 +84,8 @@ export function BottomTabs({ tabs, activeKey, onReport, reportContext, canReport
           if (tab.onSelect) {
             return (
               <li key={tab.key}>
-                <button type="button" onClick={tab.onSelect} className={cn("relative flex h-16 w-full flex-col items-center justify-center gap-1 text-[11px] font-medium text-muted-foreground", tokens.focusRing)}>
-                  {Icon ? <Icon className="h-5 w-5" aria-hidden /> : null}
+                <button type="button" onClick={tab.onSelect} className={cn("relative flex h-16 w-full flex-col items-center justify-center gap-1 text-[13px] font-medium text-muted-foreground", tokens.focusRing)}>
+                  {tab.key === "ask" ? <PressMark className="text-primary" /> : tab.key === "today" ? <PressIcon name="home" /> : tab.key === "jobs" ? <PressIcon name="toRelease" /> : tab.key === "clients" ? <PressIcon name="team" /> : Icon ? <Icon className="h-5 w-5" aria-hidden /> : null}
                   <span>{tab.label}</span>
                   {tab.badge ? (
                     <span className={cn("absolute top-2 ms-6 min-w-4 rounded-full px-1 text-center text-[10px] font-semibold leading-4", tab.badgeTone === "late" ? "bg-late text-white" : "bg-sunken text-foreground")} aria-label={`${tab.badge} לטיפול`}>
@@ -99,9 +101,9 @@ export function BottomTabs({ tabs, activeKey, onReport, reportContext, canReport
               <Link
                 href={tab.href ?? "/sales"}
                 aria-current={active ? "page" : undefined}
-                className={cn("relative flex h-16 flex-col items-center justify-center gap-1 text-[11px] font-medium", tokens.focusRing, active ? "font-semibold text-primary before:absolute before:inset-x-1/4 before:top-0 before:h-0.5 before:rounded-full before:bg-primary" : "text-muted-foreground")}
+                className={cn("relative flex h-16 flex-col items-center justify-center gap-1 text-[13px] font-medium", tokens.focusRing, active ? "font-semibold text-primary before:absolute before:inset-x-1/4 before:top-0 before:h-0.5 before:rounded-full before:bg-primary" : "text-muted-foreground")}
               >
-                {Icon ? <Icon className="h-5 w-5" aria-hidden /> : null}
+                {tab.key === "ask" ? <PressMark className="text-primary" /> : tab.key === "today" ? <PressIcon name="home" /> : tab.key === "jobs" ? <PressIcon name="toRelease" /> : tab.key === "clients" ? <PressIcon name="team" /> : Icon ? <Icon className="h-5 w-5" aria-hidden /> : null}
                 <span>{tab.label}</span>
                 {tab.badge ? (
                   <span className="absolute top-2 ms-6 min-w-4 rounded-full bg-primary px-1 text-center text-[10px] font-semibold leading-4 text-primary-foreground" aria-label={`${tab.badge} לטיפול`}>

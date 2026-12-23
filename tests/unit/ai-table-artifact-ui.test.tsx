@@ -62,3 +62,76 @@ describe("AI table artifact", () => {
     expect(ask).toHaveBeenCalledWith({ prompt: "לפי ספק", label: "לפי ספק" });
   });
 });
+
+describe("Sales customer links", () => {
+  it("uses known references, falls back to a directory search and keeps admin links out", () => {
+    render(<AiTableArtifactView table={{
+      ...table, title: "לקוחות", downloadUrl: "/api/sales/ai/tables/test",
+      columns: [{ key: "customer_name", label: "לקוח" }, { key: "work_order_id", label: "פק״ע" }],
+      totalRows: 3, previewRows: [
+        { customer_name: "תמר", client_ref: "bina:404", work_order_id: 128 },
+        { customer_name: "ספר", customer_code: 831, work_order_id: 135 },
+        { customer_name: "א&ב", client_ref: "../invalid", work_order_id: 136 },
+      ],
+    }} />);
+    expect(screen.getByRole("link", { name: "תמר" }).getAttribute("href")).toBe("/sales/clients/bina%3A404");
+    expect(screen.getByRole("link", { name: "ספר" }).getAttribute("href")).toBe("/sales/clients/bina%3A831");
+    expect(screen.getByRole("link", { name: "א&ב" }).getAttribute("href")).toBe("/sales/clients?q=" + encodeURIComponent("א&ב"));
+    expect(screen.queryByRole("link", { name: "128" })).toBeNull();
+  });
+});
+
+it("only promotes a materials check for a work order in the admin result", () => {
+  const ask = vi.fn();
+  const answer = (id: number) => ({
+    answer: "", headline: "עבודות באיחור", followups: ["האם החומרים לפק״ע " + id + " זמינים?"],
+    tables: [{ ...table, columns: [{ key: "work_order_id", label: "פק״ע" }], previewRows: [{ work_order_id: 17402 }], totalRows: 1 }],
+  });
+  const { rerender } = render(<AssistantAnswerView answer={answer(17403)} onAsk={ask} />);
+  expect(screen.queryByRole("button", { name: /בדיקת חומרים/ })).toBeNull();
+  rerender(<AssistantAnswerView answer={answer(17402)} onAsk={ask} />);
+  expect(ask).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "בדיקת חומרים לפק״ע 17402" }));
+  expect(ask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ prompt: expect.stringContaining("17402") }));
+});
+
+it("presents inferred inventory separately from open purchasing and uncertain stock", () => {
+  const ask = vi.fn();
+  const row = { work_order_id: 17402, required_item_count: 5, ready_item_count: 3, purchase_requested_item_count: 1, short_or_unknown_item_count: 1 };
+  const ready = { ...table, kind: "material_readiness", totalRows: 1, previewRows: [row], columns: [{ key: "work_order_id", label: "פק״ע" }] };
+  const view = (input: AiTableArtifact) => <AssistantAnswerView answer={{ answer: "", tables: [input] }} onAsk={ask} />;
+  const { rerender } = render(view(ready));
+  expect(screen.getByText("חסרים או ללא אימות")).toBeTruthy();
+  expect(ask).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "בדיקת רכש פתוח לפק״ע 17402" }));
+  expect(ask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ prompt: expect.stringContaining("17402") }));
+  for (const change of [
+    { truncated: true }, { downloadUrl: "/api/sales/ai/tables/x" }, { totalRows: 2 },
+    { previewRows: [{ ...row, ready_item_count: 6 }] }, { previewRows: [{ ...row, ready_item_count: null }] },
+  ]) {
+    rerender(view({ ...ready, ...change }));
+    expect(screen.queryByText("חסרים או ללא אימות")).toBeNull();
+    expect(screen.getByRole("table")).toBeTruthy();
+  }
+});
+
+it("keeps supplier inquiries local and requires a specific open request", () => {
+  const ask = vi.fn();
+  const row = { work_order_id: 17402, flow_type: "בקשת רכש", document_no: 38810, supplier_name: "א&ב", item_name: "דבק כריכה", remaining_quantity: 4 };
+  const req = { ...table, kind: "analytics", totalRows: 1, previewRows: [row], columns: [{ key: "document_no", label: "מסמך" }] };
+  const view = (input: AiTableArtifact) => <AssistantAnswerView answer={{ answer: "", tables: [input] }} onAsk={ask} />;
+  const { rerender } = render(view(req));
+  expect(screen.getByRole("link", { name: /חיפוש ספק/ }).getAttribute("href")).toBe("/purchasing/suppliers?q=" + encodeURIComponent("א&ב"));
+  expect(screen.getByText("ללא יחידה")).toBeTruthy();
+  fireEvent.click(screen.getByText("נוסח לבירור מול הספק"));
+  expect(screen.getByText(/אם התקבלה/).textContent).toContain("דבק כריכה");
+  expect(ask).not.toHaveBeenCalled();
+  for (const change of [
+    { truncated: true }, { downloadUrl: "/api/sales/ai/tables/x" }, { totalRows: 2 },
+    { previewRows: [{ ...row, remaining_quantity: 0 }] }, { previewRows: [{ ...row, flow_type: "goods_receipt" }] },
+  ]) {
+    rerender(view({ ...req, ...change }));
+    expect(screen.queryByText("נוסח לבירור מול הספק")).toBeNull();
+    expect(screen.getByRole("table")).toBeTruthy();
+  }
+});

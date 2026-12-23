@@ -1,5 +1,6 @@
 "use client";
 
+import type { AskInput } from "@/components/ai/assistant-types";
 import { useState } from "react";
 import { cn } from "@/lib/utils";
 import { tokens } from "@/components/kit/tokens";
@@ -20,21 +21,26 @@ import { PivotTable } from "@/components/ai/viz/pivot-table";
  * downloads every row), so the answer shows one artifact, not a chart AND a table.
  */
 
-function ChartBody({ chart }: { chart: AiChartArtifact }) {
+function ChartBody({ chart, onAsk, disabled }: { chart: AiChartArtifact; onAsk?: (input: AskInput) => void; disabled?: boolean }) {
   if (chart.type === "kpi") return <KpiRow chart={chart} />;
   if (chart.type === "pivot") return <PivotTable chart={chart} />;
-  if (chart.type === "bar_list") return <BarList chart={chart} />;
+  if (chart.type === "bar_list") return <BarList chart={chart} onAsk={onAsk} disabled={disabled} />;
   if (chart.type === "donut") return <DonutChart chart={chart} />;
   return <SeriesChart chart={chart} />;
 }
 
-export function ChartArtifactView({ chart, table, question, className }: { chart: AiChartArtifact; table?: AiTableArtifact | null; question?: string | null; className?: string }) {
+export function ChartArtifactView({ chart, table, question, className, onAsk, disabled }: { onAsk?: (input: AskInput) => void; disabled?: boolean; chart: AiChartArtifact; table?: AiTableArtifact | null; question?: string | null; className?: string }) {
   const [view, setView] = useState<"chart" | "table">("chart");
   const showTable = view === "table" && table;
+  const headerExport = chart.type === "bar_list" && Boolean(onAsk) && !table;
   return (
-    <section dir="rtl" aria-label={chart.title} className={cn("overflow-hidden rounded-lg border bg-card", className)} data-chart-type={chart.type}>
-      <header className="flex items-start gap-2 px-3 pt-2.5">
-        <h4 className="min-w-0 flex-1 text-[13px] font-semibold leading-5"><BidiText text={chart.title} /></h4>
+    <section dir="rtl" aria-label={chart.title} className={cn("overflow-hidden rounded-2xl border bg-card shadow-sm", className)} data-chart-type={chart.type}>
+      <header className="flex items-start gap-2 px-4 pt-4">
+        <div className="min-w-0 flex-1">
+          <h4 className="text-[15px] font-semibold leading-5"><BidiText text={chart.title} /></h4>
+          {chart.type === "bar_list" && chart.xType === "category" && onAsk && !showTable ? <p className="mt-1 text-[13px] text-muted-foreground">בחרו שורה לפירוט</p> : null}
+        </div>
+        {headerExport ? <ExportCard href={chart.downloadUrl} filename={chart.filename} rows={chart.rows} columns={chart.columns} compact className="press-download press-chart-export" /> : null}
         {table ? (
           <div role="tablist" aria-label="תצוגה" className="flex shrink-0 rounded-md bg-sunken p-0.5 text-[12px]">
             {(["chart", "table"] as const).map((option) => (
@@ -57,12 +63,12 @@ export function ChartArtifactView({ chart, table, question, className }: { chart
           <AiTableArtifactView table={table} question={question} embedded />
         </div>
       ) : (
-        <div className="space-y-2.5 px-3 pb-3 pt-2">
+        <div className="space-y-3 px-4 pb-3 pt-3">
           <div className="animate-in fade-in-0 duration-200 motion-reduce:animate-none">
-            <ChartBody chart={chart} />
+            <ChartBody chart={chart} onAsk={onAsk} disabled={disabled} />
           </div>
           {chart.note ? <p className="text-[12px] text-muted-foreground"><BidiText text={chart.note} /></p> : null}
-          <ExportCard href={chart.downloadUrl} filename={chart.filename} rows={chart.rows} columns={chart.columns} note="נתוני הגרף" />
+          {!headerExport ? <ExportCard href={chart.downloadUrl} filename={chart.filename} rows={chart.rows} columns={chart.columns} compact={chart.type === "bar_list" && Boolean(onAsk)} className={chart.type === "bar_list" && onAsk ? "press-download" : undefined} /> : null}
         </div>
       )}
     </section>
@@ -72,7 +78,7 @@ export function ChartArtifactView({ chart, table, question, className }: { chart
 /** While a chart or table is being built: the card's shape, quietly shimmering (no layout jump when it lands). */
 export function ArtifactSkeleton({ kind }: { kind: "chart" | "table" }) {
   return (
-    <div aria-hidden data-artifact-skeleton={kind} className="overflow-hidden rounded-lg border bg-card p-3 animate-in fade-in-0 duration-200 motion-reduce:animate-none">
+    <div aria-hidden data-artifact-skeleton={kind} className="overflow-hidden rounded-2xl border bg-card shadow-sm p-3 animate-in fade-in-0 duration-200 motion-reduce:animate-none">
       <div className="mb-3 h-3 w-2/5 rounded bg-sunken" />
       {kind === "chart" ? (
         <div className="flex h-28 items-end gap-2" dir="ltr">

@@ -1,7 +1,9 @@
 "use client";
 
 import { Fragment, useEffect, useState, type ReactNode } from "react";
-import { AlertCircle, ArrowUpLeft, ChartColumn, Check, ClipboardList, FileDown, Lightbulb, RotateCcw, Search, Table2, X } from "lucide-react";
+import { AlertCircle, ArrowUpLeft, Check, Lightbulb, RotateCcw, X } from "lucide-react";
+import { PressIcon } from "@/components/kit/press-icons";
+import "./assistant-press.css";
 import { cn } from "@/lib/utils";
 import { tokens } from "@/components/kit/tokens";
 import { ArtifactSkeleton } from "@/components/ai/viz/chart-artifact";
@@ -168,17 +170,37 @@ export function ErrorCard({ message, onRetry, retryLabel = "נסו שוב", tone
 export type WelcomeExample = { label: string; prompt?: string; kind?: "ask" | "export" | "digest"; onSelect?: () => void };
 
 function QuestionIcon({ example }: { example: WelcomeExample }) {
-  const Icon = example.kind === "digest" ? ClipboardList : example.kind === "export" ? FileDown
-    : /גרף|השווא|מול|מגמ/.test(example.label) ? ChartColumn
-    : /טבל|אקסל/.test(example.label) ? Table2 : Search;
-  return <Icon aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground group-hover:text-primary" />;
+  const symbol = /לחזור/.test(example.label) ? "followUps"
+    : /לאספקה/.test(example.label) ? "dueToday"
+    : /שיחות|דיברתי/.test(example.label) ? "followUps"
+    : /הצע|מחיר/.test(example.label) ? "quote"
+    : /לקוח|נציג|צוות/.test(example.label) ? "team"
+    : /השווא|מול|גרף|פגישות/.test(example.label) ? "trend"
+    : /עבוד|איחור/.test(example.label) ? "lateJobs" : "toRelease";
+  return <span className="ask-symbol" data-symbol={symbol}><PressIcon name={symbol} /></span>;
 }
 
-export function Welcome({ greeting, capabilities, examples, suggestion, onPick, disabled, notice, className }: {
+/** A fan of offset paper leaves, drawn separately so the greeting can unfold without a looping animation. */
+function PaperFan() {
+  return (
+    <svg className="ask-fan" viewBox="0 0 96 84" aria-hidden>
+      {["#ffa97f", "#fa897c", "#ec76a4", "#b47ae9", "#8c63de", "#6044b9", "#483193"].map((color, index) =>
+        <g key={color} style={{ transform: `rotate(${(index-3)*23}deg)`, transformOrigin: "48px 53px" }}>
+          <path fill={color} d="M35 55V14Q35 6 43 6H61V47Q61 60 48 66Z" />
+          <path fill="none" stroke="white" opacity=".55" d="M39 49V15Q39 10 44 10H57" />
+        </g>,
+      )}
+    </svg>
+  );
+}
+
+export function Welcome({ greeting, capabilities, examples, suggestion, onPick, disabled, notice, context, topicSelector, className }: {
   greeting: string;
+  context?: string;
   /** "What I can do here", ≤3 bullets; shown on the first open of a page. */
   capabilities?: string[] | null;
   /** Three page-aware example questions. */
+  topicSelector?: ReactNode;
   examples: WelcomeExample[];
   /** The page's one proactive suggestion (the launcher's badge), shown first. */
   suggestion?: { text: string; onSelect: () => void } | null;
@@ -191,9 +213,10 @@ export function Welcome({ greeting, capabilities, examples, suggestion, onPick, 
   const reduced = useReducedMotion();
   const appear = (index: number) => (reduced ? undefined : { animationDelay: `${60 + index * 50}ms` });
   return (
-    <div className={cn("space-y-5 pt-2", className)}>
+    <div className={cn("ask-welcome space-y-4", className)}>
       <div className="space-y-1 animate-in fade-in-0 slide-in-from-bottom-1 duration-300 motion-reduce:animate-none">
-        <h3 className="text-[21px] font-semibold leading-7 tracking-tight">{greeting}</h3>
+        <PaperFan />
+        <h3 className="text-center text-[23px] font-semibold leading-7 tracking-tight">{greeting}</h3>
         {notice ? <p className="text-[13px] text-muted-foreground">{notice}</p> : null}
       </div>
       {suggestion ? (
@@ -213,16 +236,17 @@ export function Welcome({ greeting, capabilities, examples, suggestion, onPick, 
         </button>
       ) : null}
       {examples.length ? (
-        <div className="space-y-1.5">
-          <p className="text-[12px] font-medium text-muted-foreground animate-in fade-in-0 fill-mode-both duration-300 motion-reduce:animate-none" style={appear(2)}>נסו לשאול</p>
-          <ul className="divide-y divide-border overflow-hidden rounded-xl border bg-card shadow-sm">
+        <div className={topicSelector ? "space-y-4" : "space-y-1.5"}>
+          <p className={cn("text-[14px] font-medium text-muted-foreground", topicSelector && "text-center")} style={appear(2)}>{context ?? "שאלות לפי המסך הנוכחי"}</p>
+          {topicSelector}
+          <ul className="space-y-2">
             {examples.slice(0, 3).map((example, index) => (
-              <li key={example.label} className="animate-in fade-in-0 slide-in-from-bottom-1 fill-mode-both duration-300 motion-reduce:animate-none" style={appear(3 + index)}>
+              <li key={example.label} className="animate-in fade-in-0 slide-in-from-bottom-1 fill-mode-both duration-300 motion-reduce:animate-none" style={topicSelector ? undefined : appear(3 + index)}>
                 <button
                   type="button"
                   disabled={disabled}
                   onClick={() => onPick(example)}
-                  className={cn("group flex min-h-12 w-full items-center gap-2.5 px-3 py-3 text-start text-[14px] leading-5 transition-colors duration-150 hover:bg-primary-tint focus-visible:ring-inset disabled:opacity-50", tokens.focusRing)}
+                  className={cn("group flex min-h-14 w-full items-center gap-3 rounded-2xl border bg-card p-2.5 text-start text-[15px] font-medium leading-5 transition-colors duration-150 hover:bg-primary-tint focus-visible:ring-inset disabled:opacity-50", tokens.focusRing)}
                 >
                   <QuestionIcon example={example} />
                   <span className="min-w-0 flex-1">{example.label}</span>
@@ -234,14 +258,14 @@ export function Welcome({ greeting, capabilities, examples, suggestion, onPick, 
         </div>
       ) : null}
       {capabilities?.length ? (
-        <div className="space-y-1.5 animate-in fade-in-0 fill-mode-both duration-300 motion-reduce:animate-none" style={appear(6)}>
-          <p className="text-[12px] font-medium text-muted-foreground">מה אפשר כאן</p>
+        <details className="space-y-1.5 text-muted-foreground">
+          <summary className="cursor-pointer py-2 text-[13px]">מה אפשר לשאול כאן?</summary>
           <ul className="space-y-1 text-[13px] leading-5 text-muted-foreground">
             {capabilities.slice(0, 3).map((line) => (
               <li key={line} className="flex gap-2"><span aria-hidden className="text-primary">•</span><span>{line}</span></li>
             ))}
           </ul>
-        </div>
+        </details>
       ) : null}
     </div>
   );

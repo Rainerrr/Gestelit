@@ -1,0 +1,208 @@
+/* Typesetter's proof: thin guilloche lines, a registration dial and a single spot colour. */
+.dash .press-brief {
+  --paper-accent:#ffae89;
+  isolation:isolate; position:relative; overflow:hidden; border-radius:20px;
+  background:radial-gradient(100% 190% at -8% 118%,#6845b4 0%,#392967 51%,#211936 94%);
+  color:#fff; padding:16px 18px; box-shadow:0 7px 16px -11px #2c105c99;
+}
+.press-brief[data-topic="revenue"] { --paper-accent:#88edc6 }
+.press-brief[data-topic="debt"] { --paper-accent:#ffd479 }
+.press-curves { pointer-events:none; position:absolute; z-index:-1; width:74%; height:100%; left:-15%; bottom:0; fill:none; stroke:#b59fff; stroke-width:.95; opacity:.14; mask-image:linear-gradient(to right,#000,transparent 94%) }
+.press-brief [role=radiogroup] { background:#ffffff12; border:1px solid #ffffff1c; border-radius:11px; padding:3px; width:100%; display:flex; gap:0 }
+.press-brief [role=radio] { flex:1; justify-content:center; min-height:36px; color:#e7dffd; font-size:14px; border-radius:8px; font-weight:500; transition:background .2s,color .2s }
+.press-brief [aria-checked=true] { background:white; color:#30214a; font-weight:650; box-shadow:0 2px 5px #0002 }
+.press-reading { display:flex; align-items:center; justify-content:space-between; gap:5px; padding:10px 0; min-height:110px }
+.press-reading h2 {font-size:clamp(21px,6.7cqi,30px); font-weight:650; line-height:1.3; letter-spacing:-.035em; margin:3px 0; font-variant-numeric:tabular-nums}
+.press-scope, .press-reading p {color:#e1d9fa;font-size:13px;line-height:1.55}
+.press-scope {display:flex;align-items:center;gap:6px;font-weight:500}
+.press-scope:before {content:'';width:7px;height:7px;border-radius:50%;background:var(--paper-accent)}
+.print-dial {position:relative;display:grid;place-items:center;width:clamp(82px,26cqi,112px);flex:none}
+.print-dial svg {width:100%; color:#e7dbff; grid-area:1/1}
+.print-dial div {grid-area:1/1;display:grid;justify-items:center;line-height:1.1}
+.print-dial bdi {font-size:clamp(16px,5cqi,22px);font-weight:600;letter-spacing:-.03em}
+.print-dial span {color:#e7e2ff;font-size:11px;margin-top:3px}
+.print-arc {stroke-linecap:butt}
+.press-actions {display:flex;gap:12px;align-items:center}
+.press-actions :is(button,a) {display:flex;align-items:center;justify-content:center;gap:8px;font-weight:550;font-size:14px;border-radius:11px;min-height:44px;padding:0 12px}
+.press-actions button {background:#f0eaff;color:#33204f;flex:1}
+.press-actions button:not(.open-delays) svg:last-child {margin-inline-start:auto}
+.press-actions a {background:#ffffff10;border:1px solid #ffffff38;flex:0 1 auto}
+.press-actions button:hover {background:#fff}
+.press-actions a:hover {background:#ffffff26}
+.press-brief :focus-visible {outline:2px solid white;outline-offset:2px}
+.dash #attention>div {margin-top:6px}
+.dash #attention {padding:15px 16px 6px;border-radius:16px}
+.dash section > header h2 {font-size:17px}
+.dash #attention>header {align-items:center}
+.dash #attention>header a {font-size:14px;font-weight:500;min-height:40px}
+.dash #attention li {min-height:52px}
+.urgent-options:not([hidden]) {display:flex;gap:8px;padding:3px 8px 12px}
+@media(prefers-reduced-motion:no-preference) {
+  .urgent-options:not([hidden]) {animation:ink-in .22s ease-out both}
+  #urgent-items li:nth-child(n+5){animation:ink-in .3s ease-out both}
+}
+.dash #attention li button {min-width:44px;min-height:44px}
+.dash .dash-tiles {border-radius:16px}
+.dash .dash-tiles a:hover {background:hsl(var(--primary-tint))}
+@container (max-width:629px) {
+  .dash .dash-tiles > :nth-child(5) .mt-auto {display:none}
+  .dash .dash-tiles > :nth-child(5) a {display:grid;grid-template-columns:1fr auto;gap:2px 12px;align-items:center}
+  .dash .dash-tiles > :nth-child(5) a > div:nth-child(2) {grid-column:2;grid-row:1/3;margin:0}
+  .dash .dash-tiles > :nth-child(5) a > div:nth-child(3){margin:0}
+  .dash .dash-tiles > :nth-child(5) a > div:first-child svg {display:none}
+}
+@media(max-width:720px) {
+  .dash {display:flex;flex-direction:column;gap:14px;padding-bottom:24px}
+  .dash > * {margin-top:0!important}
+  .dash > header>div:first-child {gap:6px}
+  .dash > header>div:first-child {align-items:center;min-height:32px}
+  .dash #period-report [role=radiogroup] {max-width:100%}
+  .dash #period-report [role=radio] {font-size:14px;min-height:40px;padding:0 11px}
+  .dash #revenue>header [role=radio] {min-height:38px}
+  .dash #revenue {padding-inline:14px}
+}
+@media(max-width:370px) {
+ .dash #period-report [role=radio] {font-size:13px;padding:0 7px}
+ .press-actions :is(button,a) {padding:0 9px;gap:5px;font-size:13px}
+ .dash .press-brief {padding:12px}
+}
+@media (prefers-reduced-motion:no-preference) {
+  .print-arc {animation:register-arc .76s cubic-bezier(.21,.75,.26,1) both}
+  .press-reading {animation:ink-in .33s ease-out both}
+  .press-actions :is(button,a), .dash #attention li {transition:transform .18s ease}
+  .press-actions :is(button,a):active, .dash #attention li button:active {transform:scale(.977)}
+  .press-curves {animation:proof-settle 1.4s ease-out both}
+  .dash #revenue figure {animation:ink-in .3s ease-out both}
+}
+@keyframes register-arc {from{stroke-dasharray:0 100}}
+@keyframes ink-in {from{opacity:.25;transform:translateY(5px)}}
+@keyframes proof-settle {from{transform:translateX(-10%) scaleY(.85);opacity:.1}}
+
+.dash .dash-tiles a > div:nth-child(3),.dash section > header p {font-size:13px;color:hsl(var(--muted-foreground))}
+.dash #period-report {padding-block:3px}
+.dash #period-report a,.dash #period-report button {min-height:36px}
+.dash #attention li button {transition:background-color .2s}
+.dash #attention li [aria-expanded=true]{background:hsl(var(--sunken));margin-bottom:6px}
+.dash #attention li button[aria-expanded=true] + div {padding-inline:2px}
+.dash > header a {min-height:36px}
+@media(max-width:639px){
+ .dash #period-report [role=radio]{min-height:40px}
+ .dash #period-report [role=radiogroup]{flex-wrap:wrap}
+ .dash #period-report>div:first-child {width:100%; justify-content:space-between}
+ .dash .press-brief {padding-block:12px}
+ .press-reading {min-height:100px;padding:10px 0}
+ .press-reading p {font-size:14px}
+ .dash #period-report {padding-top:8px}
+}
+@media(max-width:369px){
+  .dash>header .text-muted-foreground{font-size:12px;gap:4px}
+}
+
+.proof-stack {width:clamp(83px,27cqi,119px);flex:none;filter:drop-shadow(0 6px 7px #150c2f40)}
+@media(prefers-reduced-motion:no-preference){
+  .proof-leaf {animation:place-sheet .44s cubic-bezier(.23,.81,.3,1.1) backwards}
+  .press-brief [role=radiogroup] {position:relative;isolation:isolate}
+  .press-brief [role=radiogroup]:before {content:"";position:absolute;z-index:-1;top:3px;bottom:3px;width:calc((100% - 6px)/3);right:3px;border-radius:8px;background:#fff;box-shadow:inset 0 -3px var(--paper-accent);transition:transform .23s cubic-bezier(.2,.75,.25,1)}
+  .press-brief[data-topic=revenue] [role=radiogroup]:before{transform:translateX(-100%)}
+  .press-brief[data-topic=debt] [role=radiogroup]:before{transform:translateX(-200%)}
+  .press-brief [role=radio]{background:transparent;box-shadow:none;transition:color .12s .05s}
+}
+@keyframes place-sheet {from{opacity:0;transform:translate(-9px,-13px)}}
+@media(max-width:639px){
+  .dash .dash-tiles > div a {padding:14px 12px}
+  .dash .dash-tiles a>div:first-child svg {display:none}
+  .dash .dash-tiles a>div:first-child>span {font-weight:500;font-size:14px}
+  .dash #period-report>div:first-child {row-gap:2px}
+}
+.floor-check{display:flex;align-items:center;gap:8px;margin:0 0 10px;border-block:1px solid #ffffff24;font-size:14px;min-height:44px;color:#f1eaff}
+.floor-check strong{margin-inline-start:auto;font-weight:550;color:white}
+.floor-check:hover strong{text-decoration:underline}
+@media(max-width:369px){.floor-check{font-size:13px;gap:3px}}
+@container (min-width:900px){.press-brief .floor-check{max-width:none}}
+@media(min-width:1024px){
+ .dash .dash-tiles a>div:first-child>span{font-size:14px}
+ .dash .dash-tiles a .text-ink-3{font-size:13px;color:hsl(var(--ink-2))}
+ .dash #revenue [role=radio]{font-size:14px;min-height:34px}
+ .dash #revenue header .text-muted-foreground{font-size:14px}
+}
+
+.daily-operations{display:grid;gap:14px;align-items:start}
+.press-brief .shared-orders{font-size:14px;color:#efe8ff;margin:-4px 0 12px}
+.dash .daily-operations #attention{padding-block:10px 3px}
+.dash .daily-operations #urgent-items>li>button{min-height:52px}
+.dash .daily-operations #attention>div {margin-top:2px}
+@container(min-width:790px){
+ .daily-operations:has(.press-brief){grid-template-columns:minmax(0,1.35fr) minmax(330px,1fr);gap:18px}
+ .dash .press-brief {padding:18px 24px;display:flex;flex-direction:column;min-height:339px}
+ .press-reading{flex:1;min-height:128px;gap:12px;padding-block:8px}
+ .press-reading h2 {font-size:clamp(28px,3cqi,39px)}
+ .press-reading p,.press-scope,.floor-check{font-size:16px}
+ .press-actions{margin-top:auto}
+ .press-actions :is(button,a){min-height:48px;font-size:16px;padding-inline:20px}
+ .press-brief [role=radio]{font-size:16px;min-height:38px}
+ .press-brief .proof-stack{width:clamp(112px,13cqi,170px)}
+ .press-brief .press-curves{width:85%;opacity:.18}
+ .dash #attention li button>span:nth-child(2){font-size:16px}
+ .dash #attention li button>bdi{font-size:20px}
+ .dash .daily-operations #urgent-items>li>button{min-height:55px}
+ .dash .daily-operations #attention{min-height:339px}
+}
+@container (min-width:630px) and (max-width:789px) {
+ .press-reading h2{font-size:32px}
+ .press-reading p,.press-scope,.floor-check{font-size:15px}
+ .press-reading{padding-block:5px}
+}
+.press-actions:has(.open-delays) button{font-size:14px;gap:6px;padding-inline:8px}
+.press-actions .open-delays~button{color:white;background:#ffffff12;border:1px solid #ffffff40}
+.press-actions .open-delays~button:hover{background:#ffffff28}
+.press-actions .open-delays~button svg:last-child{display:none}
+.press-actions:has(.open-delays) svg{flex:none}
+@media(max-width:379px){.press-actions:has(.open-delays){gap:6px}.press-actions:has(.open-delays) button{font-size:13px;padding-inline:4px}}
+@container(min-width:790px){
+ .press-actions:has(.open-delays) button{font-size:16px;padding-inline:14px}
+ .dash .kpi-comparison{display:none}
+ .dash .dash-tiles a>div:nth-child(3){font-size:14px;color:hsl(var(--ink-2))}
+ .dash #attention{align-self:stretch}
+}
+.delay-picker{display:grid;gap:4px}
+.delay-picker button{display:flex;align-items:center;gap:12px;min-height:46px;padding:6px 12px;border-radius:12px;text-align:start}
+.delay-picker button>span:first-child{width:32%;overflow-wrap:anywhere}
+.delay-picker button:first-child>span{width:auto;flex:1}
+.delay-picker button:hover{background:hsl(var(--sunken))}
+.delay-picker button[aria-pressed=true]{background:hsl(var(--primary-tint));color:hsl(var(--primary));font-weight:600}
+.delay-picker strong{font-variant-numeric:tabular-nums;min-width:28px;text-align:end}
+.delay-meter{flex:1;height:9px;border-radius:10px;background:hsl(var(--foreground)/.07)}
+.delay-meter span{display:block;height:100%;border-radius:10px;background:hsl(var(--chart-1))}
+.delay-picker button[aria-pressed=true] .delay-meter span{background:hsl(var(--primary))}
+@media(prefers-reduced-motion:no-preference){
+ .delay-picker button{transition:background-color .2s}
+ .delay-meter span{transform-origin:right;animation:delay-reveal .4s ease-out}
+}
+@keyframes delay-reveal{from{transform:scaleX(0)}}
+@media (max-width:639px){
+ .dash .press-brief{padding-block:10px}
+ .dash .press-reading{padding-block:6px;min-height:93px}
+ .dash .shared-orders{margin-block:-5px 7px}
+ .dash .daily-operations{gap:10px}
+ .dash .daily-operations #urgent-items>li>button{min-height:48px;padding-block:6px}
+ .dash .daily-operations #attention li{min-height:48px}
+ .dash #period-report {padding-top:0}
+}
+@media(min-width:1024px){
+ .dash #revenue header p,.dash #revenue header a,.dash #revenue .text-ink-2{font-size:14px;line-height:20px}
+}
+@container(max-width:789px){
+ .dash .press-brief{display:flex;flex-direction:column;min-height:292px}
+ .dash .press-reading{flex:1;min-height:96px}
+ .press-brief .print-dial{width:84px}
+ .press-brief .proof-stack{max-width:113px}
+ .press-brief .press-actions{margin-top:auto}
+}
+@container(max-width:399px){
+ .dash .press-brief{min-height:286px}
+ .press-reading p,.press-scope{font-size:13px}
+}
+@media(max-width:639px){
+ .delay-sheet[data-state]{--tw-enter-opacity:1;--tw-exit-opacity:1}
+}
+@media(prefers-reduced-motion:reduce){.delay-sheet[data-state]{animation:none}}

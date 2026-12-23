@@ -3,12 +3,14 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { CallList, callListRows } from "./call-list";
 import { useAnswerFormat } from "@/components/ai/answer-format";
 import { ArrowUp, Mic, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AssistantAnswerView } from "@/components/ai/assistant-answer";
 import { ErrorCard, ThinkingIndicator, Welcome } from "@/components/ai/assistant-states";
 import type { AssistantAnswer } from "@/components/ai/assistant-types";
+import { SegmentedSwitch } from "@/components/kit/chart/segmented-switch";
 import { ScopeSwitch } from "@/components/sales/ui/scope-switch";
 import { tokens } from "@/components/kit/tokens";
 import { useIsDesktop } from "@/components/sales/ui/use-breakpoint";
@@ -117,13 +119,26 @@ const toAssistantAnswer = (turn: AskTurn): AssistantAnswer => ({
   confidence: turn.answer?.confidence,
 });
 
-function AssistantTurn({ turn, onAsk, busy }: { turn: AskTurn; onAsk: (text: string) => void; busy: boolean }) {
+function AssistantTurn({ turn, onAsk, busy, canReport }: { turn: AskTurn; canReport: boolean; onAsk: (text: string) => void; busy: boolean }) {
+  const table = canReport && turn.answer?.tables?.length === 1 && !turn.answer.charts?.length ? turn.answer.tables[0] : null;
+  const contacts = table && callListRows(table, turn.question ?? "");
+  const [contact, setContact] = useState<NonNullable<ReturnType<typeof callListRows>>[number] | null>(null);
+  const answer = toAssistantAnswer(turn);
+  // Never attach another customer's notes to the newly selected row. These are prompts, not invented facts.
+  if (contacts && contact) {
+    const selectedName = contact.name;
+    const date = contact.fields.find(field => field.key !== "event_type" && field.value !== "—");
+    answer.notes = date ? [selectedName + " · " + date.label + " " + date.value] : [];
+    answer.suggestedQuestions = ["מתי דיברתי עם " + selectedName + "?", "מה פתוח אצל " + selectedName + "?"];
+  }
   return (
     <div className="space-y-3">
-      <AssistantAnswerView answer={toAssistantAnswer(turn)} question={turn.question} onAsk={(input) => onAsk(input.prompt)} disabled={busy} animate={fresh(turn.at)} />
-      {turn.link ? (
+      <AssistantAnswerView
+        tableView={table && contacts ? <CallList onChange={setContact} rows={contacts} table={table} content={turn.content} /> : null}
+        answer={answer} question={turn.question} onAsk={(input) => onAsk(input.prompt)} disabled={busy} animate={fresh(turn.at)} />
+      {turn.link && !contacts ? (
         <Button asChild variant="outline" className="h-11 lg:h-9">
-          <Link href={turn.link}>פתיחה בטבלה ←</Link>
+          <Link href={turn.link}>לפעילות המכירות הקשורה ←</Link>
         </Button>
       ) : null}
     </div>
@@ -182,7 +197,21 @@ export function AskPanel({ variant, q, scope, client, title, closeButton, onQues
   );
   const customerName = client ? pageCustomer.data?.name ?? null : recent[0]?.name ?? null;
   const job = latestJob.data?.rows[0];
-  const suggestions = askSuggestions({ isManager, scope: effectiveScope, customerName, jobNo: job?.work_order_id ?? null });
+  const [topic, setTopic] = useState<"overview" | "clients" | "activity">("overview");
+  const personal = effectiveScope === "personal" && !client && !job && variant === "page";
+  const suggestions = personal && topic === "overview" ? [
+    "לאילו לקוחות צריך לחזור היום?",
+    "אילו עבודות שלי באיחור?",
+    "כמה פגישות היו לי בכל שבוע החודש?",
+  ] : personal && topic === "clients" ? [
+    "אילו לקוחות מחכים שאחזור אליהם היום?",
+    "עם מי לא דיברתי החודש?",
+    "לאילו לקוחות יש עבודות פתוחות?",
+  ] : personal && topic === "activity" ? [
+    "כמה שיחות ופגישות היו לי השבוע?",
+    "עם אילו לקוחות נפגשתי החודש?",
+    "איך השתנתה הפעילות שלי לעומת החודש שעבר?",
+  ] : askSuggestions({ isManager, scope: effectiveScope, customerName, jobNo: job?.work_order_id ?? null });
   const firstName = session.user?.full_name?.split(/\s+/)[0] ?? "";
   // "What I can do here" on the first open only (per user, this browser).
   const [firstOpen, setFirstOpen] = useState(false);
@@ -233,8 +262,8 @@ export function AskPanel({ variant, q, scope, client, title, closeButton, onQues
   const lastTurn = state.turns[state.turns.length - 1];
   useEffect(() => {
     if (!lastTurn) return;
-    if (lastTurn.role === "assistant") latestRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
-    else bottomRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    if (lastTurn.role === "assistant") latestRef.current?.scrollIntoView({ block: "start", behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "instant" : "smooth" });
+    else bottomRef.current?.scrollIntoView({ block: "nearest", behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "instant" : "smooth" });
   }, [lastTurn, state.pending]);
 
   const scopeSwitch = isManager ? (
@@ -253,6 +282,11 @@ export function AskPanel({ variant, q, scope, client, title, closeButton, onQues
       {empty ? (
         <Welcome
           greeting={firstName ? `שלום ${firstName}, מה תרצו לדעת?` : "מה תרצו לדעת?"}
+          context={contextName ? "על הלקוח שנבחר" : effectiveScope === "team" ? "על פעילות הצוות" : "על הלקוחות והפעילות שלי"}
+          topicSelector={personal ? (
+            <SegmentedSwitch ariaLabel="נושא השאלות" className="ask-topics" value={topic} onChange={setTopic}
+              options={[{ label: "מומלץ", value: "overview" }, { label: "לקוחות", value: "clients" }, { label: "פעילות", value: "activity" }]} />
+          ) : null}
           capabilities={firstOpen ? SALES_CAPABILITIES : null}
           examples={suggestions.slice(0, 3).map((text) => ({ label: text, prompt: text }))}
           onPick={(example) => ask(example.prompt ?? example.label)}
@@ -264,7 +298,7 @@ export function AskPanel({ variant, q, scope, client, title, closeButton, onQues
         if (turn.role === "assistant") {
           return (
             <article key={turn.id} ref={turn === lastTurn ? latestRef : undefined} aria-label="תשובה" className="scroll-mt-20">
-              <AssistantTurn turn={turn} onAsk={ask} busy={busy} />
+              <AssistantTurn turn={turn} onAsk={ask} busy={busy} canReport={session.canWrite && variant === "page" && effectiveScope === "personal" && turn.answer?.scope === "personal"} />
             </article>
           );
         }
@@ -291,6 +325,7 @@ export function AskPanel({ variant, q, scope, client, title, closeButton, onQues
 
   const composer = (
     <form
+      data-sales-reply={!empty || undefined}
       onSubmit={handleSubmit}
       className={cn(
         variant === "page"
