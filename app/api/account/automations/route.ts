@@ -12,7 +12,12 @@ import {
   subscription,
 } from "@/lib/automations/transport";
 import { readBriefing } from "@/lib/automations/dispatch";
-import { renderBriefing } from "@/lib/automations/briefing";
+import { defaultContent } from "@/lib/automations/content";
+import {
+  renderBriefing,
+  sectionsSchema,
+  topicsSchema,
+} from "@/lib/automations/briefing";
 import { WALL_TIME } from "@/lib/automations/schedule";
 
 export const dynamic = "force-dynamic";
@@ -29,15 +34,34 @@ export async function GET(req: Request) {
     const user = await getPortalSessionUser();
     if (!user) return denied();
     const db = createServiceSupabase();
-    if (new URL(req.url).searchParams.has("preview")) {
-      const report = await readBriefing(db, user.id);
+    const params = new URL(req.url).searchParams;
+    const defaults = defaultContent(user.portal_role);
+    if (params.has("preview")) {
+      const draft = z
+        .object({
+          sections: sectionsSchema.optional(),
+          topics: topicsSchema.optional(),
+        })
+        .safeParse({
+          sections: params.get("sections")?.split(","),
+          topics: params.get("topics")?.split(","),
+        });
+      if (!draft.success) return json({ error: "BAD_INPUT" }, 400);
+      if (draft.data.topics?.some((topic) => !defaults.topics.includes(topic)))
+        return denied();
+      const report = await readBriefing(db, user.id, draft.data.topics);
       if (!report || report.actor.role !== user.portal_role) return denied();
-      return json({ html: renderBriefing(report, appOrigin()).html });
+      return json({
+        html: renderBriefing(
+          { ...report, sections: draft.data.sections ?? report.sections },
+          appOrigin(),
+        ).html,
+      });
     }
     const [prefs, receipt] = await Promise.all([
       db
         .from("portal_briefings")
-        .select("email_enabled,local_time")
+        .select("email_enabled,local_time,topics,sections")
         .eq("user_id", user.id)
         .maybeSingle(),
       db
@@ -54,6 +78,11 @@ export async function GET(req: Request) {
       process.env.GESTELIT_AUTOMATIONS ?? "",
     );
     return json({
+      sections: prefs.data?.sections ?? defaults.sections,
+      topics:
+        user.portal_role === "admin"
+          ? (prefs.data?.topics ?? defaults.topics)
+          : defaults.topics,
       enabled: prefs.data?.email_enabled ?? false,
       time: prefs.data?.local_time.slice(0, 5) ?? "09:00",
       emailReady: ready && emailReady(),
@@ -69,6 +98,8 @@ const input = z.discriminatedUnion("action", [
     action: z.literal("schedule"),
     time: z.string().regex(WALL_TIME),
     enabled: z.boolean(),
+    sections: sectionsSchema.optional(),
+    topics: topicsSchema.optional(),
   }),
   z.strictObject({ action: z.literal("subscribe"), subscription }),
   z.strictObject({ action: z.literal("status"), endpoint }),
@@ -108,26 +139,30 @@ export async function POST(req: Request) {
     }
     if (data.action === "subscribe") {
       if (!pushKey()) return unavailable();
-      const saved = await db
-        .from("portal_push_devices")
-        .upsert(
-          {
-            ...data.subscription,
-            user_id: user.id,
-            registered_at: new Date().toISOString(),
-          },
-          { onConflict: "endpoint" },
-        );
+      const saved = await db.from("portal_push_devices").upsert(
+        {
+          ...data.subscription,
+          user_id: user.id,
+          registered_at: new Date().toISOString(),
+        },
+        { onConflict: "endpoint" },
+      );
       return saved.error ? unavailable() : json({ registered: true });
     }
-    const saved = await db
-      .from("portal_briefings")
-      .upsert({
-        user_id: user.id,
-        local_time: data.time,
-        email_enabled: data.enabled,
-        changed_at: new Date().toISOString(),
-      });
+    if (
+      data.topics?.some(
+        (topic) => !defaultContent(user.portal_role).topics.includes(topic),
+      )
+    )
+      return denied();
+    const saved = await db.from("portal_briefings").upsert({
+      user_id: user.id,
+      local_time: data.time,
+      ...(data.topics ? { topics: data.topics } : {}),
+      ...(data.sections ? { sections: data.sections } : {}),
+      email_enabled: data.enabled,
+      changed_at: new Date().toISOString(),
+    });
     return saved.error ? unavailable() : json({ saved: true });
   } catch {
     return unavailable();

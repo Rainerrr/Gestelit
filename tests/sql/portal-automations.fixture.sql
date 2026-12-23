@@ -20,6 +20,7 @@ create table sessions(id int,job_item_id int, job_id int);
 create table status_events(session_id int,job_item_id int,ended_at timestamptz,quantity_good int,quantity_scrap int);
 grant select on all tables in schema public to service_role;
 \ir ../../supabase/migrations/20261223160000_portal_automations.sql
+\ir ../../supabase/migrations/20261223190000_briefing_content.sql
 set timezone='Asia/Jerusalem';
 insert into sales_users values
 ('00000000-0000-4000-8000-000000000001','sales','דנה לוי','dana@example.org'),
@@ -35,7 +36,7 @@ insert into job_item_progress values(2,3,0);
 insert into sessions values(1,null,1);
 insert into status_events values(1,null,current_date-1,50,1);
 insert into mart_procurement_invoice_lines_mat values('S1','supplier',234,null,50,'ILS',current_date-1,'abc',2,100);
-insert into portal_briefings select id,'00:00',true,now()-interval '1 day' from sales_users;
+insert into portal_briefings(user_id,local_time,email_enabled,changed_at) select id,'00:00',true,now()-interval '1 day' from sales_users;
 insert into portal_push_devices(user_id,endpoint,keys,registered_at) select id,'https://web.push.apple.com/'||id,'{}',now()-interval '1 day' from sales_users;
 insert into notifications default values;
 insert into sales_notifications(sales_user_id) select id from sales_users where portal_role='sales';
@@ -47,7 +48,7 @@ declare
   buyer uuid:='00000000-0000-4000-8000-000000000003';
   data jsonb;
 begin
-  if has_function_privilege('authenticated','get_daily_briefing(uuid)','execute')
+  if has_function_privilege('authenticated','get_daily_briefing(uuid,text[])','execute')
     or has_table_privilege('anon','portal_push_devices','select') then raise exception 'RLS boundary'; end if;
   data:=get_daily_briefing(rep);
   if data is null or data::text like '%hidden%' or data::text like '%supplier%'
@@ -59,6 +60,15 @@ begin
   data:=get_daily_briefing(buyer);
   if data is null or data::text like '%hidden%' or data::text like '%P100%' or data::text not like '%supplier%'
     then raise exception 'Bad purchasing isolation'; end if;
+  update portal_briefings set topics='{production}',sections='{metrics}' where user_id=admin;
+  data:=get_daily_briefing(admin);
+  if data::text like '%supplier%' or data::text like '%hidden%' or data::text not like '%P100%' or data->'sections'<>'["metrics"]'
+    then raise exception 'Saved filters ignored'; end if;
+  data:=get_daily_briefing(admin,array['purchasing']);
+  if data::text like '%P100%' or data::text not like '%supplier%' or data::text like '%hidden%' then raise exception 'Preview filters ignored'; end if;
+  if get_daily_briefing(admin)::text like '%supplier%' then raise exception 'Preview mutated preferences'; end if;
+  if get_daily_briefing(rep,array['production','purchasing'])<>get_daily_briefing(rep)
+    then raise exception 'Forbidden preview topics widened role access'; end if;
   if (select count(*) from claim_portal_deliveries(true,true))<>8
     then raise exception 'Expected 3 email, 3 priority, 2 alert leases'; end if;
   if exists(select from claim_portal_deliveries(true,true)) then raise exception 'Duplicate claim'; end if;

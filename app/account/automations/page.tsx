@@ -14,9 +14,14 @@ import {
   updateDelivery,
 } from "@/lib/automations/device";
 import { briefingTime, WALL_TIME } from "@/lib/automations/schedule";
+import {
+  sectionKeys,
+  topicKeys,
+  type Content,
+} from "@/lib/automations/content";
 import styles from "./page.module.css";
 
-type Prefs = {
+type Prefs = Content & {
   enabled: boolean;
   time: string;
   emailReady: boolean;
@@ -34,6 +39,34 @@ const topics = {
   admin: "דיווחי ייצור, מכירות ורכש, עבודות באיחור ומשימות להיום",
   purchasing: "חשבוניות רכש מאתמול ופרטים חסרים שכדאי להשלים",
 };
+const topicLabels = { sales: "מכירות", production: "ייצור", purchasing: "רכש" };
+const sectionLabels = {
+  tasks: "משימות דחופות",
+  metrics: "הסיכום במספרים",
+  highlights: "פירוט הפעילות",
+};
+const sectionHints = {
+  sales: {
+    tasks: "לקוחות לחזרה היום ובאיחור",
+    metrics: "דיווחים, שיחות ופגישות מאתמול",
+    highlights: "סוג הפעילות ושמות הלקוחות מאתמול",
+  },
+  purchasing: {
+    tasks: "חשבוניות עם פרטים חסרים",
+    metrics: "מספר חשבוניות הרכש מאתמול",
+    highlights: "חשבוניות וספקים מאתמול",
+  },
+  admin: {
+    tasks: "עד חמש משימות, לפי תאריך היעד",
+    metrics: "נתוני אתמול בתחומים שבחרת",
+    highlights: "דוגמאות מהפעילות של אתמול",
+  },
+};
+function toggle<T extends string>(all: readonly T[], selected: T[], key: T) {
+  return all.filter((value) =>
+    value === key ? !selected.includes(key) : selected.includes(value),
+  );
+}
 function Schedule() {
   const { user } = usePortal();
   const query = useSearchParams();
@@ -51,6 +84,8 @@ function Schedule() {
   const [note, setNote] = useState("");
   const [deviceNote, setDeviceNote] = useState("");
   const [preview, setPreview] = useState(query?.has("preview") ?? false);
+  const [reminder, setReminder] = useState(query?.has("preview") ?? false);
+  const [content, setContent] = useState<Content>();
   const [html, setHtml] = useState("");
   const [previewFailed, setPreviewFailed] = useState(false);
   useEffect(() => {
@@ -62,6 +97,7 @@ function Schedule() {
         const saved: Prefs = await r.json();
         if (!live) return;
         setPrefs(saved);
+        setContent({ sections: saved.sections, topics: saved.topics });
         setEnabled(proposed || saved.enabled);
         setTime(proposed ? proposal : saved.time);
         setNote(
@@ -94,29 +130,47 @@ function Schedule() {
       live = false;
     };
   }, [proposal, reload]);
+  const previewOpen = preview && !!content && !!user;
   useEffect(() => {
-    if (!preview) return;
-    let live = true;
-    if (window.matchMedia("(max-width: 900px)").matches)
+    if (previewOpen && window.matchMedia("(max-width: 900px)").matches)
       document
         .getElementById("briefing-preview")
         ?.scrollIntoView({ block: "start" });
-    fetch(api + "?preview=1", {
-      cache: "no-store",
-      signal: AbortSignal.timeout(15000),
-    })
-      .then(async (r) => {
-        if (!r.ok) throw Error();
-        const data = await r.json();
-        if (live) setHtml(data.html);
-      })
-      .catch(() => {
-        if (live) setPreviewFailed(true);
-      });
+  }, [previewOpen]);
+  useEffect(() => {
+    if (!preview || !content) return;
+    let live = true;
+    const params = new URLSearchParams({
+      preview: "1",
+      sections: reminder ? "tasks" : content.sections.join(","),
+      topics: content.topics.join(","),
+    });
+    const controller = new AbortController();
+    const timer = setTimeout(
+      () =>
+        fetch(api + "?" + params, {
+          cache: "no-store",
+          signal: AbortSignal.any([
+            controller.signal,
+            AbortSignal.timeout(15000),
+          ]),
+        })
+          .then(async (r) => {
+            if (!r.ok) throw Error();
+            const data = await r.json();
+            if (live) setHtml(data.html);
+          })
+          .catch(() => {
+            if (live) setPreviewFailed(true);
+          }),
+      180,
+    );
     return () => {
       live = false;
+      clearTimeout(timer);
+      controller.abort();
     };
-  }, [preview]);
+  }, [preview, content, reminder]);
   if (failed)
     return (
       <div role="alert">
@@ -132,14 +186,26 @@ function Schedule() {
         </Button>
       </div>
     );
-  if (!prefs || !user) return <p role="status">טוענים את ההגדרות…</p>;
-  const changed = prefs.time !== time || prefs.enabled !== enabled;
+  if (!prefs || !user || !content)
+    return <p role="status">טוענים את ההגדרות…</p>;
+  const changed =
+    prefs.time !== time ||
+    prefs.enabled !== enabled ||
+    prefs.sections.join() !== content.sections.join() ||
+    prefs.topics.join() !== content.topics.join();
+  function editContent(next: Content) {
+    setNote("");
+    setHtml("");
+    setPreviewFailed(false);
+    setReminder(false);
+    setContent(next);
+  }
   async function save() {
     setBusy(true);
     setNote("");
     try {
-      await updateDelivery({ action: "schedule", enabled, time });
-      setPrefs((prev) => prev && { ...prev, enabled, time });
+      await updateDelivery({ action: "schedule", enabled, time, ...content });
+      setPrefs((prev) => prev && { ...prev, enabled, time, ...content });
       setNote(
         enabled
           ? prefs?.emailReady
@@ -280,6 +346,67 @@ function Schedule() {
               }}
             />
           </label>
+          <fieldset className={styles.content} disabled={busy}>
+            <legend>מה יופיע בדוח?</legend>
+            {user.portal_role === "admin" && (
+              <div
+                className={styles.topics}
+                role="group"
+                aria-label="תחומים בדוח"
+              >
+                {topicKeys.map((key) => (
+                  <label key={key}>
+                    <input
+                      type="checkbox"
+                      checked={content.topics.includes(key)}
+                      disabled={
+                        content.topics.length === 1 &&
+                        content.topics.includes(key)
+                      }
+                      onChange={() =>
+                        editContent({
+                          ...content,
+                          topics: toggle(topicKeys, content.topics, key),
+                        })
+                      }
+                    />
+                    {topicLabels[key]}
+                  </label>
+                ))}
+              </div>
+            )}
+            {sectionKeys.map((key) => (
+              <label key={key} className={styles.option}>
+                <input
+                  type="checkbox"
+                  checked={content.sections.includes(key)}
+                  aria-label={sectionLabels[key]}
+                  disabled={
+                    content.sections.length === 1 &&
+                    content.sections.includes(key)
+                  }
+                  onChange={() =>
+                    editContent({
+                      ...content,
+                      sections: toggle(sectionKeys, content.sections, key),
+                    })
+                  }
+                />
+                <span>
+                  {sectionLabels[key]}
+                  <small>{sectionHints[user.portal_role][key]}</small>
+                </span>
+              </label>
+            ))}
+            {(content.sections.length === 1 ||
+              (user.portal_role === "admin" &&
+                content.topics.length === 1)) && (
+              <small>
+                יש לבחור לפחות סעיף אחד
+                {user.portal_role === "admin" ? " ותחום אחד" : ""}.
+              </small>
+            )}
+          </fieldset>
           {!prefs.emailReady && (
             <p className={styles.hint}>
               שירות הדואר עדיין לא מחובר. אפשר לשמור שעה ולצפות בדוח.
@@ -311,6 +438,7 @@ function Schedule() {
               variant="outline"
               aria-expanded={preview}
               onClick={() => {
+                setReminder(false);
                 setPreview(!preview);
                 setHtml("");
                 setPreviewFailed(false);
@@ -327,7 +455,7 @@ function Schedule() {
       </section>
       {preview && (
         <section className={styles.preview} id="briefing-preview">
-          <h2>כך ייראה המייל</h2>
+          <h2>{reminder ? "המשימות הדחופות שלך" : "כך ייראה המייל"}</h2>
           {previewFailed ? (
             <p role="alert">לא ניתן להפיק את הדוח. סגרו את התצוגה ונסו שוב.</p>
           ) : html ? (

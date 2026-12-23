@@ -1,4 +1,5 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { generateVAPIDKeys, generateRequestDetails } from "web-push";
@@ -60,7 +61,12 @@ describe("daily briefing draft", () => {
   ])("declines %s", (q) => expect(briefingTime(q)).toBeNull());
   it("escapes values, handles year boundaries and orders by urgency", () => {
     const { html, text } = renderBriefing(report, "https://example.com/");
-    expect(html).not.toMatch(/<script|<img/);
+    expect(html).not.toMatch(/<script|<img src=x/);
+    expect(html.match(/<img /g)).toHaveLength(1);
+    expect(html).toContain(
+      "data:image/png;base64," +
+        readFileSync("public/brand/gestelit-logo.png", "base64"),
+    );
     expect(html).toContain("&lt;img");
     expect(html).toContain("31.12.2025");
     expect(text.indexOf("לעדכן")).toBeLessThan(text.indexOf("לחזור"));
@@ -70,6 +76,34 @@ describe("daily briefing draft", () => {
     ).toContain("אין כרגע");
   });
 });
+it.each(["tasks", "metrics", "highlights"] as const)(
+  "only renders the selected %s section in both formats",
+  (section) => {
+    const payload = {
+      ...report,
+      highlights: ["דוגמה לפעילות"],
+      sections: [section],
+    };
+    const markers = {
+      tasks: "לעדכן הצעה",
+      metrics: "פגישות",
+      highlights: "דוגמה לפעילות",
+    };
+    for (const mode of ["preview", "email"] as const) {
+      const { html, text } = renderBriefing(
+        payload,
+        "https://example.com",
+        mode,
+      );
+      for (const [key, value] of Object.entries(markers)) {
+        expect(html.includes(value)).toBe(key === section);
+        expect(text.includes(value)).toBe(key === section);
+      }
+      expect(html.includes("מה נעשה אתמול")).toBe(section !== "tasks");
+      expect(html.includes("מה דחוף היום")).toBe(section === "tasks");
+    }
+  },
+);
 it("delivers inline HTML and plaintext to the account through a loopback capture server", async () => {
   vi.stubEnv("RESEND_API_KEY", "local-test").stubEnv(
     "RESEND_FROM",
@@ -95,9 +129,17 @@ it("delivers inline HTML and plaintext to the account through a loopback capture
     expect(received[0]).toBe("email/demo/2026-01-01");
     expect(JSON.parse(received[1])).toMatchObject({
       to: [actor.email],
+      attachments: [
+        {
+          filename: "gestelit-logo.png",
+          content_id: "gestelit-logo",
+          content: readFileSync("public/brand/gestelit-logo.png", "base64"),
+        },
+      ],
       html: expect.stringContaining('dir="rtl"'),
       text: expect.stringContaining("פגישות"),
     });
+    expect(JSON.parse(received[1]).html).toContain('src="cid:gestelit-logo"');
     await expect(
       sendBriefing(
         report,
@@ -140,6 +182,11 @@ it("rejects forged destinations, role overrides and untrusted cron requests", as
     { user_id: actor.id },
     { role: "admin" },
     { time: "24:00" },
+    { sections: [] },
+    { sections: ["metrics", "metrics"] },
+    { sections: ["other"] },
+    { topics: [] },
+    { topics: ["hr"] },
   ]) {
     const res = await update(
       new Request("https://example.com", {
@@ -182,7 +229,10 @@ it.each(["inactive", "downgraded", "paused", "retry", "last", "accepted"])(
               ],
             }
           : fn === "get_daily_briefing"
-            ? { data: report, error: ["retry", "last"].includes(mode) }
+            ? {
+                data: { ...report, sections: ["metrics"] },
+                error: ["retry", "last"].includes(mode),
+              }
             : {
                 maybeSingle: () => ({
                   data:
@@ -223,5 +273,14 @@ it.each(["inactive", "downgraded", "paused", "retry", "last", "accepted"])(
       expect.objectContaining({ state: expected }),
     );
     expect(transport).toHaveBeenCalledTimes(mode === "accepted" ? 1 : 0);
+    if (mode === "accepted") {
+      const init = (
+        transport.mock.calls[0] as unknown as [string, RequestInit]
+      )[1];
+      const sent = JSON.parse(String(init.body));
+      expect(sent.html).toContain("פגישות");
+      expect(sent.html).not.toContain("לעדכן הצעה");
+      expect(sent.text).not.toContain("לחזור ללקוח");
+    }
   },
 );

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { sendNotification } from "web-push";
-import { type Briefing, renderBriefing } from "./briefing";
+import { type Briefing, renderBriefing, inlineLogo } from "./briefing";
 
 export function emailReady() {
   return !!(
@@ -39,7 +39,8 @@ export async function sendBriefing(
     body: JSON.stringify({
       from: process.env.RESEND_FROM,
       to: [report.actor.email],
-      ...renderBriefing(report, appOrigin()),
+      ...renderBriefing(report, appOrigin(), "email"),
+      attachments: [inlineLogo()],
     }),
   });
   if (!response.ok || !(await response.json()).id)

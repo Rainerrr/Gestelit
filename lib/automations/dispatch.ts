@@ -1,4 +1,5 @@
 import { createServiceSupabase } from "@/lib/supabase/client";
+import type { TopicKey } from "./content";
 import { actorSchema, briefingSchema } from "./briefing";
 import { emailReady, pushKey, sendBriefing, pushAlert } from "./transport";
 
@@ -14,9 +15,14 @@ type Delivery = {
   lease: string;
 };
 
-export async function readBriefing(db: Db, userId: string) {
+export async function readBriefing(
+  db: Db,
+  userId: string,
+  topics?: TopicKey[],
+) {
   const { data, error } = await db.rpc("get_daily_briefing", {
     p_user: userId,
+    ...(topics ? { p_topics: topics } : {}),
   });
   if (error) throw Error("BRIEFING_UNAVAILABLE");
   if (!data) return null;
