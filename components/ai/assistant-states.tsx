@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { AlertCircle, ArrowUpLeft, Check, Lightbulb, RotateCcw, X } from "lucide-react";
+import { Registration } from "./assistant-register";
 import { PressIcon } from "@/components/kit/press-icons";
 import "./assistant-press.css";
 import { cn } from "@/lib/utils";
@@ -108,10 +109,10 @@ export function ThinkingIndicator({ startedAt, stages, onCancel, phases, classNa
   return (
     <div role="status" aria-live="polite" className={cn("space-y-2.5 animate-in fade-in-0 duration-200 motion-reduce:animate-none", className)}>
       <div className="flex items-center gap-2 text-[14px]">
-        <span aria-hidden className="text-primary motion-safe:animate-pulse-slow">✦</span>
+        <span aria-hidden className="sheet-progress" />
         <span className="font-medium">{current}…</span>
         <span className="text-muted-foreground"><Dots /></span>
-        <span className="num ms-auto text-[12px] text-ink-3" aria-label={`עברו ${elapsed} שניות`}>{clock(elapsed)}</span>
+        {elapsed > 0 && <span className="num ms-auto text-[12px] text-ink-3" aria-label={`עברו ${elapsed} שניות`}>{clock(elapsed)}</span>}
       </div>
       {done.length ? (
         <ul className="space-y-1 border-s-2 border-border ps-3 text-[12px] text-muted-foreground">
@@ -215,7 +216,7 @@ export function Welcome({ greeting, capabilities, examples, suggestion, onPick, 
   return (
     <div className={cn("ask-welcome space-y-4", className)}>
       <div className="space-y-1 animate-in fade-in-0 slide-in-from-bottom-1 duration-300 motion-reduce:animate-none">
-        <PaperFan />
+        {topicSelector ? <PaperFan /> : <Registration />}
         <h3 className="text-center text-[23px] font-semibold leading-7 tracking-tight">{greeting}</h3>
         {notice ? <p className="text-[13px] text-muted-foreground">{notice}</p> : null}
       </div>

@@ -2,7 +2,8 @@
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { CallList, callListRows } from "@/components/sales/ai/call-list";
+import { CallList, callListRows, activityAge, todayCallRows } from "@/components/sales/ai/call-list";
+import { salesActivityArtifact } from "@/lib/ai/tables/sales-activity-table";
 import type { AiTableArtifact } from "@/lib/ai/tables/types";
 vi.mock("@/lib/sales/data/clients", () => ({ getClientProfile: vi.fn() }));
 const table: AiTableArtifact = {
@@ -60,4 +61,61 @@ it("checks current profile access and identity before offering a call, and reset
   expect((await screen.findByRole("link", { name: /התקשרות אל דפוס/ })).getAttribute("href")).toBe("tel:+12025550100");
   fireEvent.click(screen.getByRole("button", { name: "בחירת הכריכה" }));
   expect(screen.queryByRole("link", { name: /התקשרות אל/ })).toBeNull();
+});
+
+it("uses the actual sales_activity export columns and carries the selected identity into follow-ups", () => {
+  const activity = salesActivityArtifact({
+    spec: { v: 1, scope: "personal", plan: { dataset: "sales_activity", columns: ["customer_name", "customer_code", "event_type", "event_at"] } },
+    scope: "personal",
+    truncated: false,
+    rows: [
+      { customer_name: "דפוס", customer_code: 32, event_type: "call", event_at: "2026-12-07" },
+      { customer_name: "הכריכה", customer_code: 88, event_type: "meeting", event_at: "2026-12-12" },
+    ],
+  }, { id: "test" });
+  const rows = callListRows(activity, question);
+  expect(rows?.map(row => row.ref)).toEqual(["bina:32", "bina:88"]);
+  const now = new Date("2026-12-20T22:30:00Z"); // Already 21 December in Israel.
+  expect(activityAge(rows![1], now)).toBe("לפני 9 ימים");
+  expect(activityAge({ ...rows![1], eventAt: "2026-12-22" }, now)).toBeNull();
+  expect(activityAge({ ...rows![1], eventAt: "2026-11-31" }, now)).toBeNull();
+  expect(activityAge({ ...rows![1], eventAt: null }, now)).toBeNull();
+  expect(activityAge({ ...rows![1], eventAt: "19.12.2026" }, now)).toBe("לפני יומיים");
+  expect(activityAge({ ...rows![1], eventAt: "2026-12-20T22:00:00Z" }, now)).toBe("היום");
+  const ask = vi.fn();
+  render(<CallList rows={rows!} table={activity} askedForToday content="דפוס" notes={["עברו חמישה ימים"]} onAsk={ask} />);
+  expect(screen.getByRole("heading", { name: "הצעות לשיחות המשך" })).toBeDefined();
+  expect(screen.getByText(/עברו חמישה ימים/)).toBeDefined();
+  expect(screen.getByText(/פגישה מתועדת/)).toBeDefined();
+  expect(screen.getByText(/שיחה מתועדת/)).toBeDefined();
+  expect(screen.queryByText(/פגישה אחרונה/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "בחירת הכריכה" }));
+  expect(screen.queryByText(/עברו חמישה ימים/)).toBeNull();
+  expect(screen.getByRole("link", { name: "כרטיס לקוח הכריכה" }).getAttribute("href")).toBe("/sales/clients/bina%3A88");
+  fireEvent.click(screen.getByRole("button", { name: "מתי דיברתי עם הכריכה?" }));
+  expect(ask).toHaveBeenCalledWith("מתי דיברתי עם הכריכה?", "bina:88");
+});
+
+it("keeps the original table if identity is conflicting, invalid, or repeated", () => {
+  for (const identity of [
+    { customer_code: 32, client_ref: "bina:88" },
+    { customer_code: 32, client_ref: "invalid" },
+    { customer_code: null, client_ref: "local:------------------------------------" },
+    { customer_code: 88, client_ref: null },
+  ]) {
+    expect(callListRows({ ...table, previewRows: [{ customer_name: "דפוס", ...identity }, table.previewRows[1]] }, question)).toBeNull();
+  }
+});
+
+it("offers scoped personal callbacks from a prose answer without pretending it has a workbook", () => {
+  const rows = todayCallRows({ date: "2026-12-09", rows: [
+    { name: "הכריכה", ref: "bina:88", eventAt: "2026-12-01", type: "meeting", suggestedStep: "להציע מחיר" },
+  ] });
+  render(<CallList rows={rows} content="הסבר התשובה" date="2026-12-09" caveats={["מידע חלקי"]} />);
+  expect(screen.queryByRole("button", { name: /אקסל/ })).toBeNull();
+  expect(screen.getByText(/להציע מחיר/)).toBeDefined();
+  expect(screen.getByRole("link", { name: "תיעוד שיחה עם הכריכה" }).getAttribute("href")).toContain("client=bina%3A88");
+  fireEvent.click(screen.getByText("התשובה המלאה"));
+  expect(screen.getByText("הסבר התשובה")).toBeDefined();
+  expect(screen.getByText("מידע חלקי")).toBeDefined();
 });

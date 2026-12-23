@@ -23,6 +23,7 @@ export type AskTurn = {
   link?: string | null;
   /** User turns: why this question got no answer. Each failed question keeps its own error line. */
   failure?: AskErrorKind;
+  context?: AskContext;
 };
 
 export type AskState = {
@@ -111,7 +112,7 @@ export async function sendAskQuestion(raw: string, context: AskContext) {
   // Failed questions stay on screen with their error, but the model never sees them as unanswered history.
   const history = state.turns.filter((turn) => !turn.failure).map(({ role, content }) => ({ role, content }));
   const userTurnId = nextId();
-  update((current) => ({ turns: [...current.turns, { id: userTurnId, role: "user", content: question }], pending: question, pendingAt: Date.now() }));
+  update((current) => ({ turns: [...current.turns, { id: userTurnId, role: "user", content: question, context }], pending: question, pendingAt: Date.now() }));
 
   const own = new AbortController();
   controller = own;
@@ -119,9 +120,10 @@ export async function sendAskQuestion(raw: string, context: AskContext) {
   try {
     const answer = await askData({ message: question, history, sessionId: state.sessionId, scope: context.scope, client: context.client, pathname: context.pathname }, own.signal);
     if (own.signal.aborted || state.userId !== ownerAtStart) return;
+    if (!answer.answer?.trim() && !answer.headline && !answer.tables?.length && !answer.charts?.length) throw new Error("Empty answer");
     const turnId = nextId();
     update((current) => ({
-      turns: [...current.turns, { id: turnId, role: "assistant", content: answer.answer, question, answer, link: null, at: Date.now() }],
+      turns: [...current.turns, { id: turnId, role: "assistant", content: answer.answer ?? "", question, answer, link: null, at: Date.now() }],
       sessionId: answer.sessionId ?? current.sessionId,
     }));
     void resolveLink(turnId, question, answer, context);
@@ -138,11 +140,24 @@ export async function sendAskQuestion(raw: string, context: AskContext) {
   }
 }
 
+/** Stop only this local request. Late replies cannot replace a newer turn. */
+export function cancelAskQuestion() {
+  if (!controller) return;
+  controller.abort();
+  controller = null;
+  update((current) => ({
+    turns: current.turns.map((turn, index) => index === current.turns.length - 1 && turn.role === "user"
+      ? { ...turn, failure: "cancelled" as const } : turn),
+    pending: null,
+    pendingAt: null,
+  }));
+}
+
 /** "נסה שוב" under a failed question: the failed turn leaves the thread and the question is sent again at the end. */
 export async function retryAskQuestion(turnId: string, context: AskContext) {
   if (controller) return;
   const turn = state.turns.find((item) => item.id === turnId && item.role === "user" && item.failure);
   if (!turn) return;
   update((current) => ({ turns: current.turns.filter((item) => item.id !== turnId) }));
-  await sendAskQuestion(turn.content, context);
+  await sendAskQuestion(turn.content, turn.context ?? context);
 }

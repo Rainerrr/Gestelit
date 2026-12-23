@@ -140,6 +140,40 @@ export function tidyAnswer(answer: AssistantAnswer, question?: string) {
   return { caveat, notes, followups };
 }
 
+/** The ranking may be partial. Name a starting stage only when the question
+ * asks for one, there is one leader, and the displayed rows reconcile to the
+ * reported number of late orders. Never add units or infer stock or deadlines. */
+function stagePriority(answer: AssistantAnswer, question?: string) {
+  const chart = answer.charts?.[0];
+  if (!chart || answer.charts?.length !== 1 || answer.confidence === "missing_data" ||
+    !question || !/להתחיל|לתעדף|תעדוף|קודם/.test(question) ||
+    !chart.downloadUrl.startsWith("/api/admin/") || chart.type !== "bar_list" ||
+    chart.unit !== "count" || chart.xType !== "category" || chart.xLabel !== "שלב" ||
+    chart.series.length !== 1 || !/הזמנות באיחור/.test(chart.title) ||
+    chart.points.length < 2 || chart.points.length !== chart.rows || chart.note) return;
+  const reported = answer.headline?.match(/מתוך\s+([\d,]+)\s+(?:ה)?הזמנות (?:ש)?באיחור/);
+  if (!reported) return;
+  const total = Number(reported[1].replaceAll(",", ""));
+  const labels = new Set<string>();
+  let sum = 0;
+  let highest = 0;
+  let stage = "";
+  for (const { x, values } of chart.points) {
+    const count = values[0];
+    const label = x.trim();
+    if (!label || labels.has(label) || /^(אחר|לא ידוע|ללא שלב|סה״כ)$/.test(label) ||
+      count === null || !Number.isSafeInteger(count) || count < 0) return;
+    labels.add(label);
+    sum += count;
+    if (count > highest) {
+      highest = count;
+      stage = label;
+    } else if (count === highest) stage = "";
+  }
+  if (!stage || !Number.isSafeInteger(total) || sum !== total) return;
+  return `הכי הרבה איחורים בשלב ${stage}, ${highest.toLocaleString("he-IL")} מתוך ${total.toLocaleString("he-IL")} הזמנות`;
+}
+
 export function AssistantAnswerView({ answer, stages, question, onAsk, disabled, onSaveReport, animate = false, className, tableView }: {
   tableView?: ReactNode;
   answer: AssistantAnswer;
@@ -164,13 +198,22 @@ export function AssistantAnswerView({ answer, stages, question, onAsk, disabled,
     const result = await onSaveReport(tableId);
     setSaveState((prev) => ({ ...prev, [tableId]: result === false ? "failed" : "saved" }));
   };
-  const charts = (answer.charts ?? []).slice(0, 2);
+  const priority = stagePriority(answer, question);
+  const charts = (answer.charts ?? []).slice(0, 2).map(chart => priority
+    ? { ...chart, points: [...chart.points].sort((a, b) => (b.values[0] ?? 0) - (a.values[0] ?? 0)) }
+    : chart);
   // A chart drawn from a table of this answer carries that table ("גרף · טבלה"): one artifact, not two.
   const chartTables = new Set(charts.map((chart) => chart.sourceTableId).filter(Boolean));
   const tables = (answer.tables ?? []).filter((table) => !chartTables.has(table.id));
   const hasTable = Boolean(answer.tables?.length);
   const hasArtifact = hasTable || charts.length > 0;
-  const { caveat, notes, followups: rawFollowups } = tidyAnswer(answer, question);
+  const { caveat, notes: answerLines, followups: rawFollowups } = tidyAnswer(answer, question);
+  const headline = priority ?? answer.headline;
+  const notes = priority && answer.headline
+    ? [answer.headline, ...answerLines.map(line => line
+      .replace(/^(?:כדאי להתחיל|התחילו) בשלב עם (?:הכי הרבה איחורים|מספר האיחורים הגבוה ביותר)(?:[.]|$)/, "")
+      .replace(/^\s*בחרו שורה (?:לפירוט|כדי לזהות לקוחות ותאריכי אספקה)(?:[.]|$)/, "").trim()).filter(Boolean)]
+    : answerLines;
   // The Excel offer: kept from the model only when there is no table yet; offered by the app when a figure answer
   // has none (one tap → the rows as a table with its Excel card).
   const followups = rawFollowups.filter((followup) => !isExcelOffer(followup) || !hasTable);
@@ -208,7 +251,7 @@ export function AssistantAnswerView({ answer, stages, question, onAsk, disabled,
   const appear = animate ? "animate-in fade-in-0 slide-in-from-bottom-1 fill-mode-both duration-300 motion-reduce:animate-none" : "";
 
   const answerNotes = notes.length ? (
-        <ul className={cn("space-y-1.5 text-[15px] leading-6", appear)} style={later(220)}>
+        <ul className={cn("sheet-notes space-y-1.5 text-[15px] leading-6", appear)} style={later(220)}>
           {notes.map((note, index) => (
             <li key={index} className="flex gap-2">
               <span aria-hidden className="mt-2 h-1 w-1 shrink-0 rounded-full bg-ink-3" />
@@ -220,14 +263,14 @@ export function AssistantAnswerView({ answer, stages, question, onAsk, disabled,
 
   return (
     <div className={cn("min-w-0 space-y-3.5", className)}>
-      {answer.headline ? (
-        <p className="text-balance text-[18px] font-semibold leading-[1.4] tracking-tight num">
-          {animate ? <RevealText text={shekelSign(answer.headline)} /> : <BidiText text={shekelSign(answer.headline)} />}
+      {headline ? (
+        <p className="sheet-headline text-balance text-[18px] font-semibold leading-[1.4] tracking-tight num">
+          {animate ? <RevealText text={shekelSign(headline)} /> : <BidiText text={shekelSign(headline)} />}
           {undoInHeadline && memoryUndo ? <MemoryUndo action={memoryUndo} /> : null}
         </p>
       ) : null}
       {caveat || sources.length || freshness || steps.length ? (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-ink-2">
+        <div className="sheet-source flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-ink-2">
           {caveat ? <span className="rounded-md bg-due-tint px-2 py-0.5 font-medium text-due"><BidiText text={caveat} /></span> : null}
           {sources.length || freshness || steps.length ? (
             <details className="text-[13px] text-ink-2">
@@ -306,7 +349,7 @@ export function AssistantAnswerView({ answer, stages, question, onAsk, disabled,
                 onClick={() => onAsk(excel ? { prompt: `${EXCEL_PROMPT}${question ? `: ${question}` : ""}`, label: reply } : { prompt: reply, label: reply })}
                 className={cn(kit.askChip, "h-auto min-h-10 rounded-xl border-solid bg-primary-tint text-[14px] max-w-full whitespace-normal py-1 text-start transition-colors duration-150", excel && "border-solid border-[#107C41]/40 hover:bg-[#107C41]/10 dark:border-[#2F9E62]/50", tokens.focusRing, "disabled:opacity-50")}
               >
-                {excel ? <ExcelMark className="h-4 w-4" /> : <span aria-hidden className="text-primary">✦</span>}
+                {excel ? <ExcelMark className="h-4 w-4" /> : <span aria-hidden className="text-primary">←</span>}
                 <span>{reply}</span>
               </button>
             );

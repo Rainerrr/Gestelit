@@ -168,3 +168,27 @@ describe("✦ dock", () => {
     expect(labels.some((element) => element.getAttribute("title") === "mart_procurement_invoice_lines")).toBe(true);
   });
 });
+
+it("lets phone readers return to a previous result without another query", async () => {
+  nav.search = "ask=1";
+  const fetchMock = vi.fn()
+    .mockImplementationOnce(async () => json({ answer: "", headline: "מעקב חומרי כריכה" }))
+    .mockImplementationOnce(async () => json({ answer: "", headline: "מעקב משלוחי נייר" }));
+  vi.stubGlobal("fetch", fetchMock);
+  render(<AssistantDockProvider><AssistantDock variant="sheet" /></AssistantDockProvider>);
+  const send = (question: string) => {
+    fireEvent.change(screen.getByRole("textbox", { name: "הודעה לעוזר" }), { target: { value: question } });
+    fireEvent.click(screen.getByRole("button", { name: "שליחת הודעה" }));
+  };
+  send("איזה חומר חסר?");
+  await screen.findByText("מעקב חומרי כריכה");
+  send("מה צריך להגיע?");
+  await screen.findByText("מעקב משלוחי נייר");
+  const path = screen.getByRole("button", { name: /תשובות בשיחה/ });
+  fireEvent.click(path);
+  expect(path.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(screen.getByRole("button", { name: /מעקב חומרי כריכה/ }));
+  expect(path.getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement?.textContent).toContain("מעקב חומרי כריכה");
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});

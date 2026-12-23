@@ -75,7 +75,7 @@ export function attentionItems(data: Pick<AdminDashboard, "attention" | "sales" 
     { key: "dueToday", count: attention.dueTodayJobs, text: attention.dueTodayJobs === 1 ? "עבודה לאספקה היום" : "עבודות לאספקה היום", href: "/admin/jobs?f=today", tone: "due" },
     { key: "followUps", count: sales.overdueFollowUps, text: "פולואפים באיחור במכירות", href: "/sales/activity?scope=team&due=late", tone: "due" },
     { key: "toRelease", count: attention.toRelease, text: attention.toRelease === 1 ? "פק״ע מ-BINA ממתינה לשחרור" : "פק״עות מ-BINA ממתינות לשחרור", href: "/admin/release", tone: "neutral" },
-    { key: "debtWeek", count: debt.weekDocs, text: debt.weekDocs === 1 ? "חשבונית לקוח לפירעון השבוע" : "חשבוניות לקוח לפירעון השבוע", href: links.debtWeek, tone: "neutral", detail: debt.week > 0 ? money(debt.week) : undefined },
+    { key: "debtWeek", count: debt.weekDocs, text: debt.weekDocs === 1 ? "חשבונית לקוח לפירעון תוך 7 ימים" : "חשבוניות לקוח לפירעון תוך 7 ימים", href: links.debtWeek, tone: "neutral", detail: debt.week > 0 ? money(debt.week) : undefined },
   ];
   const rank = { late: 0, due: 1, neutral: 2 } as const;
   return items

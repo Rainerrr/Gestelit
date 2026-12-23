@@ -5,14 +5,11 @@ import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   ArrowRight,
-  BadgeCheck,
-  Clock3,
   IdCard,
   LogIn,
-  MonitorCheck,
   QrCode,
 } from "lucide-react";
-import { GestelitLogo } from "@/components/brand/gestelit-logo";
+import { PrintEntry } from "@/components/brand/print-entry";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -116,85 +113,14 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="flex min-h-[calc(100dvh-2rem)] items-center justify-center">
-      <div className="grid w-full max-w-6xl overflow-hidden rounded-2xl border border-border bg-card shadow-2xl shadow-black/10 dark:shadow-black/30 lg:grid-cols-[0.92fr_1.08fr]">
-        <aside className="hidden border-l border-border bg-secondary/45 p-8 lg:flex lg:flex-col lg:justify-between">
-          <div>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => router.push("/")}
-              className="mb-8 gap-2 text-muted-foreground hover:text-foreground"
-            >
-              <ArrowRight className="h-4 w-4" />
-              {t("common.back")}
-            </Button>
-
-            <GestelitLogo size="lg" className="rounded-xl" />
-            <p className="mt-5 text-sm font-semibold text-primary">{t("app.tagline")}</p>
-            <h1 className="mt-3 max-w-md text-4xl font-semibold leading-tight text-foreground">
-              Gestelit
-            </h1>
-            <p className="mt-3 max-w-sm text-base leading-7 text-muted-foreground">
-              {t("login.panelDescription")}
-            </p>
-          </div>
-
-          <div className="grid gap-3">
-            <div className="flex items-center gap-3 rounded-xl border border-border bg-background/70 p-4">
-              <BadgeCheck className="h-5 w-5 text-emerald-500" />
-              <div>
-                <div className="text-sm font-medium text-foreground">{t("login.context.workerTitle")}</div>
-                <div className="text-xs text-muted-foreground">{t("login.context.workerDescription")}</div>
-              </div>
-            </div>
-            <div className="flex items-center gap-3 rounded-xl border border-border bg-background/70 p-4">
-              <MonitorCheck className="h-5 w-5 text-primary" />
-              <div>
-                <div className="text-sm font-medium text-foreground">{t("login.context.stationTitle")}</div>
-                <div className="text-xs text-muted-foreground">{t("login.context.stationDescription")}</div>
-              </div>
-            </div>
-            <div className="flex items-center gap-3 rounded-xl border border-border bg-background/70 p-4">
-              <Clock3 className="h-5 w-5 text-amber-500" />
-              <div>
-                <div className="text-sm font-medium text-foreground">{t("login.context.recoveryTitle")}</div>
-                <div className="text-xs text-muted-foreground">{t("login.context.recoveryDescription")}</div>
-              </div>
-            </div>
-          </div>
-        </aside>
-
-        <main className="bg-background p-5 sm:p-8 lg:p-10">
-          <div className="mb-8 flex items-center justify-between lg:hidden">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => router.push("/")}
-              className="gap-2 text-muted-foreground hover:text-foreground"
-            >
-              <ArrowRight className="h-4 w-4" />
-              {t("common.back")}
-            </Button>
-            <GestelitLogo size="sm" className="h-10 w-10 rounded-xl" />
-          </div>
-
-          <div className="mx-auto flex min-h-[560px] max-w-md flex-col justify-center">
-            <div className="mb-8">
-              <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl border border-primary/25 bg-primary/10 text-primary lg:hidden">
-                <IdCard className="h-6 w-6" />
-              </div>
-              <p className="text-sm font-semibold text-primary lg:hidden">{t("app.tagline")}</p>
-              <h2 className="mt-2 text-3xl font-semibold leading-tight text-foreground sm:text-4xl">
-                {t("login.title")}
-              </h2>
-              <p className="mt-3 text-sm leading-6 text-muted-foreground sm:text-base">
-                {t("login.subtitle")}
-              </p>
-            </div>
-
+    <main>
+      <PrintEntry worker tools={
+        <Button type="button" variant="ghost" onClick={() => router.push("/")} className="gap-2">
+          <ArrowRight size={18} aria-hidden />{t("common.back")}
+        </Button>
+      }>
+        <h1>{t("login.title")}</h1>
+        <p className="my-5 text-base text-muted-foreground">{t("login.subtitle")}</p>
             <form ref={formRef} onSubmit={handleSubmit} className="space-y-5">
               <div className="space-y-2">
                 <Label htmlFor="worker" className="text-sm font-medium text-foreground">
@@ -255,9 +181,16 @@ export default function LoginPage() {
                 )}
               </Button>
             </form>
-          </div>
-        </main>
-      </div>
-    </div>
+        <ol className="mt-10 divide-y border-y">
+          {(["worker","station","recovery"] as const).map((step, i) => (
+            <li key={step} className="flex items-baseline gap-4 py-3">
+              <span aria-hidden className="font-mono text-sm text-primary">0{i+1}</span>
+              <span className="text-base font-semibold">{t(`login.context.${step}Title`)}</span>
+              <span className="text-sm text-muted-foreground">{t(`login.context.${step}Description`)}</span>
+            </li>
+          ))}
+        </ol>
+      </PrintEntry>
+    </main>
   );
 }

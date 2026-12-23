@@ -1,3 +1,4 @@
+import type { TodayCalls } from "@/lib/sales/call-queue";
 import type { AiTableArtifact } from "@/lib/ai/tables/types";
 import type { AiChartArtifact } from "@/lib/ai/charts/types";
 import { ASK_LIMIT_MS } from "@/components/ai/ask-progress";
@@ -16,6 +17,7 @@ export type AskAnswer = {
   suggestedQuestions?: string[];
   couldNotVerify?: string[];
   tables?: AiTableArtifact[];
+  todayCalls?: TodayCalls;
   /** Charts the answer drew (render_chart), each with its Excel download. */
   charts?: AiChartArtifact[];
   /** The server's own headline for a table answer (e.g. the inactive customers count), shown before the table. */
@@ -37,11 +39,12 @@ export type AskRequest = {
 };
 
 /** "blocked" = a write/unsafe request the server refuses (400 SALES_AI_REQUEST_BLOCKED). */
-export type AskErrorKind = "blocked" | "rate" | "failed";
+export type AskErrorKind = "blocked" | "rate" | "denied" | "failed" | "cancelled";
 
 export function askErrorKind(error: unknown): AskErrorKind {
   if (error instanceof SalesApiError) {
     if (error.code === "SALES_AI_REQUEST_BLOCKED") return "blocked";
+    if (error.status === 401 || error.status === 403) return "denied";
     if (error.status === 429) return "rate";
   }
   return "failed";

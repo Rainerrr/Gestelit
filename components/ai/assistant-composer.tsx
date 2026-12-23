@@ -37,8 +37,6 @@ export const AssistantComposer = forwardRef<ComposerHandle, {
     setPendingVoice(spoken);
   });
 
-  useEffect(() => () => onReviewChange?.(false), [onReviewChange]);
-
   useImperativeHandle(ref, () => ({
     append: (addition: string) => {
       setPendingVoice(null);
@@ -66,8 +64,25 @@ export const AssistantComposer = forwardRef<ComposerHandle, {
   useEffect(() => {
     const el = textarea.current;
     if (!el) return;
-    el.style.height = "auto";
-    el.style.height = el.scrollHeight + "px";
+    const fit = () => {
+      el.style.height = "auto";
+      el.style.height = el.scrollHeight + "px";
+    };
+    fit();
+    if (typeof ResizeObserver === "undefined") return;
+    let width = el.clientWidth;
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(fit);
+    });
+    observer.observe(el);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
   }, [text]);
 
   const submit = () => {

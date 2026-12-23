@@ -5,7 +5,8 @@ import Link from "next/link";
 import { BriefcaseBusiness, ChevronDown, ChevronLeft, Factory, Plus, Settings2, ShoppingCart, UsersRound, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { GestelitLogo } from "@/components/brand/gestelit-logo";
+import { NavGlyph, PrintSignature } from "./print-navigation";
+import "./print-shell.css";
 import { cn } from "@/lib/utils";
 import { badgeCount } from "@/lib/format/display";
 import { AccountMenu, Avatar, type AccountLink } from "@/components/kit/shell/account-menu";
@@ -141,7 +142,7 @@ export function SideNav({
         )}
       >
         {active ? <span aria-hidden className="absolute inset-y-1 start-0 w-0.5 rounded-full bg-primary" /> : null}
-        <Icon className={cn("h-4 w-4 shrink-0", active ? "text-primary" : "text-ink-3")} strokeWidth={1.75} aria-hidden />
+        <NavGlyph name={item.key} fallback={Icon} className="size-[19px] shrink-0" />
         {rail ? null : <span className="min-w-0 flex-1 truncate">{item.label}</span>}
         <BadgeCount value={item.badge} tone={item.badgeTone} compact={rail} />
       </Link>
@@ -176,7 +177,7 @@ export function SideNav({
           )}
         >
           {active ? <span aria-hidden className="absolute inset-y-1.5 start-0 w-[3px] rounded-full bg-primary" /> : null}
-          <Icon className={cn("h-4 w-4 shrink-0", active ? "text-primary" : "text-muted-foreground")} aria-hidden />
+          <NavGlyph name={item.key} fallback={Icon} className="size-[19px] shrink-0" />
           {rail ? null : <span className="flex-1">{item.label}</span>}
           {item.badge ? (
             <span className={cn("rounded-full bg-primary-tint text-center font-medium num text-primary", rail ? "absolute -top-0.5 end-0.5 min-w-4 px-1 text-[10px]" : "min-w-5 px-1.5 text-[12px]")} aria-label={`${item.badge} לטיפול`}>
@@ -202,14 +203,13 @@ export function SideNav({
 
   return (
     <TooltipProvider delayDuration={200}>
-      <aside className={cn("sticky top-0 flex h-dvh shrink-0 flex-col border-e border-border bg-sunken transition-[width] duration-150", width)}>
+      <aside data-print-nav={rail ? "rail" : "open"} className={cn("sticky top-0 flex h-dvh shrink-0 flex-col border-e border-border bg-sunken transition-[width] duration-150", width)}>
         <div className={cn("mb-3 flex h-14 shrink-0 items-center border-b", rail ? "justify-center" : "justify-between px-4")}>
           <Link href={homeHref} className={cn("flex items-center gap-2.5 rounded-md", tokens.focusRing)} aria-label="Gestelit, דף הבית">
-            <GestelitLogo size="sm" />
-            {rail ? null : <span className="text-[17px] font-semibold tracking-tight">Gestelit</span>}
+            <PrintSignature compact={rail} />
           </Link>
           {onToggleRail && !rail ? (
-            <button type="button" onClick={onToggleRail} aria-label="כיווץ התפריט" className={cn("flex h-7 w-7 items-center justify-center rounded-md text-ink-3 hover:bg-sunken", tokens.focusRing)}>
+            <button type="button" onClick={onToggleRail} aria-label="כיווץ התפריט" className={cn("flex h-9 w-9 items-center justify-center rounded-md text-ink-3 hover:bg-sunken", tokens.focusRing)}>
               <ChevronLeft className="h-4 w-4 rotate-180" aria-hidden />
             </button>
           ) : null}
@@ -247,7 +247,7 @@ export function SideNav({
                       onClick={() => toggleGroup(group.group)}
                       className={cn("flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-start text-[13px] font-medium text-foreground/90 transition-colors hover:bg-card/80 hover:text-foreground", tokens.focusRing)}
                     >
-                      {GroupIcon ? <GroupIcon className="h-4 w-4 text-muted-foreground" strokeWidth={1.75} aria-hidden /> : null}
+                      {GroupIcon ? <NavGlyph name={group.group} fallback={GroupIcon} /> : null}
                       <span className="flex-1">{group.label}</span>
                       {!isOpen && groupBadge > 0 ? <BadgeCount value={groupBadge} tone={groupTone} /> : null}
                       {isOpen ? <ChevronDown className="h-3.5 w-3.5" aria-hidden /> : <ChevronLeft className="h-3.5 w-3.5" aria-hidden />}

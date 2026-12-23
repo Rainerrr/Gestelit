@@ -250,7 +250,7 @@ export function AiTableArtifactView({ table, openHref, question, className, full
   const note = table.note?.replace(REFRESH_NOTE, "").trim() || null;
 
   return (
-    <section ref={surfaceRef} dir="rtl" aria-label={table.title} className={cn(embedded ? "" : "overflow-hidden rounded-2xl border bg-card shadow-sm", className)}>
+    <section data-sheet-table ref={surfaceRef} dir="rtl" aria-label={table.title} className={cn(embedded ? "" : "overflow-hidden rounded-2xl border bg-card shadow-sm", className)}>
       <header hidden={Boolean(embedded && selectedClient)} className={cn(embedded && selectedClient ? "hidden" : "flex flex-wrap items-center gap-2", embedded ? "pb-2" : "border-b px-3 py-2")}>
         <h4 className="min-w-0 flex-1 truncate text-[14px] font-semibold" title={table.title}><BidiText text={table.title} /></h4>
 
@@ -329,7 +329,7 @@ export function AiTableArtifactView({ table, openHref, question, className, full
           </table>
         </div>
       ) : (
-        <p className="px-3 py-3 text-[13px] text-ink-3">לא נמצאו שורות בטווח ובחיפוש הזה. נסו טווח רחב יותר או חיפוש לפי ספק.</p>
+        <p className="px-3 py-3 text-[13px] text-ink-3">לא נמצאו רשומות מתאימות. נסו להרחיב את טווח התאריכים או לשנות את תנאי החיפוש.</p>
       )}
       {loaded > 0 ? <footer className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted-foreground", embedded ? "pt-2" : "border-t px-3 py-2")}>
         {rows.length < table.totalRows || table.truncated ? <span className="num">{countLine}</span> : null}

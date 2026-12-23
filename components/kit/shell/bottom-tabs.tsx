@@ -1,6 +1,7 @@
 "use client";
 
-import { PressIcon, PressMark } from "@/components/kit/press-icons";
+import { NavGlyph } from "./print-navigation";
+import { PressMark } from "@/components/kit/press-icons";
 
 import Link from "next/link";
 import { Plus } from "lucide-react";
@@ -35,9 +36,9 @@ export function BottomTabs({ tabs, activeKey, onReport, reportContext, canReport
   ariaLabel?: string;
 }) {
   return (
-    <nav
+    <nav data-print-tabs
       aria-label={ariaLabel}
-      className="fixed inset-x-0 bottom-0 z-40 border-t bg-card shadow-[0_-8px_22px_-12px_#16112d26] pb-[env(safe-area-inset-bottom)] backdrop-blur"
+      className="fixed inset-x-0 bottom-0 z-40 border-t bg-card pb-[env(safe-area-inset-bottom)]"
     >
       <ul className={cn("mx-auto grid h-16 max-w-lg", tabs.length === 4 ? "grid-cols-4" : "grid-cols-5")}>
         {tabs.map((tab) => {
@@ -83,9 +84,9 @@ export function BottomTabs({ tabs, activeKey, onReport, reportContext, canReport
           const Icon = tab.icon;
           if (tab.onSelect) {
             return (
-              <li key={tab.key}>
+              <li key={tab.key} data-tab={tab.key}>
                 <button type="button" onClick={tab.onSelect} className={cn("relative flex h-16 w-full flex-col items-center justify-center gap-1 text-[13px] font-medium text-muted-foreground", tokens.focusRing)}>
-                  {tab.key === "ask" ? <PressMark className="text-primary" /> : tab.key === "today" ? <PressIcon name="home" /> : tab.key === "jobs" ? <PressIcon name="toRelease" /> : tab.key === "clients" ? <PressIcon name="team" /> : Icon ? <Icon className="h-5 w-5" aria-hidden /> : null}
+                  <NavGlyph name={tab.key} fallback={Icon} className="size-[21px]" />
                   <span>{tab.label}</span>
                   {tab.badge ? (
                     <span className={cn("absolute top-2 ms-6 min-w-4 rounded-full px-1 text-center text-[10px] font-semibold leading-4", tab.badgeTone === "late" ? "bg-late text-white" : "bg-sunken text-foreground")} aria-label={`${tab.badge} לטיפול`}>
@@ -97,13 +98,13 @@ export function BottomTabs({ tabs, activeKey, onReport, reportContext, canReport
             );
           }
           return (
-            <li key={tab.key}>
+            <li key={tab.key} data-tab={tab.key}>
               <Link
                 href={tab.href ?? "/sales"}
                 aria-current={active ? "page" : undefined}
                 className={cn("relative flex h-16 flex-col items-center justify-center gap-1 text-[13px] font-medium", tokens.focusRing, active ? "font-semibold text-primary before:absolute before:inset-x-1/4 before:top-0 before:h-0.5 before:rounded-full before:bg-primary" : "text-muted-foreground")}
               >
-                {tab.key === "ask" ? <PressMark className="text-primary" /> : tab.key === "today" ? <PressIcon name="home" /> : tab.key === "jobs" ? <PressIcon name="toRelease" /> : tab.key === "clients" ? <PressIcon name="team" /> : Icon ? <Icon className="h-5 w-5" aria-hidden /> : null}
+                <NavGlyph name={tab.key} fallback={Icon} className="size-[21px]" />
                 <span>{tab.label}</span>
                 {tab.badge ? (
                   <span className="absolute top-2 ms-6 min-w-4 rounded-full bg-primary px-1 text-center text-[10px] font-semibold leading-4 text-primary-foreground" aria-label={`${tab.badge} לטיפול`}>

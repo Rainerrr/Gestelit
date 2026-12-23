@@ -59,8 +59,8 @@ export function FreshnessChip({ latest, href, className }: { latest: string | nu
     tokens.focusRing,
   );
   return href ? (
-    <Link href={href} title={result.text} className={cn(cls, "hover:bg-sunken", className)}>{text}</Link>
+    <Link data-sync-tone={result.tone} href={href} title={result.text} className={cn(cls, "hover:bg-sunken", className)}>{text}</Link>
   ) : (
-    <span title={result.text} className={cn(cls, className)}>{text}</span>
+    <span data-sync-tone={result.tone} title={result.text} className={cn(cls, className)}>{text}</span>
   );
 }

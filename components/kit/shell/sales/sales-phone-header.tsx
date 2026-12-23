@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { PrintSignature } from "@/components/kit/shell/print-navigation";
 import { usePathname } from "next/navigation";
 import { PressMark } from "@/components/kit/press-icons";
 import { ArrowRight, Plus } from "lucide-react";
@@ -23,7 +24,8 @@ export function PhoneHeader({ title, back }: { title: string; back?: { href: str
   const ask = askContextForPath(pathname);
   const askLink = askHref(null, pathname, { phone: true, client: ask.client, scope: ask.scope });
   return (
-    <header className="sticky top-0 z-30 flex h-[52px] shrink-0 items-center gap-1 border-b bg-card ps-5 pe-2 backdrop-blur">
+    <header className="print-phone sticky top-0 z-30 flex h-[52px] shrink-0 items-center gap-1 border-b bg-card ps-5 pe-2 backdrop-blur">
+      {!back ? <PrintSignature compact /> : null}
       <div className="min-w-0 flex-1">
         {back ? (
           <Link href={back.href} className={cn("inline-flex min-h-11 max-w-full items-center gap-1 text-[16px] font-medium", tokens.focusRing)}>

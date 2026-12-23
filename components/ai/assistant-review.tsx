@@ -1,8 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronLeft, PencilLine } from "lucide-react";
-import { PressIcon, PressMark } from "@/components/kit/press-icons";
+import { Check, Plus } from "lucide-react";
+import { Registration } from "./assistant-register";
 
 type Counts = Record<string, number | undefined>;
 
@@ -17,12 +17,12 @@ export function AssistantReview({ topic, counts, onAdd }: { topic: string; count
       : ["מי הלקוחות המובילים?", "מה השתנה לעומת אשתקד?"];
   return (
     <section className="ask-review">
-      <div className="review-status"><PencilLine size={16} aria-hidden />טיוטה לעריכה · טרם נשלחה</div>
+      <div className="review-status">טיוטה לעריכה · טרם נשלחה<Registration /></div>
       <h3>{production ? "מה לתעדף בייצור?" : topic === "גבייה" ? "מה לתעדף בגבייה?" : "מה השתנה בהכנסות?"}</h3>
       {production && typeof counts.lateBinaOrders === "number" && typeof counts.late === "number" ? (
         <div className="review-sources">
-          <div><PressIcon name="toRelease" /><span>הזמנות באיחור בבינה</span><strong>{counts.lateBinaOrders}</strong></div>
-          <div><PressIcon name="lateJobs" /><span>עבודות באיחור ברצפת הייצור</span><strong>{counts.late}</strong></div>
+          <div><span>הזמנות באיחור בבינה</span><strong>{counts.lateBinaOrders}</strong></div>
+          <div><span>עבודות באיחור ברצפת הייצור</span><strong>{counts.late}</strong></div>
           <p>אותה פק״ע יכולה להופיע בשני המקורות. אין לחבר את המספרים.</p>
         </div>
       ) : null}
@@ -32,8 +32,8 @@ export function AssistantReview({ topic, counts, onAdd }: { topic: string; count
           onAdd(question);
           setAdded(prev => [...prev, question]);
         }}>
-          <PressMark className="size-5" />{question}
-          {added.includes(question) ? <span>נוסף</span> : <ChevronLeft size={16} aria-hidden />}
+          {question}
+          {added.includes(question) ? <span>נוסף <Check size={16} aria-hidden /></span> : <Plus size={18} aria-hidden />}
         </button>
       ))}
     </section>

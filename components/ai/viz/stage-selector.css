@@ -1,0 +1,47 @@
+.stage-ledger {
+  display:grid;
+  grid-template-columns:fit-content(38%) minmax(0,1fr) max-content;
+  column-gap:14px;
+  container-type:inline-size;
+}
+.stage-ledger li,.stage-ledger li>button {
+  display:grid;
+  grid-column:1/-1;
+  grid-template-columns:subgrid;
+  min-width:0;
+}
+.stage-ledger li>button {
+  align-items:center;
+  min-height:44px;
+  text-align:start;
+  padding-inline:12px;
+  border-radius:0;
+  border-top:1px solid hsl(var(--border));
+  font-weight:500;
+  font-size:15px;
+}
+.stage-ledger bdi {overflow-wrap:anywhere;padding-block:5px}
+.stage-ledger strong {font-weight:650;font-size:18px;text-align:end}
+.stage-ledger button>span {
+  height:9px;
+}
+.stage-ledger i {display:block;height:100%;background:hsl(var(--foreground)/.78);transform-origin:right}
+.stage-ledger button:hover {background:hsl(var(--primary)/.045)}
+.stage-ledger button[aria-pressed=true] {
+  box-shadow:inset -3px 0 hsl(var(--primary));
+  background:hsl(var(--primary)/.095);
+  color:hsl(var(--primary));
+  font-weight:700;
+}
+.stage-ledger [aria-pressed=true] i {background:hsl(var(--primary))}
+.stage-ledger button:focus-visible {outline:2px solid hsl(var(--primary));outline-offset:-2px}
+@container(min-width:540px) {
+  .stage-ledger li>button {min-height:49px;font-size:17px;padding-inline:18px}
+  .stage-ledger strong {font-size:21px}
+  .stage-ledger button>span {height:13px}
+}
+@media (prefers-reduced-motion:no-preference) {
+  .stage-ledger button,.stage-ledger i {transition:background .2s,color .2s,box-shadow .2s,width .25s}
+  .stage-ledger i {animation:stage-measure .47s cubic-bezier(.2,.75,.2,1) both}
+}
+@keyframes stage-measure {from{transform:scaleX(0)}}

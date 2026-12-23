@@ -16,7 +16,7 @@ const isFullBleed = (pathname: string) =>
 export function RootShell({ children }: { children: ReactNode }) {
   const pathname = usePathname() || "/";
 
-  if (isFullBleed(pathname)) {
+  if (pathname === "/" || pathname === "/login" || isFullBleed(pathname)) {
     return <>{children}</>;
   }
 

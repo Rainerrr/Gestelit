@@ -3,14 +3,16 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { CallList, callListRows } from "./call-list";
+import { TODAY_CALLS_QUESTION } from "@/lib/sales/call-queue";
+import { CallList, callListRows, todayCallRows } from "./call-list";
 import { useAnswerFormat } from "@/components/ai/answer-format";
 import { ArrowUp, Mic, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AssistantAnswerView } from "@/components/ai/assistant-answer";
-import { ErrorCard, ThinkingIndicator, Welcome } from "@/components/ai/assistant-states";
+import { ErrorCard, ThinkingIndicator } from "@/components/ai/assistant-states";
 import type { AssistantAnswer } from "@/components/ai/assistant-types";
-import { SegmentedSwitch } from "@/components/kit/chart/segmented-switch";
+import { SalesIndex } from "./sales-index";
+import "./directory.css";
 import { ScopeSwitch } from "@/components/sales/ui/scope-switch";
 import { tokens } from "@/components/kit/tokens";
 import { useIsDesktop } from "@/components/sales/ui/use-breakpoint";
@@ -21,7 +23,7 @@ import { listJobs } from "@/lib/sales/data/jobs";
 import { findCustomerByRef } from "@/lib/sales/data/search";
 import { useRecentCustomers } from "@/lib/sales/data/recent-customers";
 import { askSuggestions, type AskScope } from "./ai-suggestions";
-import { claimAskConversation, retryAskQuestion, sendAskQuestion, useAskState, type AskTurn } from "./ask-store";
+import { cancelAskQuestion, claimAskConversation, retryAskQuestion, sendAskQuestion, useAskState, type AskTurn } from "./ask-store";
 import { useDictation } from "./use-dictation";
 import { repeatsTableNote, tidyHeadline, tidyNotes } from "@/lib/ai/answer-prose";
 
@@ -30,9 +32,8 @@ import { repeatsTableNote, tidyHeadline, tidyNotes } from "@/lib/ai/answer-prose
  * (variant "page"). Scope is inherited from the opening page; managers switch שלי / הצוות. Answers about
  * activity get "פתיחה בטבלה ←" into the activity table with the "מסונן לפי שאלה" chip.
  *
- * Answers render through the admin ✦ answer (components/ai/assistant-answer.tsx, admin spec §4.5, P8) so sales and
- * admin answers look identical: headline / table with Excel first, then prose, ≤3 dashed follow-up chips, sources in
- * one line; no "גבולות המידע" box (A8). Waiting shows the elapsed timer (A9). The sales chat API is unchanged.
+ * Complete personal contact lists use the customer directory. All other tables, text and charts share
+ * the standard answer renderer, including its Excel export, sources and caveats.
  */
 
 const SCOPE_OPTIONS: { value: AskScope; label: string }[] = [
@@ -41,13 +42,15 @@ const SCOPE_OPTIONS: { value: AskScope; label: string }[] = [
 ];
 
 const FAILURE_TEXT = {
-  blocked: "אפשר לשאול על נתונים; לדיווח לחצו ⊕.",
+  blocked: "אפשר לשאול על נתוני המכירות. לתיעוד פעילות פתחו דיווח חדש.",
+  denied: "אין הרשאה לצפות בנתונים האלה.",
+  cancelled: "ההמתנה לתשובה הופסקה.",
   rate: "יותר מדי בקשות. נסו שוב בעוד רגע.",
   failed: "לא הצלחנו לענות כרגע. השאלה נשמרה כאן.",
 } as const;
 
-/** The sales chat streams no stages: the steps it always runs, named by elapsed time (honest, never a tool claim). */
-const SALES_PHASES: Array<[number, string]> = [[0, "קורא את נתוני המכירות"], [5, "מחפש את הפעילויות הרלוונטיות"], [12, "מחשב"], [20, "מנסח תשובה"]];
+// No stage stream is available on the sales route.
+const SALES_PHASES: Array<[number, string]> = [[0, "מכינים תשובה"], [12, "עדיין ממתינים לתשובה"]];
 
 /** An answer that arrived in the last few seconds fades in; reopening the sheet does not replay it. */
 const fresh = (at?: number) => Boolean(at && Date.now() - at < 6000);
@@ -76,12 +79,6 @@ export type AskPanelProps = {
   /** Called once the q param was sent, so the page can drop it from the URL. */
   onQuestionConsumed?: () => void;
 };
-
-const SALES_CAPABILITIES = [
-  "לענות על שאלות על הלקוחות, הפעילות וההצעות שלך, בקצרה",
-  "להציג גרף או טבלה, עם הורדה לאקסל",
-  "לזכור העדפות שלך",
-];
 
 /**
  * A sales answer with a table reads like the admin one (§4.5, A3): headline → table → ≤3 short notes. The sales chat
@@ -119,22 +116,30 @@ const toAssistantAnswer = (turn: AskTurn): AssistantAnswer => ({
   confidence: turn.answer?.confidence,
 });
 
-function AssistantTurn({ turn, onAsk, busy, canReport }: { turn: AskTurn; canReport: boolean; onAsk: (text: string) => void; busy: boolean }) {
+function AssistantTurn({ turn, onAsk, busy, canReport }: { turn: AskTurn; canReport: boolean; onAsk: (text: string, client?: string) => void; busy: boolean }) {
   const table = canReport && turn.answer?.tables?.length === 1 && !turn.answer.charts?.length ? turn.answer.tables[0] : null;
   const contacts = table && callListRows(table, turn.question ?? "");
-  const [contact, setContact] = useState<NonNullable<ReturnType<typeof callListRows>>[number] | null>(null);
   const answer = toAssistantAnswer(turn);
-  // Never attach another customer's notes to the newly selected row. These are prompts, not invented facts.
-  if (contacts && contact) {
-    const selectedName = contact.name;
-    const date = contact.fields.find(field => field.key !== "event_type" && field.value !== "—");
-    answer.notes = date ? [selectedName + " · " + date.label + " " + date.value] : [];
-    answer.suggestedQuestions = ["מתי דיברתי עם " + selectedName + "?", "מה פתוח אצל " + selectedName + "?"];
+  const calls = canReport && turn.question === TODAY_CALLS_QUESTION && turn.answer?.todayCalls;
+  if (calls && calls.rows.length && !turn.answer?.tables?.length && !turn.answer?.charts?.length) {
+    return <CallList rows={todayCallRows(calls)} content={turn.content} date={calls.date}
+      caveats={turn.answer?.couldNotVerify} onAsk={onAsk} busy={busy} />;
+  }
+  if (table && contacts) {
+    // Most activity answers carry only prose. Keep a named recommendation in the initial detail,
+    // where it can be replaced when a different client is selected.
+    const overview = answer.headline && !contacts.some(row => answer.headline?.includes(row.name));
+    const notes = overview ? answer.notes : [answer.headline, ...(answer.notes ?? [])].filter((line): line is string => !!line);
+    return (
+      <CallList rows={contacts} table={table} askedForToday={turn.question === TODAY_CALLS_QUESTION} content={turn.content} headline={overview ? answer.headline : null}
+        notes={notes} suggestions={answer.suggestedQuestions} caveats={turn.answer?.couldNotVerify}
+        onAsk={onAsk} busy={busy} />
+    );
   }
   return (
     <div className="space-y-3">
       <AssistantAnswerView
-        tableView={table && contacts ? <CallList onChange={setContact} rows={contacts} table={table} content={turn.content} /> : null}
+        className="directory-answer"
         answer={answer} question={turn.question} onAsk={(input) => onAsk(input.prompt)} disabled={busy} animate={fresh(turn.at)} />
       {turn.link && !contacts ? (
         <Button asChild variant="outline" className="h-11 lg:h-9">
@@ -163,10 +168,9 @@ export function AskPanel({ variant, q, scope, client, title, closeButton, onQues
   }, [userId]);
 
   const context = { scope: effectiveScope, isManager, client, pathname };
-  const ask = (text: string) => {
-    if (session.loading) return;
-    setInput("");
-    void sendAskQuestion(text, context);
+  const ask = (text: string, customerRef?: string) => {
+    if (session.loading || !session.canAskAi || !userId || busy) return;
+    void sendAskQuestion(text, { ...context, client: customerRef ?? client });
   };
 
   /* ---------- q param: send once ---------- */
@@ -177,12 +181,12 @@ export function AskPanel({ variant, q, scope, client, title, closeButton, onQues
       consumedRef.current = null;
       return;
     }
-    if (session.loading || !userId || consumedRef.current === question) return;
+    if (session.loading || !session.canAskAi || busy || !userId || consumedRef.current === question) return;
     consumedRef.current = question;
     claimAskConversation(userId);
     void sendAskQuestion(question, { scope: effectiveScope, isManager, client, pathname });
     onQuestionConsumed?.();
-  }, [q, session.loading, userId, effectiveScope, isManager, client, pathname, onQuestionConsumed]);
+  }, [q, session.loading, session.canAskAi, busy, userId, effectiveScope, isManager, client, pathname, onQuestionConsumed]);
 
   /* ---------- Suggestions (only while the conversation is empty) ---------- */
   const { customers: recent } = useRecentCustomers(1);
@@ -197,20 +201,10 @@ export function AskPanel({ variant, q, scope, client, title, closeButton, onQues
   );
   const customerName = client ? pageCustomer.data?.name ?? null : recent[0]?.name ?? null;
   const job = latestJob.data?.rows[0];
-  const [topic, setTopic] = useState<"overview" | "clients" | "activity">("overview");
-  const personal = effectiveScope === "personal" && !client && !job && variant === "page";
-  const suggestions = personal && topic === "overview" ? [
-    "לאילו לקוחות צריך לחזור היום?",
-    "אילו עבודות שלי באיחור?",
-    "כמה פגישות היו לי בכל שבוע החודש?",
-  ] : personal && topic === "clients" ? [
-    "אילו לקוחות מחכים שאחזור אליהם היום?",
-    "עם מי לא דיברתי החודש?",
-    "לאילו לקוחות יש עבודות פתוחות?",
-  ] : personal && topic === "activity" ? [
-    "כמה שיחות ופגישות היו לי השבוע?",
-    "עם אילו לקוחות נפגשתי החודש?",
-    "איך השתנתה הפעילות שלי לעומת החודש שעבר?",
+  const suggestions = effectiveScope === "personal" && !client ? [
+    TODAY_CALLS_QUESTION,
+    job?.work_order_id ? `איפה עבודה ${job.work_order_id}?` : "אילו עבודות שלי באיחור?",
+    customerName ? `מה רשמתי מול ${customerName} החודש?` : "כמה פגישות היו לי בכל שבוע החודש?",
   ] : askSuggestions({ isManager, scope: effectiveScope, customerName, jobNo: job?.work_order_id ?? null });
   const firstName = session.user?.full_name?.split(/\s+/)[0] ?? "";
   // "What I can do here" on the first open only (per user, this browser).
@@ -244,6 +238,7 @@ export function AskPanel({ variant, q, scope, client, title, closeButton, onQues
   const submitDraft = () => {
     if (!input.trim() || busy || session.loading || format.tooLong) return;
     ask(format.question(input));
+    setInput("");
     format.reset();
   };
   const handleSubmit = (event: FormEvent) => {
@@ -256,15 +251,28 @@ export function AskPanel({ variant, q, scope, client, title, closeButton, onQues
     submitDraft();
   };
 
-  /* ---------- Scroll to the newest turn ---------- */
+  // Anchor the question as the response grows. A later activity-link lookup must not scroll again.
   const latestRef = useRef<HTMLDivElement>(null);
-  const bottomRef = useRef<HTMLDivElement>(null);
-  const lastTurn = state.turns[state.turns.length - 1];
+  const latestQuestion = state.turns.findLast(turn => turn.role === "user");
+  const lastTurn = state.turns.at(-1);
+  const isFirst = state.turns[0] === latestQuestion;
+  // Leave the question index in place for fast replies, but prevent a second submission.
+  const [progressFor, setProgressFor] = useState<number | null>(null);
   useEffect(() => {
-    if (!lastTurn) return;
-    if (lastTurn.role === "assistant") latestRef.current?.scrollIntoView({ block: "start", behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "instant" : "smooth" });
-    else bottomRef.current?.scrollIntoView({ block: "nearest", behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "instant" : "smooth" });
-  }, [lastTurn, state.pending]);
+    const at = state.pendingAt;
+    if (!busy || !at) return;
+    const timer = setTimeout(() => setProgressFor(at), Math.max(0, 240 - (Date.now() - at)));
+    return () => clearTimeout(timer);
+  }, [busy, state.pendingAt]);
+  const deferProgress = busy && progressFor !== state.pendingAt;
+  useEffect(() => {
+    // The first response fits adjacent to the page title. Long histories need the latest question in view.
+    if (lastTurn?.id && isFirst && variant === "page") {
+      window.scrollTo({ top: 0, behavior: "instant" });
+      return;
+    }
+    latestRef.current?.scrollIntoView?.({ block: "start", behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "instant" : "smooth" });
+  }, [lastTurn?.id, isFirst, variant]);
 
   const scopeSwitch = isManager ? (
     <ScopeSwitch
@@ -276,65 +284,49 @@ export function AskPanel({ variant, q, scope, client, title, closeButton, onQues
   ) : null;
 
   const contextName = client ? pageCustomer.data?.name ?? null : null;
-  const body = (
-    <div className="space-y-6">
-      {contextName ? <p className="-mb-3 text-[13px] text-muted-foreground">על: <bdi>{contextName}</bdi></p> : null}
-      {empty ? (
-        <Welcome
-          greeting={firstName ? `שלום ${firstName}, מה תרצו לדעת?` : "מה תרצו לדעת?"}
-          context={contextName ? "על הלקוח שנבחר" : effectiveScope === "team" ? "על פעילות הצוות" : "על הלקוחות והפעילות שלי"}
-          topicSelector={personal ? (
-            <SegmentedSwitch ariaLabel="נושא השאלות" className="ask-topics" value={topic} onChange={setTopic}
-              options={[{ label: "מומלץ", value: "overview" }, { label: "לקוחות", value: "clients" }, { label: "פעילות", value: "activity" }]} />
-          ) : null}
-          capabilities={firstOpen ? SALES_CAPABILITIES : null}
-          examples={suggestions.slice(0, 3).map((text) => ({ label: text, prompt: text }))}
-          onPick={(example) => ask(example.prompt ?? example.label)}
-          disabled={session.loading}
-        />
-      ) : null}
-
+  const body = state.userId !== userId ? null : empty || (isFirst && deferProgress) ? (
+    <div className="contents" inert={deferProgress} aria-busy={busy}><SalesIndex firstName={firstName} client={client ? contextName ?? "הלקוח שנבחר" : null}
+      team={effectiveScope === "team"} suggestions={suggestions} onAsk={ask} help={firstOpen} /></div>
+  ) : (
+    <div className="directory-thread">
+      {contextName && <p className="text-sm text-muted-foreground">לקוח · <bdi>{contextName}</bdi></p>}
       {state.turns.map((turn) => {
         if (turn.role === "assistant") {
           return (
-            <article key={turn.id} ref={turn === lastTurn ? latestRef : undefined} aria-label="תשובה" className="scroll-mt-20">
+            <article key={turn.id} aria-label="תשובה" className="directory-response">
               <AssistantTurn turn={turn} onAsk={ask} busy={busy} canReport={session.canWrite && variant === "page" && effectiveScope === "personal" && turn.answer?.scope === "personal"} />
             </article>
           );
         }
-        // The user's own question sits on the right (start in RTL), as in the owner's other Hebrew chats.
         return (
-          <div key={turn.id} className="space-y-1">
-            <article aria-label="שאלה" className="me-auto w-fit max-w-[88%] scroll-mt-20 rounded-2xl rounded-se-md bg-primary-tint px-3.5 py-2.5 [overflow-wrap:anywhere] text-[15px] animate-in fade-in-0 slide-in-from-bottom-1 duration-200 motion-reduce:animate-none lg:text-sm">
-              <p className="whitespace-pre-wrap">{turn.content}</p>
+          <div key={turn.id} ref={turn === latestQuestion ? latestRef : undefined} className="directory-question">
+            <article aria-label="שאלה">
+              {isManager && <span>{turn.context?.scope === "team" ? "הצוות" : "שלי"}</span>}
+              <p>{turn.content}</p>
             </article>
-            {turn.failure === "blocked" ? (
-              <p role="alert" className="py-1 text-[14px] text-muted-foreground">{FAILURE_TEXT.blocked}</p>
+            {turn.failure === "blocked" || turn.failure === "denied" ? (
+              <p role="alert" className="py-2 text-sm text-muted-foreground">{FAILURE_TEXT[turn.failure]}</p>
             ) : turn.failure ? (
-              <ErrorCard message={FAILURE_TEXT[turn.failure]} onRetry={busy ? undefined : () => void retryAskQuestion(turn.id, context)} />
+              <ErrorCard tone={turn.failure === "cancelled" ? "stopped" : "error"} message={FAILURE_TEXT[turn.failure]}
+                onRetry={busy || turn.context?.scope !== effectiveScope ? undefined : () => void retryAskQuestion(turn.id, context)} />
             ) : null}
           </div>
         );
       })}
 
-      {busy && state.pendingAt ? <ThinkingIndicator startedAt={state.pendingAt} stages={[]} phases={SALES_PHASES} /> : null}
+      {busy && !deferProgress && state.pendingAt ? <ThinkingIndicator className="directory-wait" onCancel={cancelAskQuestion} startedAt={state.pendingAt} stages={[]} phases={SALES_PHASES} /> : null}
 
-      <div ref={bottomRef} aria-hidden className="h-px scroll-mb-[calc(176px+env(safe-area-inset-bottom))] lg:scroll-mb-28" />
     </div>
   );
 
   const composer = (
     <form
-      data-sales-reply={!empty || undefined}
+      data-reply={!empty || undefined}
       onSubmit={handleSubmit}
-      className={cn(
-        variant === "page"
-          ? "sticky bottom-[calc(80px+env(safe-area-inset-bottom))] z-10 -mx-1 bg-background px-1 pb-1 pt-2 lg:bottom-4"
-          : "shrink-0 bg-card p-3",
-      )}
+      className="directory-composer"
     >
       {dictation.error ? <p className="mb-1.5 text-[12px] text-muted-foreground">{dictation.error}</p> : null}
-      <div className="rounded-2xl border border-input bg-card p-2 shadow-sm transition-shadow focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/10">
+      <div className="directory-input">
         <textarea
           ref={textareaRef}
           rows={1}
@@ -342,11 +334,11 @@ export function AskPanel({ variant, q, scope, client, title, closeButton, onQues
           maxLength={format.maxLength}
           onChange={(event) => setInput(event.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="הקלידו שאלה…"
+          placeholder={empty ? "מה תרצו לדעת?" : "שאלת המשך…"}
           aria-label="הקלידו שאלה…"
           className={cn("block max-h-32 min-h-11 w-full resize-none bg-transparent px-2 py-2.5 leading-6 outline-none placeholder:text-muted-foreground", tokens.input)}
         />
-        <div className="flex items-center gap-1">
+        <div className="directory-tools flex items-center gap-1">
           {format.controls}
           <div className="ms-auto" />
           {dictation.supported ? (
@@ -371,7 +363,7 @@ export function AskPanel({ variant, q, scope, client, title, closeButton, onQues
 
   if (variant === "sheet") {
     return (
-      <div className="flex h-full min-h-0 flex-col bg-card">
+      <div className="sales-directory directory-sheet flex h-full min-h-0 flex-col">
         <div className="flex min-h-16 shrink-0 items-center gap-2 border-b bg-card ps-5 pe-1">
           <div className="min-w-0 flex-1">{title}</div>
           {scopeSwitch}
@@ -384,10 +376,10 @@ export function AskPanel({ variant, q, scope, client, title, closeButton, onQues
   }
 
   return (
-    <>
+    <div className="sales-directory directory-workspace" data-empty={empty}>
       {scopeSwitch ? <div className="flex items-center">{scopeSwitch}</div> : null}
-      <div className="flex-1">{body}</div>
+      {body}
       {composer}
-    </>
+    </div>
   );
 }

@@ -75,13 +75,13 @@ export function DashboardPage() {
   const today = israelToday();
   const requested = rangeFromParams(params, today);
   const query = rangeQuery(requested);
-  const loader = useMemo(() => loadDashboard(query), [query]);
+  const loader = loadDashboard(query);
   // Cached (lib/client-cache): back on /admin the numbers show at once and refresh in the background.
   const source = useSource<AdminDashboard>(loader, dashboardSourceKey(query), { pollMs: POLL_MS });
 
   // A period switch keeps the old numbers on screen while the new ones load; never label them with the new period.
-  const data = source.data;
-  const stale = Boolean(data && (data.range.from !== requested.from || data.range.to !== requested.to));
+  const data = source.forbidden ? null : source.data;
+  const stale = Boolean(data && (data.range.period !== requested.period || data.range.from !== requested.from || data.range.to !== requested.to));
   // Labels, comparisons and links always describe the numbers on screen (the loaded range); the period control
   // shows what was asked for, and "מרענן…" bridges the two while the new numbers load.
   const range = data ? data.range : requested;
@@ -166,7 +166,6 @@ export function DashboardPage() {
     ))
   );
 
-  const dock = useAssistantDock();
   const [topic, setTopic] = useState<Topic>("production");
   const [trend, setTrend] = useState<Trend>("revenue");
   const metric = trends[trend];
@@ -207,21 +206,21 @@ export function DashboardPage() {
         }));
 
   const attention = data ? attentionItems(data, money) : [];
-  const focus = data && !stale && !source.error ? data : null;
+  const previousSnapshot = stale || source.error;
+  const reportDates = range.period === "custom" ? rangeText(range, today) : periodTitle(range) + " · " + rangeText(range);
 
   return (
     <AppPage variant="fluid" className="dash space-y-4 lg:px-6 lg:py-5">
       <PageHeader
         title={TITLE}
         context={
-          <div className="flex items-center gap-2 text-[14px] text-muted-foreground">
-            {data ? <><span className="flex items-center gap-1.5"><span className={cn("size-2 rounded-full", source.error || stale ? "bg-due" : "bg-ok")} />מצב נוכחי</span>
-              <span aria-hidden>·</span><bdi>{date(data.today)}</bdi>
-              {data.asOf ? <span>עודכן ב־<bdi>{time(data.asOf)}</bdi></span> : null}</> : "טוען נתונים…"}
-            {source.refreshing || stale ? <RefreshingHint /> : null}
+          <div className="dashboard-asof">
+            {data ? <><bdi>{date(data.today)}</bdi>
+              {data.asOf ? <span>עודכן ב־<bdi>{time(data.asOf)}</bdi></span> : null}</> : loading ? "טוען נתונים…" : null}
+            {source.refreshing ? <RefreshingHint /> : null}
           </div>
         }
-        actions={[<a key="report" href="#period-report" className="inline-flex items-center gap-1 rounded-lg text-[14px] font-medium text-primary hover:underline"><PressIcon name="trend" className="size-4" />למדדים</a>]}
+        actions={!data ? [] : [<a key="report" href="#period-report" className="inline-flex items-center gap-1 rounded-lg text-[14px] font-medium text-primary hover:underline"><PressIcon name="trend" className="size-4" />למדדים</a>]}
         showTitleOnPhone
         screen={{
           screen: "today",
@@ -230,31 +229,46 @@ export function DashboardPage() {
             "תקופת הדוח": `${date(range.from)}–${date(range.to)}`,
             "מדד בתרשים": metric.title,
           },
-          counts: data
+          counts: data && !previousSnapshot
             ? { lateBinaOrders: data.orders.late, late: data.attention.lateJobs, dueToday: data.attention.dueTodayJobs, toRelease: data.attention.toRelease, openMalfunctions: data.attention.openMalfunctions, overdueFollowUps: data.sales.overdueFollowUps, salesReadable: 1 }
             : {},
         }}
       />
 
-      <div className="daily-operations">
-        {focus && dock.available ? <DashboardBrief data={focus} selected={topic} setSelected={setTopic} /> : null}
-        <AttentionCard items={attention} loading={loading} error={error} onRetry={source.retry} />
-      </div>
-      {source.error && data ? (
-        <p role="alert" className="text-sm text-due">
-          העדכון נכשל. מוצגים הנתונים מהטעינה האחרונה.{" "}
-          <button type="button" className="underline" onClick={source.retry}>רענון</button>
+      {error ? (
+        <div role="alert" className="press-stop">
+          <ProofSheet state={source.forbidden ? "locked" : "offline"} />
+          <div>
+            <h2>{source.forbidden ? "אין הרשאה לצפות בנתוני הניהול." : "לא הצלחנו לטעון את תמונת המצב."}</h2>
+            <p>{source.forbidden ? "אם התפקיד שלך דורש גישה, יש לבקש ממנהל המערכת הרשאה לנתוני הניהול." : "אין כרגע נתונים להצגה. כדאי לבדוק את החיבור ולנסות שוב."}</p>
+            {!source.forbidden && <button type="button" onClick={source.retry}>נסה שוב</button>}
+          </div>
+        </div>
+      ) : <>
+      {data && previousSnapshot && !source.refreshing ? (
+        <p role="alert" className="dashboard-notice">
+          העדכון נכשל. מוצגים הנתונים מהטעינה האחרונה עבור {reportDates}.
+          <button type="button" onClick={source.retry}>רענון</button>
         </p>
       ) : null}
+      <div className="daily-operations">
+        {data ? <DashboardBrief data={data} selected={topic} setSelected={setTopic} stale={previousSnapshot} /> :
+          <div className="press-pending" role="status">
+            <ProofSheet state="pending" />
+            <span>בטעינה · הזמנות, הכנסות וגבייה</span>
+          </div>}
+        <AttentionCard items={attention} data={data} stale={previousSnapshot} loading={loading} />
+      </div>
 
       <div id="period-report" className="flex scroll-mt-16 flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <h2 className="text-lg font-semibold">מדדים ומגמות</h2>
           <span className="num text-sm text-muted-foreground">
-            {periodTitle(range)}{range.period !== "custom" ? <> · {rangeText(range)}</> : null} · {compare}
+            {reportDates} · {compare}
           </span>
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-2 max-sm:w-full max-sm:justify-between">
+          {stale ? <span role="status" className="text-sm text-due">{source.refreshing ? "מרענן את התקופה" : "מוצגת התקופה הקודמת"}</span> : null}
           <PeriodControl range={requested} onChange={setPeriod} />
           {data ? <span data-page-export><ExportButton filename={filename(TITLE)} sheets={allSheets(data)} details={exportDetails(data, TITLE)} /></span> : null}
         </div>
@@ -285,7 +299,7 @@ export function DashboardPage() {
                 {yearChange !== null ? "מול השנה הקודמת" : null}
               </>
             ) : (
-              "נתוני בינה מול החודש המקביל אשתקד"
+              points.length ? <>{points[0].title} עד {points[points.length - 1].title} · מול אשתקד</> : "נתוני בינה לפי חודש"
             )
           }
           href={trendHref}
@@ -310,7 +324,7 @@ export function DashboardPage() {
         >
           <TrendChart key={trend}
             data={points}
-            seriesLabel={year ? "12 חודשים מלאים" : "תקופת הדוח"}
+            seriesLabel={year ? "12 חודשים מלאים" : "לפי חודש"}
             compareLabel="אשתקד"
             format={metric.format}
             formatAxis={trend === "orders" ? int : axisMoney}
@@ -326,7 +340,7 @@ export function DashboardPage() {
         <ChartCard
           id="production"
           title="הזמנות פתוחות לפי שלב"
-          meaning={data ? <>ב-BINA, נכון לעכשיו: <span className="num text-foreground">{int(data.orders.open)}</span> פתוחות{data.orders.late ? <> · <span className="num text-late">{int(data.orders.late)}</span> באיחור</> : null}</> : "ב-BINA, נכון לעכשיו"}
+          meaning={data ? <>ב־BINA · <span className="num text-foreground">{int(data.orders.open)}</span> פתוחות{data.orders.late ? <> · <span className="num text-late">{int(data.orders.late)}</span> באיחור</> : null}</> : "ב-BINA, נכון לעכשיו"}
           href={links.jobs}
           linkLabel="עבודות"
           loading={loading}
@@ -335,7 +349,7 @@ export function DashboardPage() {
           skeleton="bars"
           bodyHeight={250}
           empty={Boolean(data) && !data?.orders.stages.length}
-          emptyText="אין הזמנות פתוחות ב-BINA."
+          emptyText={data?.orders.open ? "אין פירוט לפי שלב בבינה." : "אין הזמנות פתוחות בבינה."}
           exportSlot={data ? <ExportButton filename={filename("הזמנות פתוחות לפי שלב")} sheets={ordersSheets(data)} details={exportDetails(data, "הזמנות פתוחות לפי שלב")} iconOnly label="ייצוא ל-Excel" /> : null}
           table={data ? {
             caption: "הזמנות פתוחות לפי שלב",
@@ -343,7 +357,7 @@ export function DashboardPage() {
               { key: "s", label: "שלב", value: (r) => r.label },
               { key: "o", label: "פתוחות", numeric: true, value: (r) => int(r.open) },
               { key: "l", label: "באיחור", numeric: true, value: (r) => int(r.late) },
-              { key: "w", label: "לאספקה השבוע", numeric: true, value: (r) => int(r.dueWeek) },
+              { key: "w", label: "לאספקה תוך 7 ימים", numeric: true, value: (r) => int(r.dueWeek) },
             ],
             rows: data.orders.stages,
           } : null}
@@ -363,7 +377,7 @@ export function DashboardPage() {
                 value: stage.open,
                 display: int(stage.open),
                 aside: stage.late ? <span className="text-late">{int(stage.late)} באיחור</span> : null,
-                description: `${stage.label}: ${int(stage.open)} פתוחות, ${int(stage.late)} באיחור, ${int(stage.dueWeek)} לאספקה השבוע`,
+                description: `${stage.label}: ${int(stage.open)} פתוחות, ${int(stage.late)} באיחור, ${int(stage.dueWeek)} לאספקה תוך 7 ימים`,
                 segments: [
                   { key: "late", value: stage.late, color: "hsl(var(--chart-late-fill))" },
                   { key: "week", value: stage.dueWeek, color: "hsl(var(--chart-due-fill))" },
@@ -491,6 +505,7 @@ export function DashboardPage() {
           ) : null}
         </ChartCard>
       </div>
+      </>}
     </AppPage>
   );
 }
@@ -504,7 +519,13 @@ function Spark({ points, firstAt, today, title, format, color }: { points: Admin
   const first = known[0] ?? months[0];
   const last = months[months.length - 1];
   const label = `${title}, ${months.length} חודשים שהסתיימו: ${monthLabel(first.month)} ${format(first.value)} עד ${monthLabel(last.month)} ${format(last.value)}, שיא ${monthLabel(peak.month)} ${format(peak.value)}`;
-  return <Sparkline values={values} label={label} color={color} />;
+  if (!known.length) return null;
+  return (
+    <>
+      <Sparkline values={values} label={label} color={color} />
+      <span className="spark-dates"><bdi>{monthLabel(first.month, { short: true })}</bdi><span>חודשים מלאים</span><bdi>{monthLabel(last.month, { short: true })}</bdi></span>
+    </>
+  );
 }
 
 /**
@@ -558,7 +579,7 @@ function DebtAging({ debt }: { debt: AdminDashboard["debt"] }) {
   );
 }
 
-function AttentionCard({ items, loading, error, onRetry }: { items: AttentionItem[]; loading: boolean; error: boolean; onRetry: () => void }) {
+function AttentionCard({ items, loading, data, stale }: { items: AttentionItem[]; loading: boolean; data: AdminDashboard | null; stale: boolean }) {
   const dock = useAssistantDock();
   const [expanded, setExpanded] = useState(false);
   const [selected, select] = useState<string | null>(null);
@@ -569,34 +590,37 @@ function AttentionCard({ items, loading, error, onRetry }: { items: AttentionIte
       href={links.today}
       linkLabel="לוח היום"
       loading={loading}
-      error={error}
-      onRetry={onRetry}
       skeleton="list"
       bodyHeight={236}
-      empty={!loading && !error && items.length === 0}
-      emptyText="אין כרגע דבר דחוף: אין עבודות באיחור, תקלות פתוחות, פולואפים באיחור או פק״עות שממתינות לשחרור."
+      meaning={data && !data.attention.lateJobs ? <>אין עבודות באיחור ברצפת הייצור · {int(data.attention.openJobs)} פתוחות</> : null}
+      empty={!loading && items.length === 0}
+      emptyText="אין משימות דחופות בלוח היום."
     >
-      <ul id="urgent-items" className={cn("-mx-2 divide-y divide-border", !expanded && "[&>li:nth-child(n+5)]:hidden")}>
+      <ul id="urgent-items" className="divide-y divide-border" data-expanded={expanded}>
         {items.map((item) => (
           <li key={item.key}>
             <button type="button" aria-expanded={selected === item.key} aria-controls={"urgent-" + item.key}
               className={cn("flex min-h-14 w-full items-center gap-3 rounded-xl px-2 py-2 text-start hover:bg-sunken", tokens.focusRing)}
               onClick={() => select(selected === item.key ? null : item.key)}>
-              <span className={cn("grid size-9 shrink-0 place-items-center rounded-xl", item.tone === "late" ? "bg-late-tint text-late" : item.tone === "due" ? "bg-due-tint text-due" : "bg-primary-tint text-primary")}>
-                <PressIcon name={item.key} />
-              </span>
-              <span className="min-w-0 flex-1 text-[15px] font-medium">
+              <bdi className={cn("urgent-count", item.tone === "late" && "text-late")}>{int(item.count)}</bdi>
+              <span className="min-w-0 flex-1 font-medium">
                 {item.text}
-                {item.detail ? <bdi className="num block text-xs font-normal text-muted-foreground">{item.detail}</bdi> : null}
+                {item.key === "lateJobs" && data ? (
+                  <small className="block font-normal text-muted-foreground">
+                    {data.attention.openJobs >= item.count ? <>מתוך {int(data.attention.openJobs)} פתוחות</> : "סך הפתוחות לא זמין"}
+                    {data.orders.late > 0 ? " · תיתכן חפיפה עם בינה" : null}
+                  </small>
+                ) : null}
+                {item.detail ? <bdi className="num block text-right text-sm font-normal text-muted-foreground">{item.detail}</bdi> : null}
               </span>
-              <bdi className={cn("num text-lg font-semibold", item.tone === "late" && "text-late")}>{int(item.count)}</bdi>
+              <PressIcon name={item.key} className="size-5 shrink-0 text-ink-2" />
               <ChevronLeft aria-hidden className={cn("size-4 shrink-0 text-ink-3 motion-safe:transition-transform",selected === item.key ? "rotate-90" : "-rotate-90")} />
             </button>
             <div id={"urgent-" + item.key} className="urgent-options" hidden={selected !== item.key}>
               <Link href={item.href} className={cn("flex min-h-11 flex-1 items-center justify-center gap-1 rounded-lg bg-primary-fill px-2 text-sm font-medium text-primary-fill-foreground",tokens.focusRing)}>
                 לפתיחת הרשימה<ChevronLeft className="size-4" aria-hidden />
               </Link>
-              {dock.available ? (
+              {dock.available && !stale ? (
                 <button
                   type="button"
                   aria-label={`בירור עם העוזר על ${item.text}`}
@@ -618,5 +642,30 @@ function AttentionCard({ items, loading, error, onRetry }: { items: AttentionIte
         </button>
       ) : null}
     </ChartCard>
+  );
+}
+
+/** Registration marks stay fixed while the plates align. The sheet never suggests a measured value. */
+function ProofSheet({ state }: { state: "locked" | "offline" | "pending" }) {
+  return (
+    <svg aria-hidden="true" width="158" viewBox="0 0 158 116" fill="none" stroke="currentColor" strokeWidth="1.6">
+      <path d="M12 20V10H22 M136 10H146V20 M12 96V106H22 M136 106H146V96" opacity=".55" />
+      <g transform="translate(79 57) rotate(-12)">
+        <rect className="proof-plate" x="-37" y="-31" width="63" height="78" fill="#009f92" />
+        <rect className="proof-plate" x="-26" y="-45" width="63" height="78" fill="#e85d33" />
+        <path d="M-31 -39H31V39H-31Z" fill="#faf6e9" />
+        <g stroke="#18352f" strokeWidth="2.4">
+          {state === "locked" ? <>
+            <path d="M-10 -4V-10A10 10 0 0 1 10 -10V-4"/><rect x="-15" y="-4" width="30" height="23" fill="#ffbc42"/>
+            <path d="M0 4V12" strokeWidth="4"/>
+          </> : state === "offline" ? <>
+            <path d="M-20 -17H16 M-20 -9H6 M-20 -1H-6 M-20 18H14"/>
+            <path d="M3 -1L16 12M16 -1L3 12" stroke="#bd391b" strokeWidth="4"/>
+          </> : <>
+            <circle r="13"/><path d="M-22 0H22M0 -22V22"/>
+          </>}
+        </g>
+      </g>
+    </svg>
   );
 }

@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
-  create: vi.fn(), personal: vi.fn(), team: vi.fn(), query: vi.fn(), save: vi.fn(),
+  calls: vi.fn(), create: vi.fn(), personal: vi.fn(), team: vi.fn(), query: vi.fn(), save: vi.fn(),
   session: vi.fn(), message: vi.fn(), tool: vi.fn(), usage: vi.fn(), security: vi.fn(),
 }));
+vi.mock("@/lib/data/sales-followups", () => ({ fetchOpenSalesFollowUps: mocks.calls }));
 vi.mock("openai", () => ({ default: class { responses = { create: mocks.create }; } }));
 vi.mock("@/lib/data/sales-log", () => ({ fetchSalesSummary: mocks.team, fetchSalesUserDashboard: mocks.personal }));
 vi.mock("@/lib/ai/query/sales-execute", () => ({ runSalesAnalyticsQuery: mocks.query, runSalesBusinessQuery: mocks.query }));
@@ -30,6 +31,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.stubEnv("OPENAI_API_KEY", "unit-test-only");
   vi.stubEnv("OPENAI_MODEL", "test-model");
+  mocks.calls.mockResolvedValue(null);
   mocks.personal.mockResolvedValue(summary);
   mocks.team.mockResolvedValue(summary);
   mocks.session.mockResolvedValue("33333333-3333-4333-8333-333333333333");
@@ -149,4 +151,35 @@ describe("sales chat: customers without activity (R7, §0.2(e))", () => {
     expect(result.tables).toEqual([]);
     expect(result).not.toHaveProperty("headline");
   });
+});
+
+it("uses the same scoped read for today's personal directory and the answer without leaking identifiers into model input", async () => {
+  const row = { customer_name: "דפוס תג", customer_code: 139791, sales_user_id: USER,
+    event_type: "meeting", event_at: "2026-12-01", next_action_date: "2026-12-09", follow_up_state: "today",
+    raw_note: "פרטי", ai_next_action: "להציע מחיר" };
+  const snapshot = { rows: [row], total: 1, dueToday: 1, overdue: 0, today: "2026-12-09" };
+  const request = { ...input, canShowCalls: true, context: { pathname: "/sales/ai" }, message: "לאילו לקוחות צריך לחזור היום?" };
+  mocks.calls.mockResolvedValue(snapshot);
+  // Even an extra out-of-schema field supplied by a model can never populate the browser actions.
+  mocks.create.mockResolvedValue({ id: "r", output: [], output_text: JSON.stringify({ ...answer, todayCalls: { rows: [{ ref: "bina:1" }] } }) });
+  const result = await runSalesChat(request);
+  expect(result.todayCalls).toEqual({ date: "2026-12-09", rows: [
+    { name: row.customer_name, ref: "bina:139791", type: "meeting", eventAt: row.event_at, suggestedStep: "להציע מחיר" },
+  ] });
+  expect(result.answer).toEqual(answer.answer);
+  expect(mocks.calls).toHaveBeenCalledTimes(1);
+  expect(mocks.calls).toHaveBeenCalledWith({ salesUserId: USER, limit: 60 });
+  expect(JSON.stringify(mocks.create.mock.calls)).not.toContain("139791");
+  expect(JSON.stringify(mocks.message.mock.calls)).not.toContain("139791");
+  for (const options of [
+    { canShowCalls: false }, { canViewTeam: true, requestedScope: "team" as const }, { memorySource: "whatsapp" as const },
+    { message: "איך היו המכירות?" }, { context: { pathname: "/sales/ai", selectedEntity: { clientRef: "bina:5" } } },
+  ]) expect((await runSalesChat({ ...request, ...options })).todayCalls).toBeUndefined();
+  for (const incomplete of [
+    { total: 2 }, { rows: [{ ...row, sales_user_id: "another" }] }, { rows: [{ ...row, customer_code: null }] },
+    { rows: [row, row], total: 2, dueToday: 2 }, { rows: [{ ...row, follow_up_state: "overdue" }] },
+  ]) {
+    mocks.calls.mockResolvedValueOnce({ ...snapshot, ...incomplete });
+    expect((await runSalesChat(request)).todayCalls).toBeUndefined();
+  }
 });

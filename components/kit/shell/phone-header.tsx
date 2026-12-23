@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { PrintSignature } from "@/components/kit/shell/print-navigation";
 import { ArrowRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { tokens } from "@/components/kit/tokens";
@@ -19,7 +20,8 @@ export function PhoneHeader({ title, back, userName, accountLinks, workspace = "
   accountLinks: AccountLink[];
 }) {
   return (
-    <header className="sticky top-0 z-30 flex h-[52px] shrink-0 items-center gap-1 border-b bg-card ps-5 pe-2">
+    <header className="print-phone sticky top-0 z-30 flex h-[52px] shrink-0 items-center gap-1 border-b bg-card ps-5 pe-2">
+      {!back ? <PrintSignature compact /> : null}
       <div className="min-w-0 flex-1">
         {back ? (
           <Link href={back.href} className={cn("inline-flex min-h-11 max-w-full items-center gap-1 text-[16px] font-medium", tokens.focusRing)}>

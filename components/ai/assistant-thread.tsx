@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { Registration } from "./assistant-register";
 import { cn } from "@/lib/utils";
 import { AssistantAnswerView } from "@/components/ai/assistant-answer";
 import { ErrorCard, ThinkingIndicator } from "@/components/ai/assistant-states";
@@ -53,21 +54,45 @@ export function AssistantThread({ turns, busy, startedAt, stages, error, errorTo
     return Boolean(await saveTableReport({ tableId, name, prompt: question?.label ?? question?.content ?? name }).catch(() => false));
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!busy && !turns.length) {
       scroller.current?.scrollTo({ top: 0 });
       return;
     }
-    // Leave the previous result on screen during follow-ups. Only the short
-    // progress row scrolls into view until the new answer is ready.
-    const result = busy ? (turns.length === 1 ? pendingAnswer.current : null)
-      : last?.role === "assistant" && !error ? lastAnswer.current : null;
-    if (result && scroller.current) {
-      const question = result.previousElementSibling;
-      const anchor = question instanceof HTMLElement && question.hasAttribute("data-thread-question") &&
-        question.offsetHeight < scroller.current.clientHeight / 3 ? question : result;
-      scroller.current.scrollTo({ top: anchor.offsetTop - 10, behavior: turns.length > 2 || window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "instant" : "smooth" });
-    } else bottom.current?.scrollIntoView({ behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "instant" : "smooth", block: "end" });
+    // The compact progress indicator sticks above the composer. Advance only once, on arrival.
+    if (busy && turns.length > 1) return;
+    // WebKit cancels native smooth scrolling when the pending node disappears.
+    const result = busy ? pendingAnswer.current : last?.role === "assistant" && !error ? lastAnswer.current : null;
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+    const log = scroller.current;
+    if (!result || !log) {
+      bottom.current?.scrollIntoView({ behavior: reduced ? "instant" : "smooth", block: "end" });
+      return;
+    }
+    const question = result.previousElementSibling;
+    const anchor = question instanceof HTMLElement && question.hasAttribute("data-thread-question") &&
+      question.offsetHeight < log.clientHeight / 3 ? question : result;
+    const start = log.scrollTop;
+    const target = () => Math.max(0, anchor.offsetTop - 12);
+    if (reduced || turns.length <= 2 || Math.abs(target() - start) < 2) {
+      log.scrollTo({ top: target(), behavior: "instant" });
+      return;
+    }
+    const at = performance.now();
+    let frame = 0;
+    const stop = () => cancelAnimationFrame(frame);
+    const move = (now: number) => {
+      const progress = Math.min(1, Math.max(0, now - at) / 360);
+      log.scrollTop = start + (target() - start) * (1 - (1 - progress) ** 3);
+      if (progress < 1) frame = requestAnimationFrame(move);
+    };
+    frame = requestAnimationFrame(move);
+    const inputs = ["touchstart", "wheel", "pointerdown", "keydown"];
+    inputs.forEach(event => log.addEventListener(event, stop, { passive: true }));
+    return () => {
+      stop();
+      inputs.forEach(event => log.removeEventListener(event, stop));
+    };
   }, [turns.length, busy, last?.role, error]);
 
   return (
@@ -76,6 +101,7 @@ export function AssistantThread({ turns, busy, startedAt, stages, error, errorTo
       {turns.map((turn, index) => (
         turn.role === "user" ? (
           <div key={index} data-thread-question className="flex justify-start animate-in fade-in-0 slide-in-from-bottom-1 duration-200 motion-reduce:animate-none">
+            <span className="sheet-number" aria-hidden>{String(turns.slice(0, index).filter(t => t.role === "assistant").length + 1).padStart(2, "0")}</span>
             <p className="max-w-[88%] rounded-2xl rounded-se-md bg-primary-tint px-3.5 py-2.5 [overflow-wrap:anywhere] text-[14px] leading-5">{(turn.label ?? turn.content).replace(/\s*›\s*$/, "")}</p>
           </div>
         ) : (
@@ -88,7 +114,7 @@ export function AssistantThread({ turns, busy, startedAt, stages, error, errorTo
                 onAsk={onAsk}
                 disabled={busy}
                 onSaveReport={(tableId) => handleSaveReport(index, tableId)}
-                animate={Boolean(turn.at && index === 1 && index === turns.length - 1 && fresh(turn.at))}
+                animate={Boolean(turn.at && index === turns.length - 1 && fresh(turn.at))}
               />
             ) : (
               <p className="text-[14px]">{turn.content}</p>
@@ -97,7 +123,8 @@ export function AssistantThread({ turns, busy, startedAt, stages, error, errorTo
         )
       ))}
       {busy ? (
-        <div ref={pendingAnswer} className="thread-pending space-y-3">
+        <div ref={pendingAnswer} data-followup={Boolean(prior)} className="thread-pending space-y-3">
+          {!prior && !pending && <Registration />}
           {parentTitle ? (
             <p className="line-clamp-2 rounded-lg border-s-2 border-primary bg-sunken px-3 py-2 text-sm">
               <span className="text-muted-foreground">בהמשך לתשובה · </span>{parentTitle}

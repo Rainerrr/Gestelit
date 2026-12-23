@@ -1,0 +1,351 @@
+/* The address book sits on the page itself. A narrow desktop sheet gets the same treatment as a phone. */
+.sales-directory {
+  --directory-red: hsl(var(--late));
+  --directory-green: hsl(var(--primary));
+  --directory-paper: hsl(var(--background));
+  --directory-rule: hsl(var(--foreground) / .24);
+  --directory-muted: hsl(var(--muted-foreground));
+  --directory-serif: var(--font-display), serif;
+  --directory-mono: var(--font-plex-mono), monospace;
+  container: directory / inline-size;
+  background: var(--directory-paper);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.directory-workspace { flex: 1; display: flex; flex-direction: column }
+.directory-workspace > * { min-width: 0 }
+.directory-page > div > header h1 { font-size: 21px; font-weight: 800 }
+.directory-sheet > div:first-child { border-bottom: 2px solid currentColor }
+.directory-status { margin-block: auto; display: grid; gap: 16px; justify-items: start; font-size: 19px }
+.directory-status :is(a, button) { color: hsl(var(--primary)); text-decoration: underline; padding-block: 10px }
+.sales-directory :is(button, a, summary):focus-visible {
+  outline: 2px solid var(--directory-green);
+  outline-offset: 2px;
+}
+.sales-directory button:disabled { cursor: default; opacity: .6 }
+.directory-index { flex: 1 }
+.directory-index > header {
+  display: grid;
+  grid-template-columns: minmax(0, .91fr) minmax(0, 1fr);
+  align-items: center;
+  padding-block: clamp(12px, 4.2dvh, 48px);
+}
+.directory-index header p {
+  color: var(--directory-red);
+  font-size: 17px;
+  font-weight: 640;
+  margin-bottom: 9px;
+}
+.directory-index h2, .directory-calls h2, .directory-detail h3 {
+  font-family: var(--directory-serif);
+  font-weight: 720;
+  letter-spacing: -.045em;
+}
+.directory-index h2 { font-size: clamp(42px, 14.7cqi, 68px); line-height: .96 }
+.directory-index h2:has(bdi) { font-size: clamp(28px, 8.4cqi, 46px); line-height: 1.1 }
+.directory-art { width: 100%; max-width: 312px; justify-self: center; overflow: visible }
+.directory-questions { min-width: 0 }
+.directory-tabs[role="radiogroup"] {
+  background: none;
+  display: flex;
+  align-items: end;
+  gap: 3px;
+  border-bottom: 2px solid var(--directory-green);
+  border-radius: 0;
+  padding: 0;
+}
+.directory-tabs [role="radio"] {
+  flex: 1;
+  height: 45px;
+  position: relative;
+  isolation: isolate;
+  justify-content: center;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  border-radius: 0;
+  font-size: 15px;
+  font-weight: 550;
+  padding-top: 4px;
+}
+.directory-tabs [role="radio"]::before {
+  content: "";
+  position: absolute;
+  inset: 4px 0 0;
+  background: hsl(var(--foreground) / .07);
+  clip-path: polygon(0 12px, 12px 0, 100% 0, 100% 100%, 0 100%);
+  z-index: -1;
+}
+.directory-tabs [aria-checked="true"] { color: hsl(var(--primary-fill-foreground)); font-weight: 700 }
+.directory-tabs [aria-checked="true"]::before { background: hsl(var(--primary-fill)); inset-block-start: 0 }
+.directory-questions ol:first-child { border-top: 2px solid var(--directory-green) }
+.directory-questions li { border-bottom: 1px solid var(--directory-rule) }
+.directory-questions li button, .directory-row {
+  display: grid;
+  width: 100%;
+  align-items: center;
+  grid-template-columns: 26px minmax(0, 1fr) auto;
+  gap: 9px;
+  min-height: clamp(62px, 8.3dvh, 80px);
+  text-align: start;
+  font-size: clamp(16px, 4.8cqi, 20px);
+  padding: 9px 1px;
+  line-height: 1.35;
+  font-weight: 580;
+}
+.directory-questions li button > span, .directory-row > span:first-child {
+  font: 500 13px var(--directory-mono);
+  color: var(--directory-red);
+}
+.directory-questions li svg { color: var(--directory-green) }
+.directory-questions details { color: var(--directory-muted); font-size: 14px; margin-top: 6px }
+.directory-questions summary {
+  cursor: pointer;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 44px;
+  list-style: none;
+}
+.directory-questions summary::-webkit-details-marker { display: none }
+.directory-questions details[open] svg { transform: rotate(45deg) }
+.directory-questions details p { max-width: 48ch; line-height: 1.6; padding-block-end: 12px }
+
+/* Keep the same writing surface through the first reply. */
+.directory-composer {
+  background: var(--directory-paper);
+  padding-block: 10px 0;
+  z-index: 5;
+}
+.directory-workspace > .directory-composer { position: sticky; bottom: calc(78px + env(safe-area-inset-bottom)) }
+.directory-sheet .directory-composer { padding: 8px 16px 16px; background: hsl(var(--card)); border-top: 1px solid hsl(var(--border)) }
+@media (max-width: 767px) {
+  .directory-page { padding-bottom: 0; min-height: calc(100dvh - 132px - env(safe-area-inset-bottom)) }
+  .directory-workspace > .directory-composer {
+    padding: 8px 16px 10px;
+    margin-inline: -16px;
+    background: hsl(var(--card));
+    border-top: 1px solid hsl(var(--border));
+    bottom: calc(64px + env(safe-area-inset-bottom));
+    margin-bottom: -16px;
+  }
+}
+.directory-input {
+  background: var(--directory-paper);
+  border: 1px solid hsl(var(--foreground) / .42);
+  padding: 4px;
+}
+.directory-input:focus-within { border-color: var(--directory-green); box-shadow: 0 0 0 1px var(--directory-green) }
+.directory-input textarea { font-size: 16px; min-width: 0; padding: 8px 6px; line-height: 1.55 }
+.directory-tools button { border-radius: 0 }
+.directory-tools [role="group"] button { height: 44px; font-size: 13px; padding-inline: 5px }
+.directory-tools button[aria-pressed="true"] { background: hsl(var(--primary-tint)); color: var(--directory-green) }
+.directory-tools button[type="submit"] {
+  background: hsl(var(--primary-fill)); color: hsl(var(--primary-fill-foreground));
+  width: 44px; height: 44px;
+}
+.directory-tools button[type="submit"]:disabled { background: hsl(var(--foreground) / .1); color: var(--directory-muted); opacity: 1 }
+.directory-composer[data-reply] .directory-input:has(textarea:placeholder-shown):not(:focus-within) { display: flex; align-items: center }
+.directory-composer[data-reply] .directory-input:has(textarea:placeholder-shown):not(:focus-within) [role="group"] { display: none }
+@container directory (min-width: 322px) {
+  .directory-tools [role="group"] button span { display: inline }
+}
+@container directory (max-width: 321px) {
+  .directory-tools [role="group"] button span { display: none }
+}
+@media (min-width: 1024px) {
+  .directory-workspace > .directory-composer { bottom: 16px }
+  #sales-main:has(> .directory-page) { padding-bottom: 0 }
+}
+.directory-thread { flex: 1; min-width: 0 }
+.directory-question { scroll-margin-block-start: 68px }
+.directory-question:not(:first-child) { margin-top: 32px }
+.directory-question article {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 15px;
+  padding-block: 2px 10px;
+  color: var(--directory-muted);
+  border-bottom: 1px solid var(--directory-rule);
+  white-space: pre-wrap;
+}
+.directory-question article span { color: var(--directory-green); font-weight: 600; flex: none }
+.directory-response { padding-block: 16px }
+.directory-wait { padding-block: 18px; min-height: 90px }
+.directory-wait::before {
+  display: block;
+  content: "";
+  width: 32px;
+  height: 3px;
+  margin-top: -20px;
+  margin-bottom: 18px;
+  background: var(--directory-red);
+}
+.directory-answer > p:first-child, .directory-calls h2 { font: 720 clamp(27px, 8.4cqi, 46px)/1.12 var(--directory-serif); letter-spacing: -.035em; text-wrap: balance }
+.directory-mode, .directory-mode button, .directory-actions > *, .directory-detail header, .directory-detail header a, .directory-followups button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.directory-mode {
+  justify-content: space-between;
+  min-height: 50px;
+  border-bottom: 2px solid currentColor;
+  font-size: 14px;
+}
+.directory-mode button, .directory-detail header a {
+  color: var(--directory-green);
+  font-size: 14px;
+  font-weight: 580;
+  min-height: 44px;
+  flex: none;
+}
+.directory-spread > * { min-width: 0 }
+.directory-view tr[data-current-client="true"] td { background: hsl(var(--primary-tint)); color: var(--directory-green) }
+.directory-view tr[data-current-client="true"] td:first-child { box-shadow: inset -3px 0 var(--directory-green) }
+.directory-row {
+  border-bottom: 1px solid var(--directory-rule);
+  min-height: 66px;
+  font-size: 17px;
+  padding: 8px 10px;
+  gap: 6px;
+}
+.directory-row strong { font-weight: 650 }
+.directory-fields {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 6px;
+  color: var(--directory-muted);
+  font-size: 13px;
+  font-weight: 430;
+}
+.directory-fields span + span::before { content: "·"; margin-inline-end: 6px }
+.directory-fields bdi { font-variant-numeric: tabular-nums }
+.directory-fields em { margin-inline-start: auto; font-weight: 550; font-style: normal; white-space: nowrap }
+.directory-bullet { width: 14px; height: 14px; border: 1px solid var(--directory-muted); border-radius: 50% }
+.directory-row[aria-pressed="true"] {
+  background: color-mix(in srgb, hsl(var(--primary-tint)) 62%, var(--directory-paper));
+  box-shadow: inset -3px 0 var(--directory-green);
+}
+.directory-row[aria-pressed="true"] :is(strong, em) { color: var(--directory-green) }
+.directory-row[aria-pressed="true"] .directory-bullet {
+  border: 1px solid var(--directory-green);
+  background: var(--directory-green);
+  box-shadow: inset 0 0 0 3px var(--directory-paper);
+}
+.directory-detail { padding-top: 10px }
+.directory-detail header { justify-content: space-between; flex-wrap: wrap; gap: 0 6px }
+.directory-detail h3 { font-size: 26px; line-height: 1.2 }
+.directory-detail h3 bdi { display: inline-block }
+.directory-detail header a { gap: 4px; font-size: 13px }
+.directory-detail header a bdi { font: 500 12px var(--directory-mono) }
+.directory-note { margin-bottom: 10px; line-height: 1.45; font-size: 15px }
+.directory-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px }
+.directory-actions > * {
+  min-height: 48px;
+  font-size: 15px;
+  font-weight: 600;
+  justify-content: center;
+  padding: 5px;
+  border: 1px solid var(--directory-green);
+  color: var(--directory-green);
+}
+.directory-actions .directory-phone { background: hsl(var(--primary-fill)); color: hsl(var(--primary-fill-foreground)) }
+.directory-phone[aria-busy="true"] { opacity: .7 }
+.directory-actions .directory-no-number { color: var(--directory-muted); border-color: var(--directory-rule); font-weight: 450 }
+.directory-actions svg, .directory-followups svg { flex: none }
+.directory-followups { margin-top: 6px }
+.directory-followups button {
+  width: 100%;
+  text-align: start;
+  color: var(--directory-green);
+  min-height: 43px;
+  font-size: 15px;
+  border-bottom: 1px solid var(--directory-rule);
+}
+.directory-followups svg { color: var(--directory-red) }
+@media (max-height: 735px) {
+  .directory-index > header { padding-block: 5px 14px }
+  .directory-art { max-width: 160px }
+  .directory-index h2 { font-size: 39px }
+  .directory-questions li button { min-height: 54px }
+  .directory-response { padding-block: 10px }
+  .directory-detail { padding-top: 4px }
+}
+@container directory (min-width: 710px) {
+  .directory-index {
+    display: grid;
+    grid-template-columns: 40fr 60fr;
+    align-items: center;
+    gap: 5cqi;
+    padding-block: 4cqi;
+  }
+  .directory-index > header { display: flex; flex-direction: column-reverse; align-items: start; gap: 20px; padding: 0 }
+  .directory-index h2 { font-size: clamp(64px, 8cqi, 84px) }
+  .directory-index header p { font-size: 21px }
+  .directory-art { width: 80%; max-width: 300px }
+  .directory-questions li button { min-height: 86px; gap: 16px; padding-inline: 12px; font-size: 21px }
+  .directory-tabs [role="radio"] { font-size: 17px; height: 50px }
+  .directory-thread { padding-block: 24px }
+  .directory-response { padding-block: 28px }
+  .directory-spread {
+    margin-top: 36px;
+    display: grid;
+    grid-template-columns: 54fr 46fr;
+    align-items: start;
+    gap: 4cqi;
+  }
+  .directory-detail { border-inline-start: 1px solid var(--directory-rule); padding: 0 4cqi 0 0 }
+  .directory-detail h3 { font-size: 32px }
+  .directory-actions { margin: 18px 0 }
+  .directory-note { margin-block: 16px }
+  .directory-row { min-height: 78px; padding-inline: 16px; gap: 16px; font-size: 20px }
+  .directory-fields { font-size: 15px }
+  .directory-question article { font-size: 17px }
+  .directory-input, .directory-composer[data-reply] .directory-input:has(textarea:placeholder-shown):not(:focus-within) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    padding: 12px 15px;
+  }
+  .directory-tools { gap: 12px }
+  .directory-composer[data-reply] .directory-input:has(textarea:placeholder-shown):not(:focus-within) [role="group"] { display: flex }
+}
+@media (hover: hover) {
+  .directory-tabs [aria-checked="false"]:hover::before, .directory-row[aria-pressed="false"]:hover, .directory-questions li button:hover { background: hsl(var(--primary-tint)) }
+  .directory-followups button:hover, .directory-mode button:hover, .directory-detail a:hover { text-decoration: underline }
+  .directory-questions li button:hover svg { transform: translate(-3px, -3px) }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .directory-leaf { transform-origin: 110px 139px; animation: directory-turn .48s cubic-bezier(.2,.9,.3,1) both }
+  .directory-tabs [role="radio"]::before { transition: inset .2s, background-color .2s }
+  .directory-questions li button svg { transition: transform .18s, color .2s, background-color .2s, box-shadow .2s }
+  .directory-row[aria-pressed="true"] .directory-bullet { animation: directory-select .24s ease-out }
+  .directory-questions li, .directory-view, .directory-followups, .directory-note, .directory-calls h2 { animation: directory-enter .28s ease-out both }
+  .directory-questions li:nth-child(2) { animation-delay: .035s }
+  .directory-questions li:nth-child(3) { animation-delay: .07s }
+  .directory-wait::before { animation: directory-wait 1.8s ease-in-out infinite alternate }
+}
+@keyframes directory-turn {
+  from { transform: perspective(280px) rotateX(-82deg) }
+  75% { transform: perspective(280px) rotateX(6deg) }
+  to { transform: perspective(280px) rotateX(0) }
+}
+@keyframes directory-enter { from { opacity: .25; transform: translateY(6px) } }
+@keyframes directory-wait { to { transform: translateX(calc(32px - 100cqi)) } }
+.directory-source { margin-top: 8px; max-width: 68ch }
+.directory-source summary { cursor: pointer; min-height: 44px; line-height: 44px; font-size: 14px; color: var(--directory-green) }
+.directory-source > p { margin-block: 8px; font-size: 14px; color: var(--directory-muted) }
+.directory-next { margin-block: 8px 15px; line-height: 1.5 }
+
+@keyframes directory-select { from { transform: scale(.65) } 70% { transform: scale(1.1) } }
+@container directory (max-width:350px) {
+  .directory-view footer {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:4px;padding-block-start:4px}
+  .directory-view footer button {min-height:44px;line-height:1.2;white-space:normal;text-wrap:balance}
+  .directory-view footer > :last-child {margin-inline-start:auto;min-width:82px}
+  .directory-detail {display:flex;flex-direction:column}
+  .directory-detail header {order:-2}
+  .directory-actions {order:-1;margin-bottom:10px}
+}

@@ -105,6 +105,10 @@ it("presents inferred inventory separately from open purchasing and uncertain st
   expect(ask).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "בדיקת רכש פתוח לפק״ע 17402" }));
   expect(ask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ prompt: expect.stringContaining("17402") }));
+  expect(screen.getByText(/פריטים לבדיקה/).previousElementSibling?.textContent).toBe("2");
+  rerender(view({ ...ready, previewRows: [{ ...row, ready_item_count: 4, purchase_requested_item_count: 0 }] }));
+  expect(screen.queryByText(/בדיקת רכש פתוח/)).toBeNull();
+  expect(screen.getByText(/פריט לבדיקה/)).toBeTruthy();
   for (const change of [
     { truncated: true }, { downloadUrl: "/api/sales/ai/tables/x" }, { totalRows: 2 },
     { previewRows: [{ ...row, ready_item_count: 6 }] }, { previewRows: [{ ...row, ready_item_count: null }] },
@@ -115,7 +119,7 @@ it("presents inferred inventory separately from open purchasing and uncertain st
   }
 });
 
-it("keeps supplier inquiries local and requires a specific open request", () => {
+it("addresses only the internal purchasing team and requires a specific open request", () => {
   const ask = vi.fn();
   const row = { work_order_id: 17402, flow_type: "בקשת רכש", document_no: 38810, supplier_name: "א&ב", item_name: "דבק כריכה", remaining_quantity: 4 };
   const req = { ...table, kind: "analytics", totalRows: 1, previewRows: [row], columns: [{ key: "document_no", label: "מסמך" }] };
@@ -123,15 +127,18 @@ it("keeps supplier inquiries local and requires a specific open request", () => 
   const { rerender } = render(view(req));
   expect(screen.getByRole("link", { name: /חיפוש ספק/ }).getAttribute("href")).toBe("/purchasing/suppliers?q=" + encodeURIComponent("א&ב"));
   expect(screen.getByText("ללא יחידה")).toBeTruthy();
-  fireEvent.click(screen.getByText("נוסח לבירור מול הספק"));
-  expect(screen.getByText(/אם התקבלה/).textContent).toContain("דבק כריכה");
+  fireEvent.click(screen.getByText("הכנת טיוטה לצוות הרכש"));
+  const draft = screen.getByText(/שלום לצוות הרכש/).textContent;
+  expect(draft).toContain("דבק כריכה בבקשה 38810, פק״ע 17402");
+  expect(draft).not.toContain("היתרה בבקשה היא");
+  expect(draft).not.toContain("אצלכם");
   expect(ask).not.toHaveBeenCalled();
   for (const change of [
     { truncated: true }, { downloadUrl: "/api/sales/ai/tables/x" }, { totalRows: 2 },
     { previewRows: [{ ...row, remaining_quantity: 0 }] }, { previewRows: [{ ...row, flow_type: "goods_receipt" }] },
   ]) {
     rerender(view({ ...req, ...change }));
-    expect(screen.queryByText("נוסח לבירור מול הספק")).toBeNull();
+    expect(screen.queryByText("הכנת טיוטה לצוות הרכש")).toBeNull();
     expect(screen.getByRole("table")).toBeTruthy();
   }
 });

@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { PressMark } from "@/components/kit/press-icons";
+import { ArrowLeft } from "lucide-react";
+import { StageSelector } from "./stage-selector";
 import type { AskInput } from "@/components/ai/assistant-types";
 import { cn } from "@/lib/utils";
 import type { AiChartArtifact } from "@/lib/ai/charts/types";
@@ -21,15 +22,24 @@ export function BarList({ chart, onAsk, disabled }: { chart: AiChartArtifact; on
   const showCount = chart.unit === "count" && typeof count === "number" && Number.isInteger(count) && count > 0;
   const orders = /הזמנות/.test(chart.title);
   const caption = !showCount ? "בקשת פירוט בטבלה"
-    : count === 1 ? (orders ? "הצגת הזמנה אחת" : "הצגת רשומה אחת")
-    : "הצגת " + count.toLocaleString("he-IL") + (orders ? " הזמנות" : " רשומות");
+    : count === 1 ? (orders ? "בדיקת הזמנה אחת" : "בדיקת רשומה אחת")
+    : "בדיקת " + count.toLocaleString("he-IL") + (orders ? " הזמנות" : " רשומות");
+  const stages = interactive && chart.unit === "count" && chart.downloadUrl.startsWith("/api/admin/") &&
+    new Set(chart.points.map(point => point.x)).size === chart.points.length &&
+    chart.points.every(point => typeof point.values[0] === "number" && Number.isSafeInteger(point.values[0]) && point.values[0] >= 0);
   const reduced = useReducedMotion();
   const values = chart.points.map((point) => point.values[0] ?? 0);
   const max = Math.max(...values.map(Math.abs), 0) || 1;
   const currency = chart.series[0]?.currency ?? chart.currency;
   return (
     <>
-    <ol className="grid grid-cols-[fit-content(38%)_minmax(0,1fr)_fit-content(36%)] items-center gap-x-3" aria-label={chart.title}>
+    {stages ? (
+      <StageSelector
+        points={chart.points.map(point => ({ label: point.x, count: point.values[0] ?? 0 }))}
+        value={pointSelected.x}
+        onChange={label => select(chart.points.findIndex(point => point.x === label))}
+      />
+    ) : <ol className="grid grid-cols-[fit-content(38%)_minmax(0,1fr)_fit-content(36%)] items-center gap-x-3" aria-label={chart.title}>
       {chart.points.map((point, index) => {
         const value = point.values[0];
         const share = Math.abs(value ?? 0) / max;
@@ -52,7 +62,7 @@ export function BarList({ chart, onAsk, disabled }: { chart: AiChartArtifact; on
           </li>
         );
       })}
-    </ol>
+    </ol>}
     {interactive && onAsk && pointSelected ? (
       <button
         type="button" disabled={disabled}
@@ -61,8 +71,8 @@ export function BarList({ chart, onAsk, disabled }: { chart: AiChartArtifact; on
           prompt: `בהמשך לגרף ״${chart.title}״, הצג בטבלה את הרשומות שמאחורי הקטגוריה ״${pointSelected.x}״ באותו טווח ובאותם סינונים. צרף מזהים ותאריכים אם קיימים. אם הנתונים אינם זמינים, ציין זאת.`,
         })}
         className="mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary-fill px-3 py-2 text-sm font-medium text-primary-fill-foreground hover:brightness-110 disabled:opacity-50">
-        <PressMark className="size-5 shrink-0" />
-        <span className="min-w-0 break-words"><bdi>{pointSelected.x}</bdi> · {caption}</span>
+        <span key={pointSelected.x} className="min-w-0 break-words"><bdi>{pointSelected.x}</bdi> · {caption}</span>
+        <ArrowLeft aria-hidden className="size-5 shrink-0" />
       </button>
     ) : null}
     </>

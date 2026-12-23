@@ -80,13 +80,13 @@ export type PurpleHit = {
 
 /**
  * Computed-colour scan: every visible element outside [data-brand-logo] whose text,
- * background, border, or SVG fill/stroke equals the purple brand token (--primary),
+ * background, border, or SVG fill/stroke equals the original purple brand swatch,
  * or (hueCheck) any other clearly purple hue. Icons count.
  */
 export async function findPurpleOutsideLogo(page: Page, { hueCheck = true } = {}): Promise<PurpleHit[]> {
   return page.evaluate((withHue) => {
     const probe = document.createElement("span");
-    probe.style.color = "hsl(var(--primary))";
+    probe.style.color = document.documentElement.classList.contains("dark") ? "hsl(271 76% 76%)" : "hsl(271 53% 37%)";
     document.body.appendChild(probe);
     const brand = getComputedStyle(probe).color;
     probe.remove();

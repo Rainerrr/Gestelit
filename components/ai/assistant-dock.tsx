@@ -3,7 +3,8 @@
 import { singleOrderReadiness } from "./material-check";
 import { singleOpenRequest } from "./purchase-check";
 import { AssistantReview } from "./assistant-review";
-import { PressIcon, PressMark, type PressSymbol } from "@/components/kit/press-icons";
+import { PressMark } from "@/components/kit/press-icons";
+import "./assistant-sheet.css";
 
 import {
   createContext,
@@ -19,7 +20,7 @@ import {
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { ChevronDown, FileDown, Maximize2, Minimize2, PanelRight, Plus, X } from "lucide-react";
+import { ArrowRight, ChevronDown, FileDown, Maximize2, Minimize2, Plus, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { usePortal } from "@/contexts/PortalContext";
 import { activeNavKey, titleForPath } from "@/lib/nav/app-nav";
@@ -684,13 +685,18 @@ export function AssistantDock({ variant }: { variant: "docked" | "sheet" }) {
   const resizing = useRef<{ startX: number; startWidth: number } | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [tabsOpen, setTabsOpen] = useState(false);
+  const [pathOpen, setPathOpen] = useState(false);
+  const pathButton = useRef<HTMLButtonElement>(null);
+  const [readingIndex, setReadingIndex] = useState<number>();
   const focused = variant === "docked" && expanded;
   const [seenNote, setSeenNote] = useState(false);
   // A digest chip ("מה השתנה מאתמול") shows the page's own list here, with no model call (§4.4).
   const [digestKey, setDigestKey] = useState<string | null>(null);
   const state = dock?.state;
   const lastScope = state?.conversation.messages.filter((turn) => turn.role === "assistant").at(-1)?.answer?.scope?.label ?? null;
-  const headerContext = useHeaderContext(dock?.title ?? "", pathname, lastScope);
+  const currentScope = readingIndex != null && state?.tab === "chat"
+    ? state.conversation.messages[readingIndex]?.answer?.scope?.label : null;
+  const headerContext = useHeaderContext(dock?.title ?? "", pathname, currentScope ?? lastScope);
   const screenKey = activeNavKey(pathname);
   const role = user?.portal_role ?? "admin";
   const liveContext = useCurrentScreenContext(pathname);
@@ -698,6 +704,23 @@ export function AssistantDock({ variant }: { variant: "docked" | "sheet" }) {
   useFocusTrap(panelRef, Boolean(dock?.isOpen), { focusComposer: variant === "docked" });
 
   const [review, setReview] = useState(false);
+  useEffect(() => {
+    if (!dock?.isOpen || state?.tab !== "chat") return;
+    const log = panelRef.current?.querySelector<HTMLElement>('[role="log"]');
+    if (!log) return;
+    const results = Array.from(log.querySelectorAll<HTMLElement>("[data-answer-index]"));
+    const trackReading = () => {
+      const top = log.scrollTop + log.clientHeight / 3;
+      const current = results.findLast(result => result.offsetTop <= top) ?? results[0];
+      setReadingIndex(current ? Number(current.dataset.answerIndex) : undefined);
+    };
+    const frame = requestAnimationFrame(trackReading);
+    log.addEventListener("scroll", trackReading, { passive: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      log.removeEventListener("scroll", trackReading);
+    };
+  }, [dock?.isOpen, focused, state?.conversation.messages, state?.tab]);
   const handleSend = useCallback((text: string) => dock?.ask({ prompt: text }), [dock]);
 
   // Prefill ("טבלה של … לפי …"): the cursor goes into the first gap.
@@ -736,6 +759,8 @@ export function AssistantDock({ variant }: { variant: "docked" | "sheet" }) {
     if (!dock?.isOpen) {
       queueMicrotask(() => {
         setExpanded(false);
+        setReview(false);
+        setPathOpen(false);
         setDigestKey(null);
       });
     }
@@ -808,7 +833,7 @@ export function AssistantDock({ variant }: { variant: "docked" | "sheet" }) {
           }}
           className={cn(kit.askChip, tokens.focusRing)}
         >
-          <span aria-hidden className="text-primary">✦</span>
+          <span aria-hidden className="text-primary">←</span>
           מה מזה דחוף?
         </button>
         <button type="button" onClick={() => setDigestKey(null)} className={cn("h-8 rounded-md px-2 text-[13px] text-muted-foreground hover:bg-sunken", tokens.focusRing)}>חזרה</button>
@@ -862,35 +887,68 @@ export function AssistantDock({ variant }: { variant: "docked" | "sheet" }) {
     return typeof value === "string" && value.trim();
   });
   const exportAction = chips.find((chip) => chip.kind === "export");
-  const historySteps = focused ? state.conversation.messages.flatMap((turn, index) => {
+  const historySteps = state.tab === "chat" ? state.conversation.messages.flatMap((turn, index) => {
     if (turn.role !== "assistant") return [];
     const chart = turn.answer?.charts?.[0];
     const table = turn.answer?.tables?.[0];
     const title = chart?.title || table?.title || turn.answer?.headline || state.conversation.messages[index - 1]?.label || "תשובה בשיחה";
-    const icon: PressSymbol = chart ? "trend" : table && singleOpenRequest(table) ? "dueToday" : table ? "toRelease" : "followUps";
-    return [{ index, title, icon }];
+    const note = chart ? chart.type === "bar_list" ? chart.points.length + " קטגוריות" : "תרשים" : table
+      ? table.totalRows === 1 ? "שורה אחת" : table.totalRows.toLocaleString("he-IL") + " שורות"
+      : "תשובה";
+    return [{ index, title, note }];
   }) : [];
-  const lastResult = state.tab === "chat" ? state.conversation.messages.at(-1)?.answer : undefined;
+  const activeStep = historySteps.find(step => step.index === readingIndex) ?? historySteps.at(-1);
+  const lastResult = state.tab === "chat" && activeStep ? state.conversation.messages[activeStep.index]?.answer : undefined;
   const loneTable = lastResult?.tables?.length === 1 && !lastResult.charts?.length ? lastResult.tables[0] : undefined;
   const openRequest = loneTable && singleOpenRequest(loneTable);
   const inventory = loneTable && singleOrderReadiness(loneTable);
   const order = openRequest ?? inventory;
+  // Re-use evidence only from the same work order and conversation.
+  const earlierInventory = openRequest && activeStep ? state.conversation.messages.slice(0, activeStep.index).reverse().map(({ answer }) =>
+    answer?.tables?.length === 1 && !answer.charts?.length ? singleOrderReadiness(answer.tables[0]) : undefined
+  ).find(data => data?.id === openRequest.id) : undefined;
+  const stepIndex = historySteps.findIndex(step => step === activeStep);
+  const previousStep = historySteps[stepIndex - 1];
+  function visitAnswer(index: number) {
+    setPathOpen(false);
+    const target = panelRef.current?.querySelector<HTMLElement>(`[data-answer-index="${index}"]`);
+    target?.focus({ preventScroll: true });
+    const question = target?.previousElementSibling;
+    (question?.hasAttribute("data-thread-question") ? question : target)?.scrollIntoView({ block: "start", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+  }
+  const answerPath = historySteps.length > 0 ? (
+        <nav aria-label="תחנות בשיחה" className="index-path">
+          <h3 className="font-medium text-muted-foreground">בשיחה הזו</h3>
+          {historySteps.map(({ title, index, note }, i) => (
+            <button type="button" key={index} aria-current={index === activeStep?.index ? "step" : undefined} onClick={() => visitAnswer(index)}>
+              <bdi>{String(i + 1).padStart(2, "0")}</bdi>
+              <span>{title}<small>{i === historySteps.length - 1 ? "תשובה אחרונה · " : ""}{note}</small></span>
+            </button>
+          ))}
+        </nav>
+  ) : null;
   const contextPane = focused ? (
-    <aside aria-label="הקשר השיחה" className="w-[clamp(280px,24vw,350px)] shrink-0 space-y-6 overflow-y-auto border-e bg-background px-5 py-6 text-[15px]">
+    <aside aria-label="הקשר השיחה" className="sheet-index">
       <div>
-        <p className="flex items-center gap-2 font-medium text-muted-foreground"><PanelRight aria-hidden className="h-4 w-4" />המסך הנוכחי</p>
-        <p className="mt-1 text-lg font-semibold">{dock.title}</p>
+        <p className="sheet-label">המסך שממנו התחלנו</p>
+        <p className="mt-1 text-xl font-semibold">{dock.title}</p>
         {typeof rows === "number" ? <p className="mt-1 num"><bdi>{rows.toLocaleString("he-IL")}</bdi> שורות</p> : null}
       </div>
       {order ? (
-        <div className="space-y-2 rounded-xl border bg-card p-4 text-base">
-          <h3 className="flex items-center gap-2 font-semibold"><PressIcon name="toRelease" className="text-primary" />פק״ע <bdi>{order.id}</bdi></h3>
-          {inventory ? <p>{inventory.ready} מתוך {inventory.required} לפי אומדן המלאי</p> : null}
-          {openRequest ? <p className="break-words">{openRequest.item} · בקשה <bdi>{openRequest.doc}</bdi></p> : null}
-          <Link href={"/admin/release?tab=all&q=" + order.id} onClick={dock.close} className="flex min-h-11 items-center font-medium text-primary">חיפוש הפק״ע בבינה ←</Link>
+        <div className="index-job">
+          <h3>פק״ע <bdi>{order.id}</bdi></h3>
+          {earlierInventory ? <>
+            <p>לפי בדיקת החומרים בשיחה</p>
+            <dl>
+              <div><dt>זמינים לפי אומדן</dt><dd>{earlierInventory.ready} מתוך {earlierInventory.required}</dd></div>
+              <div><dt>בבקשת רכש</dt><dd>{earlierInventory.requested}</dd></div>
+              <div><dt>חסרים או ללא אימות</dt><dd>{earlierInventory.unknown}</dd></div>
+            </dl>
+          </> : null}
+          <Link href={"/admin/release?tab=all&q=" + order.id} onClick={dock.close}>חיפוש הפק״ע בבינה ←</Link>
         </div>
       ) : dashboardTopic === "הזמנות בבינה" && typeof liveContext.counts?.lateBinaOrders === "number" ? (
-        <div className="space-y-3 rounded-xl border bg-card p-3">
+        <div className="index-totals">
           <h3 className="font-semibold">איחורים כרגע</h3>
           <Link href="/admin#production" onClick={dock.close} className="flex items-center justify-between gap-2 hover:text-primary">הזמנות בבינה<bdi className="num text-base font-semibold">{liveContext.counts.lateBinaOrders}</bdi></Link>
           <Link href="/admin/jobs?f=late" onClick={dock.close} className="flex items-center justify-between gap-2 hover:text-primary">עבודות ברצפת הייצור<bdi className="num text-base font-semibold">{liveContext.counts.late}</bdi></Link>
@@ -917,21 +975,7 @@ export function AssistantDock({ variant }: { variant: "docked" | "sheet" }) {
           </ul>
         </div>
       ) : null}
-      {state.tab === "chat" && historySteps.length > 0 ? (
-        <nav aria-label="תחנות בשיחה" className="answer-path">
-          <h3 className="font-medium text-muted-foreground">בשיחה הזו</h3>
-          {historySteps.map(({ title, index, icon }, i) => (
-            <button type="button" key={index} onClick={() => {
-              const target = panelRef.current?.querySelector<HTMLElement>(`[data-answer-index="${index}"]`);
-              target?.focus({ preventScroll: true });
-              target?.scrollIntoView({ block: "start", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
-            }}>
-              <span><PressIcon name={icon} /></span>
-              <span><small>{i === historySteps.length - 1 ? "תשובה אחרונה" : "תשובה " + (i + 1)}</small>{title}</span>
-            </button>
-          ))}
-        </nav>
-      ) : null}
+      {answerPath}
       <div className="space-y-2 border-t pt-4">
         {exportAction ? (
           <button type="button" onClick={() => handleChip(exportAction)} disabled={state.busy}
@@ -947,6 +991,7 @@ export function AssistantDock({ variant }: { variant: "docked" | "sheet" }) {
   ) : null;
 
   const readingOnPhone = variant === "sheet" && state.tab === "chat" && state.conversation.messages.length > 0;
+  const showPath = readingOnPhone && historySteps.length > 1;
   const panel = (
     <section
       ref={panelRef}
@@ -958,10 +1003,17 @@ export function AssistantDock({ variant }: { variant: "docked" | "sheet" }) {
       data-assistant-panel={variant}
       data-reading={state.tab === "chat" && state.conversation.messages.length > 0}
       data-expanded={focused}
+      data-has-path={showPath}
+      onPointerDown={event => {
+        if (pathOpen && !(event.target as Element).closest(".index-path,.show-path")) setPathOpen(false);
+      }}
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           event.preventDefault();
-          if (focused) setExpanded(false);
+          if (pathOpen) {
+            setPathOpen(false);
+            pathButton.current?.focus();
+          } else if (focused) setExpanded(false);
           else handleClose();
         }
       }}
@@ -969,7 +1021,7 @@ export function AssistantDock({ variant }: { variant: "docked" | "sheet" }) {
         "flex flex-col bg-card text-foreground outline-none",
         focused ? "fixed inset-0 z-[60] h-dvh" : variant === "docked"
           ? "sticky top-0 h-dvh shrink-0 border-s animate-in fade-in-0 slide-in-from-left-6 duration-200 ease-out motion-reduce:animate-none"
-          : "fixed inset-x-0 bottom-0 z-[60] h-[97dvh] rounded-t-2xl border-t shadow-float animate-in slide-in-from-bottom duration-300 ease-out motion-reduce:animate-none",
+          : "fixed inset-x-0 bottom-0 z-[60] h-dvh animate-in slide-in-from-bottom duration-300 ease-out motion-reduce:animate-none",
       )}
       style={variant === "docked" && !focused ? { width: dock.width } : undefined}
     >
@@ -984,25 +1036,37 @@ export function AssistantDock({ variant }: { variant: "docked" | "sheet" }) {
           onPointerCancel={onResizeEnd}
           className="absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize transition-colors duration-150 hover:bg-primary/20"
         />
-      ) : (
-        <button type="button" onClick={handleClose} aria-label="סגירה" className="mx-auto mt-1 flex h-3 w-16 shrink-0 items-center justify-center rounded-full">
-          <span aria-hidden className="h-1 w-10 rounded-full bg-rule-strong" />
-        </button>
-      )}
+      ) : null}
       <header className={cn("shrink-0 border-b px-4 py-2 lg:py-3", focused && "flex items-center gap-6 px-6")}>
         <div className="flex min-w-0 flex-1 items-center gap-1">
-          <span aria-hidden className="me-1.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary-fill text-primary-fill-foreground"><PressMark className="h-5 w-5" /></span>
+          <span aria-hidden className="sheet-mark"><PressMark className="h-5 w-5" /></span>
           <div className="min-w-0 flex-1">
             <h2 className="text-[17px] font-semibold">{readingOnPhone ? (
               <button className="flex w-full items-center gap-1 text-start" type="button" aria-expanded={tabsOpen}
-                onClick={() => setTabsOpen(open => !open)} aria-label="שאלו · שיחה, היסטוריה, שמורים וזיכרון">
+                onClick={() => { setPathOpen(false); setTabsOpen(open => !open); }} aria-label="שאלו · שיחה, היסטוריה, שמורים וזיכרון">
                 שאלו <ChevronDown aria-hidden className={cn("transition-transform motion-reduce:transition-none", tabsOpen && "rotate-180")} />
               </button>
             ) : "שאלו"}</h2>
             {/* Up to two lines, so the range the answer used ("… · 1.1–10.12.2026") is never cut off. */}
             <p className="line-clamp-2 text-[13px] leading-4 text-muted-foreground" title={headerContext}><HeaderScope text={compactHebrewDates(headerContext)} /></p>
           </div>
-          <button type="button" onClick={dock.newChat} disabled={state.busy || !state.conversation.messages.length} aria-label="שיחה חדשה" title="שיחה חדשה" className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-sunken hover:text-foreground disabled:opacity-40", tokens.focusRing)}>
+          {showPath && previousStep ? (
+            <button type="button" className="previous-result" aria-label={`חזרה לתשובה הקודמת · ${previousStep.title}`}
+              onClick={() => visitAnswer(previousStep.index)}>
+              <ArrowRight aria-hidden size={16} />חזרה
+            </button>
+          ) : null}
+          {showPath ? (
+            <button type="button" className="show-path" ref={pathButton}
+              aria-expanded={pathOpen} aria-label={`תשובות בשיחה · ${historySteps.length} תשובות`}
+              onClick={() => { setTabsOpen(false); setPathOpen(open => !open); }}>
+              תשובות
+              <span><bdi dir="ltr">{stepIndex + 1}/{historySteps.length}</bdi>
+                <ChevronDown size={14} aria-hidden />
+              </span>
+            </button>
+          ) : null}
+          <button type="button" hidden={showPath && !tabsOpen} onClick={dock.newChat} disabled={state.busy || !state.conversation.messages.length} aria-label="שיחה חדשה" title="שיחה חדשה" className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-sunken hover:text-foreground disabled:opacity-40", tokens.focusRing)}>
             <Plus className="h-4 w-4" aria-hidden />
           </button>
           {variant === "docked" ? (
@@ -1021,17 +1085,18 @@ export function AssistantDock({ variant }: { variant: "docked" | "sheet" }) {
               type="button"
               role="tab"
               aria-selected={state.tab === tab.id}
-              onClick={() => { setTabsOpen(false); dock.setTab(tab.id); }}
+              onClick={() => { setTabsOpen(false); if (tab.id !== "chat") setReview(false); dock.setTab(tab.id); }}
               className={cn("relative h-9 rounded-lg text-[14px] transition-colors duration-150", state.tab === tab.id ? "bg-card font-semibold text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground", tokens.focusRing)}
             >
               {tab.label}
             </button>
           ))}
         </div>
+        {showPath && pathOpen ? answerPath : null}
       </header>
       <div className="flex min-h-0 flex-1">
         {contextPane}
-        <div className={cn("flex min-w-0 flex-1 flex-col", focused && "mx-auto max-w-[900px] pb-3 pt-4")}>
+        <div className="sheet-main flex min-w-0 flex-1 flex-col">
           {state.tab === "chat" ? (
             <>
               <AssistantThread

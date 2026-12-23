@@ -194,3 +194,35 @@ describe("floating launcher", () => {
     expect(screen.queryByRole("button", { name: /שאלו את הנתונים/ })).toBeNull();
   });
 });
+
+describe("late order priority", () => {
+  const chart: AiChartArtifact = {
+    ...base, type: "bar_list", title: "הזמנות באיחור לפי שלב", xLabel: "שלב",
+    series: [{ key: "late", label: "באיחור" }], downloadUrl: "/api/admin/ai/tables/orders",
+    points: [{ x: "כריכה", values: [4] }, { x: "חיתוך", values: [8] }, { x: "דפוס", values: [2] }],
+  };
+  const answer = { answer: "", headline: "12 מתוך 14 ההזמנות שבאיחור בחיתוך ובכריכה",
+    notes: ["התחילו בשלב עם הכי הרבה איחורים.", "יש לאמת את תאריך האספקה."], charts: [chart] };
+  const question = "באיזו תחנה כדאי להתחיל?";
+  it("names the unique leading stage, preserving specific evidence and caveats", () => {
+    const { container } = render(<AssistantAnswerView question={question} answer={answer} onAsk={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "בחירת חיתוך לפירוט" }).getAttribute("aria-pressed")).toBe("true");
+    expect(container.querySelector(".sheet-headline")?.textContent).toBe("הכי הרבה איחורים בשלב חיתוך, 8 מתוך 14 הזמנות");
+    expect(container.textContent).toContain(answer.headline);
+    expect(container.textContent).toContain(answer.notes[1]);
+    expect(container.textContent).not.toContain(answer.notes[0]);
+  });
+  it("does not infer a priority on ties, incomplete data, a different topic or a different question", () => {
+    const { container, rerender } = render(<AssistantAnswerView question="מה מצב הייצור?" answer={answer} />);
+    const headline = () => container.querySelector(".sheet-headline")?.textContent;
+    expect(headline()).toBe(answer.headline);
+    for (const change of [
+      { points: chart.points.map((point, i) => ({ ...point, values: [[6, 6, 2][i]] })) },
+      { points: chart.points.slice(0, 2), rows: 2 },
+      { xLabel: "לקוח" }, { note: "נתונים חלקיים" }, { downloadUrl: "/api/sales/ai/tables/orders" },
+    ]) {
+      rerender(<AssistantAnswerView question={question} answer={{ ...answer, charts: [{ ...chart, ...change }] }} />);
+      expect(headline()).toBe(answer.headline);
+    }
+  });
+});

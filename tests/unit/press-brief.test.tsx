@@ -3,16 +3,23 @@ import React, { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { DashboardBrief, type Topic } from "@/app/admin/_components/dashboard/dashboard-brief";
+import { DashboardPage } from "@/app/admin/_components/dashboard/dashboard-page";
 import { BarList } from "@/components/ai/viz/bar-list";
-import { dashboardRange } from "@/lib/dashboard/period";
+import { dashboardRange, israelToday } from "@/lib/dashboard/period";
 import { normalizeDashboard } from "@/lib/dashboard/types";
 import type { AiChartArtifact } from "@/lib/ai/charts/types";
 
-const open = vi.hoisted(() => vi.fn());
-vi.mock("@/components/ai/assistant-dock", () => ({ useAssistantDock: () => ({ open }) }));
-afterEach(() => { cleanup(); open.mockClear(); });
+const source = vi.hoisted(() => vi.fn());
+vi.mock("@/app/admin/_components/home/use-source", () => ({ useSource: source }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/admin", useRouter: () => ({ replace: vi.fn() }), useSearchParams: () => new URLSearchParams(),
+}));
+const [open, ask] = vi.hoisted(() => [vi.fn(), vi.fn()]);
+vi.mock("@/components/ai/assistant-dock", () => ({ useAssistantDock: () => ({ open, ask, available: true }) }));
+afterEach(() => { cleanup(); open.mockClear(); ask.mockClear(); });
 
 const data = normalizeDashboard({
+  revenue: { current: 1024, previous: 768 },
   orders: { open: 60, late: 17, stages: [{ code: "8", label: "דפוס", late: 6 }] },
   attention: { lateJobs: 4 },
 }, dashboardRange("month", "2026-12-23"));
@@ -35,6 +42,51 @@ describe("Operations brief and assistant drill-down", () => {
     fireEvent.click(screen.getByRole("button", { name: /המלצה לתעדוף/ }));
     expect(open).toHaveBeenCalledWith({ prefill: expect.stringContaining("בין הזמנות בבינה לעבודות") });
   });
+  it("keeps floor counts out of the BINA summary and does not invent a denominator", () => {
+    const { rerender } = render(<DashboardBrief selected="production" setSelected={vi.fn()} data={data} />);
+    expect(screen.getByText(/מתוך/).textContent).toContain("מתוך 60 פתוחות");
+    expect(screen.getByText(/מתוך/).textContent).toContain("28%");
+    expect(screen.queryByText(/עבודות באיחור/)).toBeNull();
+    rerender(<DashboardBrief selected="production" setSelected={vi.fn()} data={{...data, orders: {...data.orders, open: 0}}} />);
+    expect(screen.queryByText("28%")).toBeNull();
+    expect(screen.getByText(/מהאיחורים/).textContent).toContain("35%");
+    expect(screen.getByText(/סך הפתוחות לא זמין/)).toBeTruthy();
+  });
+  it("keeps the previous snapshot readable without assistant actions", () => {
+    render(<DashboardBrief selected="production" setSelected={vi.fn()} data={data} stale />);
+    expect(screen.getByRole("heading").textContent).toContain("17 הזמנות באיחור");
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.getByRole("link").getAttribute("href")).toBe("#production");
+  });
+  it("offers no delay query when there are no orders", () => {
+    render(<DashboardBrief selected="production" setSelected={vi.fn()} data={normalizeDashboard({}, data.range)} />);
+    expect(screen.getByText("אין הזמנות פתוחות")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /איחורים לפי שלב/ })).toBeNull();
+  });
+  it("uses the same stage selector in the dashboard and chat and waits for confirmation", () => {
+    const snapshot = {...data, orders: {...data.orders, stages: [
+      ...data.orders.stages, {...data.orders.stages[0], label: "כריכה", late: 4, code: "9"},
+    ]}};
+    render(<DashboardBrief selected="production" setSelected={vi.fn()} data={snapshot} />);
+    fireEvent.click(screen.getByRole("button", { name: "איחורים לפי שלב" }));
+    const binding = screen.getByRole("button", { name: "בחירת כריכה לפירוט" });
+    fireEvent.click(binding);
+    expect(binding.getAttribute("aria-pressed")).toBe("true");
+    expect(ask).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "כריכה · בדיקת 4 הזמנות" }));
+    expect(ask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({prompt: expect.stringContaining("בשלב כריכה")}));
+  });
+  it("cannot accidentally request every stage if refresh removed the selected stage", () => {
+    const { rerender } = render(<DashboardBrief selected="production" setSelected={vi.fn()} data={data} />);
+    fireEvent.click(screen.getByRole("button", { name: "איחורים לפי שלב" }));
+    fireEvent.click(screen.getByRole("button", { name: "בחירת דפוס לפירוט" }));
+    rerender(<DashboardBrief selected="production" setSelected={vi.fn()} data={{...data,orders:{...data.orders, stages: []}}} />);
+    expect(screen.getByRole("button", { name: "נדרשת בחירה" }).hasAttribute("disabled")).toBe(true);
+    expect(ask).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", {name:/כל השלבים/}));
+    fireEvent.click(screen.getByRole("button", {name:"בדיקת 17 הזמנות"}));
+    expect(ask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({prompt: expect.stringContaining("בכל השלבים")}));
+  });
   it("moves RTL keyboard focus and carries the selected comparison into a draft only on request", () => {
     render(<Brief />);
     fireEvent.keyDown(screen.getByRole("radio", { name: "ייצור" }), { key: "ArrowLeft" });
@@ -50,7 +102,7 @@ describe("Operations brief and assistant drill-down", () => {
     fireEvent.click(binding);
     expect(binding.getAttribute("aria-pressed")).toBe("true");
     expect(ask).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: /כריכה · הצגת 4 רשומות/ }));
+    fireEvent.click(screen.getByRole("button", { name: /כריכה · בדיקת 4 רשומות/ }));
     expect(ask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ prompt: expect.stringContaining("כריכה") }));
   });
   it("does not offer category drill-down without an action handler or for time series", () => {
@@ -58,5 +110,34 @@ describe("Operations brief and assistant drill-down", () => {
     expect(screen.queryByRole("button")).toBeNull();
     rerender(<BarList chart={{ ...chart, xType: "time" }} onAsk={vi.fn()} />);
     expect(screen.queryByRole("button")).toBeNull();
+  });
+});
+
+describe("Dashboard load states", () => {
+  it("renders a single retry action on failure instead of repeating the error for every chart", () => {
+    const retry = vi.fn();
+    source.mockReturnValue({ data: null, loading: false, error: true, retry });
+    render(<DashboardPage />);
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "נסה שוב" }));
+    expect(retry).toHaveBeenCalledOnce();
+  });
+  it("hides a cached dashboard after the source denied access", () => {
+    source.mockReturnValue({ data, loading: false, error: true, forbidden: true });
+    render(<DashboardPage />);
+    expect(screen.getByRole("alert").textContent).toContain("אין הרשאה");
+    expect(screen.queryByText(/הזמנות באיחור/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "נסה שוב" })).toBeNull();
+  });
+  it("keeps empty data distinct from loading and failure", () => {
+    source.mockReturnValue({ data: null, loading: true, error: false });
+    const { rerender } = render(<DashboardPage />);
+    expect(screen.getByText("טוען נתונים…")).toBeTruthy();
+    expect(screen.queryByText("אין הזמנות פתוחות")).toBeNull();
+    source.mockReturnValue({ data: normalizeDashboard({}, dashboardRange("month", israelToday())), loading: false, error: false });
+    rerender(<DashboardPage />);
+    expect(screen.getByText("אין משימות דחופות בלוח היום.")).toBeTruthy();
+    expect(screen.getByText("אין הזמנות פתוחות")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "איחורים לפי שלב" })).toBeNull();
   });
 });

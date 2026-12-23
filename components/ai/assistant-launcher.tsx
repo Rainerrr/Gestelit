@@ -57,7 +57,7 @@ export function AssistantLauncher({ open, onOpen, suggestion, onSuggestion, onDi
       {text && hover ? (
         <div role="note" className="flex w-72 max-w-[calc(100vw-2.5rem)] items-start gap-2 rounded-lg border bg-popover p-2.5 text-[13px] shadow-float animate-in fade-in-0 slide-in-from-bottom-1 duration-150 motion-reduce:animate-none">
           <button type="button" onClick={onSuggestion} className={cn("min-w-0 flex-1 rounded text-start leading-5 hover:text-primary", tokens.focusRing)}>
-            <span className="block text-[11px] font-medium text-primary">✦ הצעה למסך הזה</span>
+            <span className="block text-[11px] font-medium text-primary">הצעה למסך הזה</span>
             {text}
           </button>
           {onDismiss ? (
@@ -75,7 +75,7 @@ export function AssistantLauncher({ open, onOpen, suggestion, onSuggestion, onDi
         aria-keyshortcuts="Control+J Meta+J"
         title={`שאלו את הנתונים (${shortcut})`}
         className={cn(
-          "relative inline-flex h-12 items-center gap-2 rounded-2xl bg-foreground pe-4 ps-4 text-[15px] font-medium text-background shadow-float transition-[transform,box-shadow] duration-200 ease-out hover:-translate-y-0.5 active:translate-y-0 motion-reduce:transition-none motion-reduce:hover:translate-y-0 animate-in fade-in-0 zoom-in-95 duration-200",
+          "relative inline-flex h-12 items-center gap-2 rounded-sm bg-foreground pe-4 ps-4 text-[15px] font-medium text-background shadow-float transition-[transform,box-shadow] duration-200 ease-out hover:-translate-y-0.5 active:translate-y-0 motion-reduce:transition-none motion-reduce:hover:translate-y-0 animate-in fade-in-0 zoom-in-95 duration-200",
           tokens.focusRing,
         )}
       >

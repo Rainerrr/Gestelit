@@ -1,3 +1,5 @@
+import { TODAY_CALLS_QUESTION, type TodayCalls } from "@/lib/sales/call-queue";
+import { normalizeSalesClientRef } from "@/lib/data/sales-client-reference";
 import { aiReasoning } from "@/lib/ai/model";
 import { salesAnalyticsQueryTool, salesBusinessQueryTool } from "@/lib/ai/query/plan";
 import { runSalesAnalyticsQuery, runSalesBusinessQuery, type SalesQueryResult } from "@/lib/ai/query/sales-execute";
@@ -148,6 +150,34 @@ export function compactOpenFollowUps(result: { today: string; rows: OpenFollowUp
   };
 }
 
+/**
+ * Bind today's callback shortcuts to the very same read as the model's openFollowUps.
+ * Never extract identities from generated text. Leave partial or ambiguous lists as prose.
+ */
+export function todayCallsForViewer(
+  snapshot: Awaited<ReturnType<typeof fetchOpenSalesFollowUps>>, viewerId: string,
+): TodayCalls | null {
+  if (snapshot.total !== snapshot.rows.length || snapshot.dueToday < 1 || snapshot.dueToday > 5) return null;
+  const rows: TodayCalls["rows"] = [];
+  const seen = new Set<string>();
+  for (const row of snapshot.rows) {
+    if (row.sales_user_id !== viewerId) return null;
+    if (row.follow_up_state !== "today") continue;
+    const name = row.customer_name?.trim();
+    const code = row.customer_code;
+    if (row.next_action_date !== snapshot.today || !name || (code != null && row.local_client_id)) return null;
+    const ref = code == null ? normalizeSalesClientRef("local:" + row.local_client_id)
+      : /^[1-9]\d{0,8}$/.test(String(code)) ? "bina:" + code : null;
+    if (!ref || seen.has(ref)) return null;
+    seen.add(ref);
+    rows.push({
+      ref, name, eventAt: row.event_at, type: row.event_type,
+      suggestedStep: normalizeSalesText(row.ai_next_action, 300) || null,
+    });
+  }
+  return rows.length === snapshot.dueToday ? { date: snapshot.today, rows } : null;
+}
+
 function compactQuotes(rows: SalesQuoteView[], includeOwner: boolean) {
   return rows.slice(0, 30).map((quote) => ({
     customerName: quote.customer_name,
@@ -184,6 +214,7 @@ export async function runSalesChat(input: {
   salesUserId: string;
   salesperson: string;
   canViewTeam: boolean;
+  canShowCalls?: boolean;
   requestedScope?: "personal" | "team";
   dateFrom?: string | null;
   dateTo?: string | null;
@@ -212,11 +243,10 @@ export async function runSalesChat(input: {
   const params = { dateFrom, dateTo, ...appliedFilters };
   const history = normalizeSalesChatHistory(input.history);
   input.signal!.throwIfAborted();
-  const [summary, openFollowUps, staleQuotes] = await withinSalesDeadline(Promise.all([
+  const [summary, followUpSnapshot, staleQuotes] = await withinSalesDeadline(Promise.all([
     scope === "team" ? fetchSalesSummary(params) : fetchSalesUserDashboard(input.salesUserId, params),
     // Follow-ups are listed by follow-up date regardless of the activity date range.
     fetchOpenSalesFollowUps({ salesUserId: scope === "team" ? null : input.salesUserId, limit: 60 })
-      .then((result) => compactOpenFollowUps(result, scope === "team"))
       .catch(() => null),
     (scope === "team"
       ? fetchTeamQuotes().then((result) => result.stale)
@@ -225,6 +255,7 @@ export async function runSalesChat(input: {
       .catch(() => null),
   ]), input.signal!);
 
+  const openFollowUps = followUpSnapshot && compactOpenFollowUps(followUpSnapshot, scope === "team");
   const apiKey = process.env.OPENAI_API_KEY;
   const model = process.env.OPENAI_MODEL;
   if (!apiKey) throw new Error("OPENAI_API_KEY_MISSING");
@@ -477,7 +508,13 @@ export async function runSalesChat(input: {
       tables,
       charts: shownCharts,
     } }));
-  return { ...final, ...(audit.sessionId ? { sessionId: audit.sessionId } : {}) };
+  // Keep account refs out of the model input, persisted audit metadata, team answers and WhatsApp.
+  const todayCalls = input.canShowCalls && scope === "personal" && input.memorySource !== "whatsapp"
+    && message === TODAY_CALLS_QUESTION && context.pathname === "/sales/ai" && !context.selectedEntity
+    && !input.dateFrom && !input.dateTo && !Object.keys(appliedFilters).length
+    && !tables.length && !shownCharts.length && followUpSnapshot
+    ? todayCallsForViewer(followUpSnapshot, input.salesUserId) : null;
+  return { ...final, todayCalls: todayCalls ?? undefined, ...(audit.sessionId ? { sessionId: audit.sessionId } : {}) };
 }
 
 /** Audit writes must never break or delay a sales answer beyond the write itself. */

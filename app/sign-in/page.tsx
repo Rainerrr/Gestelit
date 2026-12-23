@@ -1,10 +1,9 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
-import { useTheme } from "next-themes";
 import { ArrowRight, LockKeyhole, LogIn, Mail } from "lucide-react";
-import { GestelitLogo } from "@/components/brand/gestelit-logo";
+import { PrintEntry } from "@/components/brand/print-entry";
 import { ThemeToggle } from "@/components/theme/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,18 +22,14 @@ export default function SignInPage() {
   const router = useRouter();
   const { refresh } = usePortal();
   const [showPassword, setShowPassword] = useState(false);
-  const { setTheme } = useTheme();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  useEffect(() => {
-    setTheme("light");
-  }, [setTheme]);
-
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (isSubmitting) return;
     setIsSubmitting(true);
     setError(null);
     let response: Response;
@@ -81,40 +76,15 @@ export default function SignInPage() {
   };
 
   return (
-    <main
-      dir="rtl"
-      className="h-dvh overflow-y-auto bg-[linear-gradient(180deg,hsl(var(--background)),hsl(var(--secondary)))] text-right text-foreground"
-    >
-      <div className="mx-auto flex min-h-full w-full max-w-sm flex-col justify-center px-4 py-5 lg:max-w-md lg:px-6">
-        <section className="rounded-2xl border border-border/80 bg-card p-5 shadow-xl shadow-slate-900/10 lg:p-6">
-          <div className="mb-7 flex items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <GestelitLogo size="sm" className="rounded-xl" />
-              <div>
-                <h1 className="text-xl font-semibold leading-tight">
-                  כניסה למערכת
-                </h1>
-                <p className="text-xs text-muted-foreground">
-                  הסביבה שלכם, לפי ההרשאות שלכם
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-1">
-              <ThemeToggle />
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                onClick={() => router.push("/")}
-                aria-label="חזרה"
-                className="shrink-0 rounded-xl text-muted-foreground"
-              >
-                <ArrowRight className="h-5 w-5" />
-              </Button>
-            </div>
-          </div>
-
-          <form onSubmit={submit} className="space-y-4">
+    <main dir="rtl">
+      <PrintEntry tools={
+        <div className="flex items-center gap-2">
+          <ThemeToggle />
+          <Link href="/" aria-label="חזרה" className="grid size-11 place-items-center"><ArrowRight size={22} /></Link>
+        </div>
+      }>
+        <h1 className="mb-8">כניסה למערכת</h1>
+          <form aria-busy={isSubmitting} onSubmit={submit} className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="sales-email">אימייל</Label>
               <div className="relative">
@@ -190,8 +160,7 @@ export default function SignInPage() {
           >
             עובדי ייצור? כניסה באמצעות מספר עובד
           </Link>
-        </section>
-      </div>
+      </PrintEntry>
     </main>
   );
 }

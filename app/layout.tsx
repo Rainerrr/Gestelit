@@ -1,22 +1,11 @@
 import type { Metadata, Viewport } from "next";
-import { IBM_Plex_Mono, Rubik } from "next/font/google";
+import "@fontsource-variable/heebo";
+import "@fontsource-variable/frank-ruhl-libre";
+import "@fontsource/ibm-plex-mono/400.css";
+import "@fontsource/ibm-plex-mono/500.css";
 import "./globals.css";
 import { AppProviders } from "@/components/providers/app-providers";
 import { RootShell } from "@/components/layout/root-shell";
-
-const rubik = Rubik({
-  variable: "--font-rubik",
-  subsets: ["latin", "latin-ext", "hebrew", "cyrillic"],
-  display: "swap",
-  weight: ["400", "500", "600", "700"],
-});
-
-const plexMono = IBM_Plex_Mono({
-  variable: "--font-plex-mono",
-  subsets: ["latin", "latin-ext", "cyrillic"],
-  display: "swap",
-  weight: ["400", "500"],
-});
 
 export const metadata: Metadata = {
   // Never the English "Work Monitor" in the tab: the shell sets "{nav label} · Gestelit" on the client (R12).
@@ -41,9 +30,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="he" dir="rtl" suppressHydrationWarning>
-      <body
-        className={`${rubik.variable} ${plexMono.variable} antialiased`}
-      >
+      <body>
         <AppProviders>
           <RootShell>{children}</RootShell>
         </AppProviders>
