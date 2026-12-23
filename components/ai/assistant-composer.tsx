@@ -121,7 +121,8 @@ export const AssistantComposer = forwardRef<ComposerHandle, {
 
   return (
     <form
-      className="shrink-0 space-y-1.5 bg-card px-3 pb-[max(14px,env(safe-area-inset-bottom))] pt-2"
+      data-draft={Boolean(text.trim())}
+      className="sheet-composer shrink-0 space-y-1.5 bg-card px-3 pb-[max(14px,env(safe-area-inset-bottom))] pt-2"
       onSubmit={(event) => {
         event.preventDefault();
         submit();
@@ -144,6 +145,7 @@ export const AssistantComposer = forwardRef<ComposerHandle, {
           aria-label="הודעה לעוזר"
           data-autofocus
           placeholder="מה תרצו לדעת?"
+          dir="auto"
           className="max-h-32 block min-h-11 w-full resize-none bg-transparent px-1.5 py-1.5 text-[16px] leading-6 placeholder:text-muted-foreground focus:outline-none lg:text-[14px]"
         />
         <div className="flex items-center gap-1">

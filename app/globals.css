@@ -8,31 +8,38 @@
     --font-display: var(--font-rubik);
     --font-plex-mono: "IBM Plex Mono", monospace;
     /* Admin UX spec §1.3: graphite neutrals, one house purple for action, red/amber/green for meaning only. */
-    --background: 240 5% 96.5%;
-    --foreground: 240 11% 11%;
+    --background: 252 26% 97.4%;
+    --foreground: 254 24% 13%;
     --card: 0 0% 100%;
-    --card-foreground: 240 11% 11%;
+    --card-foreground: 254 24% 13%;
     --popover: 0 0% 100%;
-    --popover-foreground: 240 11% 11%;
+    --popover-foreground: 254 24% 13%;
     --primary: 271 53% 37%;
     --primary-foreground: 0 0% 100%;
     --primary-fill: 271 53% 37%;
     --primary-fill-foreground: 0 0% 100%;
     --primary-tint: 273 56% 97%;
-    --secondary: 240 8% 95%;
-    --secondary-foreground: 240 11% 11%;
-    --muted: 240 8% 95%;
-    --muted-foreground: 240 5% 34%;
-    --accent: 240 8% 95%;
-    --accent-foreground: 240 11% 11%;
+    --secondary: 254 21% 95.5%;
+    --secondary-foreground: 254 24% 13%;
+    --muted: 254 21% 95.5%;
+    --muted-foreground: 251 9% 37%;
+    --accent: 254 21% 95.5%;
+    --accent-foreground: 254 24% 13%;
     --destructive: 0 70% 42%;
     --destructive-foreground: 0 0% 100%;
-    --border: 240 7% 89.4%;
-    --input: 240 7% 89.4%;
+    --border: 252 18% 89.8%;
+    --input: 252 18% 89.8%;
     --ring: 271 53% 37%;
-    --radius: 0.5rem;
+    --radius: 0.45rem;
+    --sheet-radius: 12px;
+    --control-radius: 7px;
+    --ink-gradient: linear-gradient(117deg, #281843, #532580 57%, #883fd2);
+    --action-gradient: linear-gradient(115deg, #56218a 8%, #7735b3 75%, #8a45c4);
+    --sheet-shadow: 0 2px 4px hsl(262 35% 22% / .028), 0 10px 30px -16px hsl(262 45% 22% / .095);
+    --action-shadow: inset 0 1px 0 #ffffff28, inset 0 0 0 1px #3b14592b, 0 2px 4px #42156b1c;
+    --ease-sheet: cubic-bezier(.19,.82,.23,1);
 
-    --sunken: 240 8% 95%;
+    --sunken: 254 21% 95.5%;
     --rule-strong: 240 6% 80%;
     --ink-3: 240 4% 44%;
     --late: 0 70% 42%;
@@ -43,7 +50,7 @@
     --ok-tint: 148 42% 94%;
 
     /* Charts: graphite default, purple = the highlighted series. */
-    --chart-1: 240 5% 34%;
+    --chart-1: 251 9% 37%;
     --chart-2: 271 53% 37%;
     --chart-3: 0 70% 42%;
     --chart-4: 28 86% 30%;
@@ -51,12 +58,12 @@
     --shadow-float: 0 8px 24px -8px hsl(240 10% 10% / .18), 0 2px 6px -2px hsl(240 10% 10% / .10);
 
     /* Chart/tooltip theming (kept for existing Recharts callers) */
-    --chart-grid: 240 7% 89.4%;
+    --chart-grid: 252 18% 89.8%;
     --chart-axis: 240 4% 44%;
     --tooltip-bg: 0 0% 100%;
     --tooltip-border: 240 6% 80%;
-    --tooltip-text: 240 11% 11%;
-    --tooltip-text-muted: 240 5% 34%;
+    --tooltip-text: 254 24% 13%;
+    --tooltip-text-muted: 251 9% 37%;
 
     /* Dashboard chart kit (components/kit/chart): validated with the dataviz checks (ordinal aging ramp passes
        monotone L, step gaps and light-end contrast in both modes). Neutrals are "the rest"; purple = this period. */
@@ -66,7 +73,7 @@
     --chart-bar: 240 5% 40%;
     --chart-due-fill: 34 88% 50%;
     --chart-late-fill: 0 70% 48%;
-    --chart-track: 240 8% 95%;
+    --chart-track: 254 21% 95.5%;
     --chart-age-0: 240 5% 74%;
     --chart-age-1: 0 70% 76%;
     --chart-age-2: 0 64% 63%;
@@ -75,7 +82,7 @@
   }
 
   .dark {
-    /* Graphite, not navy. */
+    --action-gradient: linear-gradient(115deg, #6930a7, #8341c5);
     --background: 240 8% 7%;
     --foreground: 240 5% 92%;
     --card: 240 8% 10%;
@@ -392,4 +399,19 @@
   .dash-tiles > :nth-child(n) { grid-column: span 1; }
   .dash-main { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .dash-main > :first-child { grid-column: span 2; }
+}
+
+@layer components {
+  .kit-action {
+    background-image: var(--action-gradient);
+    box-shadow: var(--action-shadow);
+    transition: box-shadow .18s ease, filter .18s ease, transform .18s var(--ease-sheet);
+  }
+  .kit-action:enabled:hover {filter:brightness(1.08)}
+  .kit-sheet {border-radius:var(--sheet-radius); box-shadow:var(--sheet-shadow)}
+  .kit-switch {border:1px solid hsl(var(--border)/.7);border-radius:var(--control-radius)}
+  .kit-switch [aria-checked=true] {box-shadow:0 1px 3px #2c0e4714,0 0 0 1px hsl(var(--border))}
+  @media (prefers-reduced-motion:no-preference){
+    .kit-action:active {transform:scale(.985)}
+  }
 }

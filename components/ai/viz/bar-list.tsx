@@ -31,8 +31,13 @@ export function BarList({ chart, onAsk, disabled }: { chart: AiChartArtifact; on
   const values = chart.points.map((point) => point.values[0] ?? 0);
   const max = Math.max(...values.map(Math.abs), 0) || 1;
   const currency = chart.series[0]?.currency ?? chart.currency;
+  // This fraction describes only the displayed counts in a stage breakdown.
+  // Never infer an order total from an arbitrary grouping or a clipped series.
+  const total = stages && orders && chart.xLabel === "שלב" && !chart.note && chart.rows === chart.points.length
+    ? values.reduce((sum, value) => sum + value, 0) : 0;
+  const share = total > 0 && Number.isSafeInteger(total) && showCount ? Math.round(100 * count / total) : null;
   return (
-    <>
+    <div className={share !== null ? "stage-comparison" : "contents"}>
     {stages ? (
       <StageSelector
         points={chart.points.map(point => ({ label: point.x, count: point.values[0] ?? 0 }))}
@@ -63,6 +68,22 @@ export function BarList({ chart, onAsk, disabled }: { chart: AiChartArtifact; on
         );
       })}
     </ol>}
+    {share !== null ? (
+      <div className="stage-lens">
+        <div className="stage-gauge" aria-hidden>
+          <svg viewBox="0 0 112 112" fill="none">
+            <circle cx="56" cy="56" r="48" stroke="currentColor" opacity=".13" strokeWidth="12" />
+            <circle cx="56" cy="56" r="48" stroke="currentColor" strokeWidth="12" pathLength="100"
+              strokeDasharray={`${share} 100`} transform="rotate(-90 56 56)" />
+          </svg>
+          <bdi dir="ltr">{share}%</bdi>
+        </div>
+        <p aria-live="polite">
+          <strong><bdi>{pointSelected.x}</bdi></strong>
+          <span><bdi>{count?.toLocaleString("he-IL")}</bdi> מתוך <bdi>{total.toLocaleString("he-IL")}</bdi> בתרשים</span>
+        </p>
+      </div>
+    ) : null}
     {interactive && onAsk && pointSelected ? (
       <button
         type="button" disabled={disabled}
@@ -75,6 +96,6 @@ export function BarList({ chart, onAsk, disabled }: { chart: AiChartArtifact; on
         <ArrowLeft aria-hidden className="size-5 shrink-0" />
       </button>
     ) : null}
-    </>
+    </div>
   );
 }

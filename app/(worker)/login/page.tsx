@@ -32,7 +32,7 @@ const getStationParamServerSnapshot = () => null;
 
 export default function LoginPage() {
   const router = useRouter();
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const {
     setWorker,
     reset,
@@ -114,7 +114,7 @@ export default function LoginPage() {
 
   return (
     <main>
-      <PrintEntry worker tools={
+      <PrintEntry worker language={language} tools={
         <Button type="button" variant="ghost" onClick={() => router.push("/")} className="gap-2">
           <ArrowRight size={18} aria-hidden />{t("common.back")}
         </Button>

@@ -3,6 +3,7 @@ import React, { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { DashboardBrief, type Topic } from "@/app/admin/_components/dashboard/dashboard-brief";
+import { FloorExceptions } from "@/app/admin/_components/dashboard/floor-exceptions";
 import { DashboardPage } from "@/app/admin/_components/dashboard/dashboard-page";
 import { BarList } from "@/components/ai/viz/bar-list";
 import { dashboardRange, israelToday } from "@/lib/dashboard/period";
@@ -51,7 +52,7 @@ describe("Operations brief and assistant drill-down", () => {
     expect(screen.getByText(/ועוד 2 לאספקה תוך 7 ימים/)).toBeTruthy();
     fireEvent.click(screen.getByText("המלצה לתעדוף"));
     expect(open).toHaveBeenCalledWith({ prefill: expect.stringContaining("התמקד בשלב כריכה") });
-    fireEvent.click(screen.getByRole("button", { name: "איחורים לפי שלב" }));
+    fireEvent.click(screen.getByRole("button", { name: /בדיקת איחורים · כריכה/ }));
     expect(screen.getByRole("button", { name: "בחירת כריכה לפירוט" }).getAttribute("aria-pressed")).toBe("true");
     expect(ask).not.toHaveBeenCalled();
   });
@@ -159,5 +160,40 @@ describe("Dashboard load states", () => {
     expect(screen.getByText("אין משימות דחופות בלוח היום.")).toBeTruthy();
     expect(screen.getByText("אין הזמנות פתוחות")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "איחורים לפי שלב" })).toBeNull();
+  });
+});
+
+describe("Shop-floor drilldown", () => {
+  const job = (id: string, due_date: string) => ({
+    job: { id, job_number: id, customer_name: "לקוח בדיקה", due_date }, activeSessionCount: 0, jobItems: [],
+  });
+  const payload = { fetchedAt: "2026-12-23T09:05:00Z", jobs: [
+    job("a", "2026-12-22"), job("b", "2026-12-17"), job("c", "2026-12-23"),
+    job("d", "2026-12-21"), job("e", "2026-12-18"), job("f","2026-12-24"),
+  ] };
+  it("links to the three oldest overdue jobs and separates today's deliveries", () => {
+    source.mockReturnValue({ data: payload });
+    const { rerender } = render(<FloorExceptions today="2026-12-23" late summaryCount={4}/>);
+    expect(screen.getAllByRole("link").map(link => link.getAttribute("href"))).toEqual(
+      ["b", "e", "d"].map(id => "/admin/jobs?job=" + id));
+    rerender(<FloorExceptions today="2026-12-23" late={false} summaryCount={1}/>);
+    expect(screen.getByRole("link").getAttribute("href")).toBe("/admin/jobs?job=c");
+  });
+  it("never displays cached customer records on a denied or failed read, and distinguishes empty results", () => {
+    const view = () => <FloorExceptions today="2026-12-23" late summaryCount={4}/>;
+    source.mockReturnValue({ data: payload, forbidden: true });
+    const { rerender } = render(view());
+    expect(screen.getByText(/אין הרשאה לפירוט/)).toBeTruthy();
+    expect(screen.queryByRole("link")).toBeNull();
+    const retry = vi.fn();
+    source.mockReturnValue({ data: payload, error: true, retry });
+    rerender(view());
+    expect(screen.queryByRole("link")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "ניסיון נוסף" }));
+    expect(retry).toHaveBeenCalledOnce();
+    source.mockReturnValue({ data: { ...payload, jobs: [] } });
+    rerender(view());
+    expect(screen.getByText("אין עבודות מתאימות כרגע")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain("הסיכום עודכן בנפרד");
   });
 });

@@ -24,6 +24,7 @@ export function LateStages({ data, initialStage }: { data: AdminDashboard; initi
   const [open, setOpen] = useState(false);
   const [choice, setChoice] = useState("");
   const stages = lateByStage(data.orders);
+  const focus = stages.find(stage => stage.label === initialStage);
   const selected = stages.find(stage => stage.label === choice);
   const missing = Boolean(choice && !selected);
   const total = selected?.count ?? data.orders.late;
@@ -40,7 +41,8 @@ export function LateStages({ data, initialStage }: { data: AdminDashboard; initi
   return (
     <Dialog open={open} onOpenChange={value => { if (value) setChoice(initialStage || stages[0]?.label || ""); setOpen(value); }}>
       <DialogTrigger asChild>
-        <button type="button" className="open-delays">איחורים לפי שלב<ArrowLeft aria-hidden /></button>
+        <button type="button" className="open-delays">
+          {focus ? <span>בדיקת איחורים · <bdi>{focus.label}</bdi></span> : "איחורים לפי שלב"}<ArrowLeft aria-hidden /></button>
       </DialogTrigger>
       <DialogContent dir="rtl" className="sm:max-w-lg delay-sheet" onCloseAutoFocus={event => { if (dock.isOpen) event.preventDefault(); }}>
         <DialogHeader className="max-sm:pr-0 max-sm:pl-10">

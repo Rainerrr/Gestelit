@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { LockKeyhole, CloudOff, LoaderCircle, ChevronLeft } from "lucide-react";
+import { FloorExceptions } from "./floor-exceptions";
 import { DashboardBrief, type Topic } from "./dashboard-brief";
 import { PressIcon, PressMark } from "@/components/kit/press-icons";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -51,8 +52,8 @@ import {
  *   2. revenue, orders or purchasing by month against last year, beside "דורש טיפול היום" (the old היום board, condensed);
  *   3. open orders by production stage · customer debt by age;
  *   4. top customers / suppliers · sales activity by rep.
- * Everything comes from ONE request (GET /api/admin/dashboard/summary → one database call). The period lives in
- * the URL (?period=month|quarter|year|custom&from=&to=).
+ * The summary comes from ONE request (GET /api/admin/dashboard/summary → one database call). The period lives in
+ * the URL (?period=month|quarter|year|custom&from=&to=). Opening a floor exception loads its own cached queue.
  */
 
 const trends = {
@@ -586,6 +587,7 @@ function AttentionCard({ items, loading, data, stale }: { items: AttentionItem[]
   const dock = useAssistantDock();
   const [expanded, setExpanded] = useState(false);
   const [selected, select] = useState<string | null>(null);
+  const focusFloor = !stale && (selected === "lateJobs" || selected === "dueToday") && items.some(item => item.key === selected);
   return (
     <ChartCard
       id="attention"
@@ -599,9 +601,9 @@ function AttentionCard({ items, loading, data, stale }: { items: AttentionItem[]
       empty={!loading && items.length === 0}
       emptyText="אין משימות דחופות בלוח היום."
     >
-      <ul id="urgent-items" className="divide-y divide-border" data-expanded={expanded}>
+      <ul id="urgent-items" data-floor={focusFloor} className="divide-y divide-border" data-expanded={expanded}>
         {items.map((item) => (
-          <li key={item.key} data-task={item.key} data-tone={item.tone}>
+          <li key={item.key} hidden={focusFloor && selected !== item.key} data-task={item.key} data-tone={item.tone}>
             <button type="button" aria-expanded={selected === item.key} aria-controls={"urgent-" + item.key}
               className={cn("flex min-h-14 w-full items-center gap-3 rounded-xl px-2 py-2 text-start hover:bg-sunken", tokens.focusRing)}
               onClick={() => select(selected === item.key ? null : item.key)}>
@@ -611,7 +613,7 @@ function AttentionCard({ items, loading, data, stale }: { items: AttentionItem[]
                 {item.key === "lateJobs" && data ? (
                   <small className="block font-normal text-muted-foreground">
                     {data.attention.openJobs >= item.count ? <>מתוך {int(data.attention.openJobs)} פתוחות</> : "סך הפתוחות לא זמין"}
-                    {data.orders.late > 0 ? " · ייתכן שכבר נספרו בהזמנות בינה" : null}
+                    {data.orders.late > 0 ? " · החפיפה עם בינה לא ידועה" : null}
                   </small>
                 ) : null}
                 {item.detail ? <bdi className="num block text-right text-sm font-normal text-muted-foreground">{item.detail}</bdi> : null}
@@ -620,6 +622,9 @@ function AttentionCard({ items, loading, data, stale }: { items: AttentionItem[]
               <ChevronLeft aria-hidden className={cn("size-4 shrink-0 text-ink-3 motion-safe:transition-transform",selected === item.key ? "rotate-90" : "-rotate-90")} />
             </button>
             <div id={"urgent-" + item.key} className="urgent-options" hidden={selected !== item.key}>
+              {selected === item.key && data && !stale && (item.key === "lateJobs" || item.key === "dueToday") && (
+                <FloorExceptions today={data.today} late={item.key === "lateJobs"} summaryCount={item.count}/>
+              )}
               <Link href={item.href} className={cn("flex min-h-11 flex-1 items-center justify-center gap-1 rounded-lg bg-primary-fill px-2 text-sm font-medium text-primary-fill-foreground",tokens.focusRing)}>
                 לפתיחת הרשימה<ChevronLeft className="size-4" aria-hidden />
               </Link>
@@ -637,7 +642,13 @@ function AttentionCard({ items, loading, data, stale }: { items: AttentionItem[]
           </li>
         ))}
       </ul>
-      {items.length > 4 ? (
+      {focusFloor ? (
+        <button type="button" className="floor-return" onClick={event => {
+          const target = event.currentTarget.closest("section")?.querySelector<HTMLButtonElement>("#urgent-items [aria-expanded=true]");
+          select(null);
+          target?.focus();
+        }}>חזרה לכל הנושאים</button>
+      ) : items.length > 4 ? (
         <button type="button" className="mt-1 flex min-h-11 w-full items-center justify-center gap-2 border-t text-sm font-medium text-primary"
           aria-controls="urgent-items" aria-expanded={expanded} onClick={() => { setExpanded(!expanded); select(null); }}>
           {expanded ? "הצגת פחות נושאים" : `כל הנושאים (${items.length})`}

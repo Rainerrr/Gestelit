@@ -125,3 +125,21 @@ it("offers scoped personal callbacks from a prose answer without pretending it h
   expect(screen.getByText("הסבר התשובה")).toBeDefined();
   expect(screen.getByText("מידע חלקי")).toBeDefined();
 });
+
+it("selects today's scheduled callback before a model suggestion for tomorrow without changing the exported order", () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date("2026-12-23T09:00:00Z"));
+    const mixed = { ...table, columns: [...table.columns, { key: "next_action_date", label: "חזרה" }],
+      previewRows: table.previewRows.map((row,i) => ({ ...row, next_action_date: i ? "2026-12-23" : "2026-12-24" })) };
+    const rows = callListRows(mixed, question)!;
+    render(<CallList rows={rows} content="דפוס" table={mixed} askedForToday suggestions={["שאלה על דפוס"]} onAsk={vi.fn()} />);
+    expect(screen.getByRole("button", { name:"בחירת הכריכה" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByText("שאלה על דפוס")).toBeNull();
+    expect(screen.getByText("1 לחזרה היום")).toBeTruthy();
+    expect(screen.getByText("שיחות נוספות · ללא מועד להיום")).toBeTruthy();
+    expect(rows[0].name).toBe("דפוס");
+    fireEvent.click(screen.getByRole("button", { name:"בחירת דפוס" }));
+    expect(screen.getByText("מועד חזרה · מחר")).toBeTruthy();
+  } finally { vi.useRealTimers(); }
+});

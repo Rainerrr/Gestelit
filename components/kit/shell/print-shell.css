@@ -1,30 +1,41 @@
 .print-signature {display:inline-flex;align-items:center;gap:10px;line-height:1;color:hsl(var(--foreground))}
 .print-signature b {font-size:23px;font-weight:690;letter-spacing:-.045em}
 .print-signature [data-brand-logo]{border:0;border-radius:24%;box-shadow:0 1px 3px #2e164121}
-[data-print-nav] {background:hsl(var(--card))}
-[data-print-nav]>div:first-child {height:74px;margin-bottom:16px;border-bottom-color:transparent}
-[data-print-nav] nav {scrollbar-width:thin}
-[data-print-nav] nav :is(a,button) {min-height:44px;border-radius:11px;font-size:15px;gap:12px}
-[data-print-nav] nav button+ul a {font-size:14px;min-height:38px}
-[data-print-nav] nav>div>div:first-of-type {border-top:1px solid hsl(var(--border));padding-top:14px;margin-top:14px}
-[data-print-nav] nav [aria-expanded] {font-weight:470}
-[data-print-nav] nav :is([aria-current=page],[aria-expanded=true]) {color:hsl(var(--primary));font-weight:590}
-[data-print-nav] nav [aria-current=page] {background:hsl(var(--primary-tint));box-shadow:none}
-[data-print-nav] nav [aria-current=page]>span.absolute {border-radius:6px}
-[data-print-nav] nav [aria-current=page]>svg {color:hsl(var(--primary))}
-[data-print-nav]>div:last-child {padding-block:15px}
-[data-print-nav] [aria-label="תפריט חשבון"]>span[aria-hidden]:not(.absolute),.print-phone [aria-label="תפריט חשבון"]>span {
- background:hsl(var(--primary)/.12);color:hsl(var(--primary));font-weight:600;font-size:14px;border-radius:50%
+[data-print-nav] {
+ --foreground:262 45% 96%; --muted-foreground:264 26% 78%; --border:258 25% 27%; --rule-strong:261 20% 31%;
+ --sunken:264 30% 24%; --primary:268 100% 80%; --primary-tint:267 42% 30%; --ink-3:264 28% 76%;
+ --late:0 100% 80%; --due:35 96% 75%; --ring:268 100% 80%;
+ background:radial-gradient(ellipse 200% 42% at 110% 80%,#52208b66,transparent 72%),linear-gradient(158deg,#27163f 0%,#1b142c 43%,#241336);
+ color:#fff;isolation:isolate; border:0;
 }
-.print-toolbar {padding-inline:clamp(16px,2vw,32px);gap:16px;height:66px}
-.print-toolbar input[role=combobox] {border-radius:12px;background:hsl(var(--background));min-height:40px}
+[data-print-nav]>div:first-child {height:69px;margin-bottom:16px;border-color:#ffffff16}
+[data-print-nav] .print-signature [data-brand-logo] {box-shadow:0 0 0 1px #c88aff69,0 3px 12px #12062969;border-radius:10px}
+[data-print-nav] .print-signature b {font-size:22px;font-weight:600;letter-spacing:-.04em}
+[data-print-nav] nav {scrollbar-width:thin;scrollbar-color:#b396d63b transparent}
+[data-print-nav] nav :is(a,button) {min-height:43px;border-radius:7px;font-size:15px;gap:12px;color:#e4dced;font-weight:430}
+[data-print-nav] nav :is(a,button) svg:first-child {color:#c4b0dc}
+[data-print-nav] nav :is(a,button):hover {background:#ffffff13;color:white}
+[data-print-nav] nav button+ul a {font-size:14px;min-height:36px}
+[data-print-nav] nav>div>div:first-of-type {border-top:1px solid #ffffff1c;padding-top:14px;margin-top:14px}
+[data-print-nav] nav [aria-expanded=true] {color:#fff;font-weight:580}
+[data-print-nav] nav [aria-current=page] {background:linear-gradient(100deg,#6430a266,#8545cdad); color:white;box-shadow:0 0 0 1px #d0a1ff24 inset;font-weight:590}
+[data-print-nav] nav [aria-current=page]>span.absolute:first-child {border-radius:6px;background:#deafff}
+[data-print-nav] nav [aria-current=page]>svg:first-of-type {color:white}
+[data-print-nav]>div:last-child {padding-block:12px;background:#1d122fc4}
+[data-print-nav] .sheet-ribbon {position:absolute;bottom:42px;left:0;width:100%;height:min(30vh,256px);z-index:-1;pointer-events:none;opacity:.77;mask-image:linear-gradient(to top,transparent,black 40%,black 86%,transparent)}
+[data-print-nav]:has(nav [aria-expanded=true]) .sheet-ribbon {opacity:.1}
+@media(max-height:720px){[data-print-nav] .sheet-ribbon {display:none}}
+[data-print-nav] [aria-label="דיווח מהיר"] {background:linear-gradient(135deg,#994de6,#7433bb);color:white;border:1px solid #bb80ef88}
+[data-print-nav] [aria-label="תפריט חשבון"]>span[aria-hidden]:not(.absolute),.print-phone [aria-label="תפריט חשבון"]>span {background:hsl(var(--primary)/.15);color:hsl(var(--primary));font-weight:580;font-size:14px;border-radius:50%}
+.print-toolbar {padding-inline:clamp(16px,2vw,32px);gap:16px;height:62px}
+.print-toolbar input[role=combobox] {border-radius:7px;background:hsl(var(--background));min-height:38px}
 .print-toolbar kbd {border-radius:5px;background:hsl(var(--card));font-size:11px}
-.print-toolbar .print-ask {background:hsl(var(--primary-fill));color:hsl(var(--primary-fill-foreground));font-size:15px;min-width:95px;border-radius:11px;box-shadow:0 2px 4px #43166a1a;font-weight:530;gap:8px}
+.print-toolbar .print-ask {background:var(--action-gradient);color:white;font-size:15px;min-width:91px;border-radius:var(--control-radius);box-shadow:var(--action-shadow);font-weight:530;gap:8px}
 .print-toolbar .print-ask:hover,.print-toolbar .print-ask[aria-pressed=true]{background:hsl(var(--primary-fill)/.9);color:white}
 .print-toolbar [data-sync-tone]{font-size:13px;gap:9px;direction:ltr;unicode-bidi:isolate}
 .print-toolbar [data-sync-tone]::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor}
 .print-toolbar [data-sync-tone=neutral]::before{background:hsl(var(--ok));box-shadow:0 0 0 4px hsl(var(--ok)/.08)}
-.print-phone {height:62px;padding-inline:16px 8px;gap:1px}
+.print-phone {height:59px;background:hsl(var(--card));box-shadow:inset 0 2px 0 hsl(var(--primary));padding-inline:16px 8px;gap:1px}
 .print-phone .print-signature {margin-inline-end:9px}
 .print-phone p[aria-hidden]{font-size:17px;line-height:1.2;letter-spacing:-.02em}
 [data-print-tabs] {box-shadow:0 -4px 20px #28124608}
@@ -50,3 +61,19 @@
   .sales-title-short {display:inline}
 }
 .print-phone [data-brand-logo],.print-signature [data-brand-logo]{flex-shrink:0}
+[data-print-tabs] [data-tab=ask] button svg {
+ width:32px;height:30px;padding:4px 6px;border-radius:10px;
+ background:var(--action-gradient);color:#fff;box-shadow:var(--action-shadow)
+}
+[data-print-tabs] [data-tab=ask] button {color:hsl(var(--primary));gap:1px}
+[data-print-tabs] [data-tab=ask] button svg * {color:inherit}
+/* A compact continuation of the desktop navigation. Overlays are portalled outside the header. */
+.print-phone {
+ background:radial-gradient(ellipse 80% 130% at 78% -50%,#8744c56b,transparent),linear-gradient(119deg,#21142f,#32204b 62%,#3f215e);
+ color:#fff;box-shadow:0 2px 8px #26153716;border-color:transparent;
+}
+.print-phone>.print-signature [data-brand-logo],.print-phone .print-signature [data-brand-logo] {box-shadow:0 0 0 1px #ffffff45;border-radius:9px}
+.print-phone>div.flex-1 span.text-primary{color:#e0c8ff}
+.print-phone [aria-label="תפריט חשבון"]>span{background:#f4eaff;color:#552686}
+.print-phone>button:not([aria-label="תפריט חשבון"]),.print-phone>a {color:white}
+.print-phone>button:hover {background:#ffffff1c}

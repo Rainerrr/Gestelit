@@ -6,10 +6,10 @@ import type { Tone } from "@/lib/sales/labels";
  */
 export const tokens = {
   page: "mx-auto w-full max-w-[1120px] px-4 py-4 md:px-6 md:py-5 space-y-6",
-  surface: "rounded-lg border bg-card",
+  surface: "kit-sheet border bg-card",
   rowDivider: "divide-y divide-border",
-  h1: "text-[20px] leading-[26px] md:text-[22px] md:leading-7 font-semibold",
-  sectionTitle: "text-[15px] font-semibold",
+  h1: "text-[22px] leading-7 md:text-[27px] md:leading-8 font-semibold tracking-tight",
+  sectionTitle: "text-base font-semibold",
   meta: "text-[13px] text-muted-foreground",
   kpiValue: "text-[20px] font-semibold num",
   kpiLabel: "text-[12px] text-muted-foreground",
@@ -18,7 +18,7 @@ export const tokens = {
   /** Room for the fixed phone bottom tabs (64px + safe area + margin). */
   phoneClearance: "pb-[calc(88px+env(safe-area-inset-bottom))] lg:pb-5",
   /** Chips: h-9 desktop, h-10 phone. */
-  chip: "inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-[14px] lg:h-9 lg:text-[13px]",
+  chip: "inline-flex h-10 shrink-0 items-center gap-1.5 rounded-md border px-3.5 text-[14px] lg:h-9 lg:text-[13px]",
   chipSelected: "border-primary bg-primary/10 text-primary font-medium",
   chipIdle: "border-border bg-background text-foreground hover:bg-accent",
   focusRing: "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
@@ -63,10 +63,10 @@ export const kit = {
   pageFluid: "w-full px-4 py-3 lg:px-5 lg:py-4 space-y-6",
   /** Form and reading pages. */
   pageReading: "mx-auto w-full max-w-[1120px] px-4 py-3 lg:px-5 lg:py-4 space-y-6",
-  surface: "rounded-lg border bg-card",
+  surface: "kit-sheet border bg-card",
   h1: "text-[20px] leading-[26px] lg:text-[22px] lg:leading-7 font-semibold",
   context: "text-[13px] leading-[18px] text-muted-foreground",
-  sectionTitle: "text-[15px] leading-[22px] font-semibold",
+  sectionTitle: "text-base leading-[22px] font-semibold",
   th: "h-9 px-3 text-[12px] font-semibold text-muted-foreground",
   td: "px-3 text-[13px]",
   figureValue: "text-[18px] xl:text-[20px] leading-[26px] font-semibold num",

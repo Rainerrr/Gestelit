@@ -26,7 +26,7 @@ export function SegmentedSwitch<V extends string>({ options, value, onChange, ar
     }
   };
   return (
-    <div role="radiogroup" aria-label={ariaLabel} className={cn("inline-flex shrink-0 items-center gap-0.5 rounded-md bg-sunken p-0.5", className)}>
+    <div role="radiogroup" aria-label={ariaLabel} className={cn("kit-switch inline-flex shrink-0 items-center gap-0.5 rounded-md bg-sunken p-0.5", className)}>
       {options.map((option, index) => {
         const selected = option.value === value;
         return (

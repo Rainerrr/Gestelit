@@ -11,6 +11,7 @@ import { rangeText } from "@/lib/dashboard/period";
 import { LateStages, lateByStage } from "./late-stages";
 import { useId, useState } from "react";
 import { links } from "./dashboard-model";
+import { StageWheel } from "./stage-wheel";
 import "./dashboard-brief.css";
 
 export type Topic = "production" | "revenue" | "debt";
@@ -23,62 +24,60 @@ const topics = [
 function Production({ orders, stage, onPick }: Pick<AdminDashboard, "orders"> & { stage: string; onPick?: (label:string) => void }) {
   const [expanded, setExpanded] = useState(false);
   const plotId = useId();
-  const stages = lateByStage(orders);
-  const lead = stages.find(item => item.label === stage) ?? stages[0];
-  const due = lead ? orders.stages.filter(row => row.label === lead.label).reduce((sum, row) => sum + row.dueWeek, 0) : 0;
+  const stages = lateByStage(orders).map(item => {
+    const records = orders.stages.filter(row => row.label === item.label);
+    return { ...item, due: records.reduce((s,row) => s + row.dueWeek, 0), open: records.reduce((s,row) => s + row.open, 0) };
+  });
   const ranked = stages.length > 0 && stages[0].count <= orders.late;
+  const lead = ranked ? stages.find(item => item.label === stage) ?? stages[0] : undefined;
   const share = orders.open >= orders.late && orders.open > 0 ? 100 * orders.late / orders.open : null;
   const late = orders.late > 0;
-  const stageShare = lead && lead.count <= orders.late ? 100 * lead.count / orders.late : null;
+  const sum = stages.reduce((s,item) => s + item.count, 0);
   return (
-    <div className="production-reading" data-expanded={expanded}>
-      <div className="press-tally">
-        <div className="press-scope">הזמנות ב־<bdi>BINA</bdi></div>
-        <h2>
-          <bdi data-late={late} className={int(orders.late).length > 3 ? "long-tally" : ""}>{int(orders.late)}</bdi>{" "}
-          {orders.late === 1 ? "הזמנה באיחור" : "הזמנות באיחור"}
-        </h2>
+    <div className="production-reading" data-expanded={expanded} data-ranked={ranked}>
+      <div className="wheel-block">
+        <div className="wheel-frame">
+          <StageWheel share={share} />
+          <h2>
+            <span className="wheel-source" dir="ltr">BINA</span>
+            <bdi className={int(orders.late).length > 3 ? "long-tally" : ""}>{int(orders.late)}</bdi>{" "}
+            {orders.late === 1 ? "הזמנה באיחור" : "הזמנות באיחור"}
+          </h2>
+        </div>
         <p>{share !== null ? <>מתוך <bdi>{int(orders.open)}</bdi> פתוחות · <bdi>{pct(share)}</bdi></> : late ? "סך הפתוחות לא זמין" : "אין הזמנות פתוחות"}</p>
       </div>
-      {ranked && (
+      {lead && <>
         <button type="button" className="station-toggle" aria-expanded={expanded}
           aria-controls={plotId} onClick={() => setExpanded(!expanded)}>
-          <span aria-hidden className="station-mini">
-            {stages.slice(0, 7).map(item => <i key={item.label} data-current={item === lead}
-              style={{height: (item.count / stages[0].count * 100) + "%"}} />)}
-          </span>
           {expanded ? "סגירת הגרף" : "גרף שלבים"}<ChevronDown size={15} aria-hidden />
         </button>
-      )}
-      {ranked && (
         <div id={plotId} className="station-plot" role="group" aria-label="איחורים לפי שלב בייצור">
-          {stages.map(({ label, count }, i) => {
+          <div className="stage-key"><span>שלב</span><span>באיחור</span><span>פתוחות</span><span>ב־7 ימים</span></div>
+          {stages.map(({label,count,due,open}, index) => {
             const body = <>
-              <span className="station-column">
-                <bdi>{int(count)}</bdi>
-                <i style={{height: (count / stages[0].count * 76) + "%", animationDelay: Math.min(i * 36, 225) + "ms"}} />
-              </span>
-              <span className="station-caption">{label}</span>
+              <span>{label}</span>
+              <strong><span aria-hidden="true"><i style={{width: count / stages[0].count * 100 + "%"}} /></span><bdi>{int(count)}</bdi></strong>
+              <bdi>{open >= count ? int(open) : "—"}</bdi><bdi>{int(due)}</bdi>
             </>;
-            return onPick ? (
-              <button type="button" key={label} onClick={() => onPick(label)}
-                aria-label={label + " · " + int(count) + " באיחור"} aria-pressed={lead === stages[i]} title={label}>{body}</button>
-            ) : <div key={label}>{body}</div>;
+            return onPick ? <button type="button" key={label} onClick={() => onPick(label)}
+              aria-label={label + " · " + int(count) + " באיחור"} aria-pressed={lead.label === label}
+              aria-describedby={plotId + "-values-" + index}>
+                {body}
+                <span className="sr-only" id={plotId + "-values-" + index}>
+                  {open >= count ? int(open) + " פתוחות, " : ""}{int(due)} לאספקה בשבוע הקרוב
+                </span>
+              </button>
+              : <div key={label}>{body}</div>;
           })}
         </div>
-      )}
+      </>}
       <div className="press-gauge" role="status">
-        <strong>{late ? lead && lead.count <= orders.late
-          ? <>{int(lead.count)} בשלב <bdi>{lead.label}</bdi></>
-          : "אין פירוט לפי שלב"
-          : orders.dueWeek ? <>{int(orders.dueWeek)} לאספקה תוך 7 ימים</> : "אין אספקות מתוכננות ב־7 הימים הקרובים"}</strong>
-        {stageShare !== null ? (
-          <>
-            <span className="share-divider" aria-hidden>·</span>
-            <span><bdi>{pct(stageShare)}</bdi> מהאיחורים</span>
-            {due > 0 && <span className="stage-due"><CalendarClock size={15} aria-hidden/>ועוד {int(due)} לאספקה תוך 7 ימים</span>}
-          </>
-        ) : null}
+        {lead ? <>
+          <strong><bdi>{lead.label}</bdi> · {int(lead.count)} באיחור</strong>
+          <span><bdi>{pct(100 * lead.count / orders.late)}</bdi> מהאיחורים</span>
+          {lead.due > 0 && <span className="stage-due"><CalendarClock size={14} aria-hidden/>ועוד {int(lead.due)} לאספקה תוך 7 ימים</span>}
+          {sum !== orders.late && <small>פירוט השלבים אינו תואם לסך האיחורים.</small>}
+        </> : <strong>{late ? "אין פירוט לפי שלב" : orders.dueWeek ? <>{int(orders.dueWeek)} לאספקה תוך 7 ימים</> : "אין אספקות מתוכננות ב־7 הימים הקרובים"}</strong>}
       </div>
     </div>
   );
@@ -164,7 +163,10 @@ export function DashboardBrief({ data, selected, setSelected, stale = false, act
   );
   return (
     <section className="press-brief" aria-label="תובנות מהנתונים" data-topic={selected}>
-      <SegmentedSwitch ariaLabel="נושא לבדיקה" options={[...topics]} value={selected} onChange={setSelected} />
+      <div className="brief-heading">
+        <SegmentedSwitch ariaLabel="נושא לבדיקה" options={[...topics]} value={selected} onChange={setSelected} />
+        <span>בינה</span>
+      </div>
       <div className="press-reading">
         {selected === "production" ? <Production orders={data.orders} stage={stage} onPick={canAsk ? setStage : undefined} /> : <Finance key={selected} data={data} revenueView={selected === "revenue"} />}
       </div>

@@ -15,7 +15,7 @@ export function StageSelector({ points, value, onChange }: {
         <li key={label}>
           <button type="button" aria-label={`בחירת ${label} לפירוט`} aria-pressed={label === value} onClick={() => onChange(label)}>
             <bdi>{label}</bdi>
-            <span aria-hidden>
+            <span aria-hidden className="stage-axis">
               <i style={{ width: `${100 * count / max}%`, animationDelay: Math.min(index * 32, 220) + "ms" }} />
             </span>
             <strong className="num">{count.toLocaleString("he-IL")}</strong>

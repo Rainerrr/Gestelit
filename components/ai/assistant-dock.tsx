@@ -3,7 +3,8 @@
 import { singleOrderReadiness } from "./material-check";
 import { singleOpenRequest } from "./purchase-check";
 import { AssistantReview } from "./assistant-review";
-import { PressMark } from "@/components/kit/press-icons";
+import { AssistantSignal, SheetContours } from "./assistant-signal";
+import { GestelitLogo } from "@/components/brand/gestelit-logo";
 import "./assistant-sheet.css";
 
 import {
@@ -20,7 +21,7 @@ import {
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { ArrowRight, ChartColumn, ChevronDown, ClipboardList, FileDown, Layers3, Maximize2, MessageSquare, Minimize2, Plus, ShoppingCart, Table2, X } from "lucide-react";
+import { Bookmark, History, Brain, ArrowRight, ChartColumn, ChevronDown, ClipboardList, FileDown, Layers3, Maximize2, MessageSquare, Minimize2, Plus, ShoppingCart, Table2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { usePortal } from "@/contexts/PortalContext";
 import { activeNavKey, titleForPath } from "@/lib/nav/app-nav";
@@ -553,11 +554,11 @@ export function AssistantDockProvider({ children, enabled = true }: { children: 
 
 /* ---------- The panel ---------- */
 
-const TABS: { id: DockTab; label: string }[] = [
-  { id: "chat", label: "שיחה" },
-  { id: "history", label: "היסטוריה" },
-  { id: "saved", label: "שמורים" },
-  { id: "memory", label: "זיכרון" },
+const TABS: { id: DockTab; label: string; icon: typeof Bookmark }[] = [
+  { id: "chat", icon: MessageSquare, label: "שיחה" },
+  { id: "history", icon: History, label: "היסטוריה" },
+  { id: "saved", icon: Bookmark, label: "שמורים" },
+  { id: "memory", icon: Brain, label: "זיכרון" },
 ];
 
 /** The dock header line with each date range ("4.12–10.12.2026") in its own LTR isolate, so it never reads backwards. */
@@ -931,7 +932,9 @@ export function AssistantDock({ variant }: { variant: "docked" | "sheet" }) {
   ) : null;
   const contextPane = focused ? (
     <aside aria-label="הקשר השיחה" className="sheet-index">
-      <div>
+      <div className="sheet-origin">
+        <SheetContours />
+        <GestelitLogo size="sm" />
         <p className="sheet-label">המסך שממנו התחלנו</p>
         <p className="mt-1 text-xl font-semibold">{dock.title}</p>
         {typeof rows === "number" ? <p className="mt-1 num"><bdi>{rows.toLocaleString("he-IL")}</bdi> שורות</p> : null}
@@ -1003,6 +1006,7 @@ export function AssistantDock({ variant }: { variant: "docked" | "sheet" }) {
       aria-label="שאלו את הנתונים"
       dir="rtl"
       data-assistant-panel={variant}
+      data-working={state.busy}
       data-reading={state.tab === "chat" && state.conversation.messages.length > 0}
       data-expanded={focused}
       data-has-path={showPath}
@@ -1041,7 +1045,7 @@ export function AssistantDock({ variant }: { variant: "docked" | "sheet" }) {
       ) : null}
       <header className={cn("shrink-0 border-b px-4 py-2 lg:py-3", focused && "flex items-center gap-6 px-6")}>
         <div className="flex min-w-0 flex-1 items-center gap-1">
-          <span aria-hidden className="sheet-mark"><PressMark className="h-5 w-5" /></span>
+          <span aria-hidden className="sheet-mark"><AssistantSignal /></span>
           <div className="min-w-0 flex-1">
             <h2 className="text-[17px] font-semibold">{readingOnPhone ? (
               <button className="flex w-full items-center gap-1 text-start" type="button" aria-expanded={tabsOpen}
@@ -1090,7 +1094,7 @@ export function AssistantDock({ variant }: { variant: "docked" | "sheet" }) {
               onClick={() => { setTabsOpen(false); if (tab.id !== "chat") setReview(false); dock.setTab(tab.id); }}
               className={cn("relative h-9 rounded-lg text-[14px] transition-colors duration-150", state.tab === tab.id ? "bg-card font-semibold text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground", tokens.focusRing)}
             >
-              {tab.label}
+              <tab.icon size={16} aria-hidden />{tab.label}
             </button>
           ))}
         </div>
@@ -1112,7 +1116,7 @@ export function AssistantDock({ variant }: { variant: "docked" | "sheet" }) {
                 onAsk={(input) => dock.ask(input)}
                 onStop={dock.stop}
                 empty={review && dashboardTopic ? (
-                  <AssistantReview topic={dashboardTopic} counts={liveContext.counts ?? {}} onAdd={text => composer.current?.append(text)} />
+                  <AssistantReview stage={liveFilters["שלב ייצור"]} topic={dashboardTopic} counts={liveContext.counts ?? {}} onAdd={text => composer.current?.append(text)} />
                 ) : empty}
                 pending={live}
                 className="px-4 py-3 lg:px-5 lg:py-5"

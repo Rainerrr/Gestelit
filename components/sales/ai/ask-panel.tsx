@@ -265,6 +265,8 @@ export function AskPanel({ variant, q, scope, client, title, closeButton, onQues
     return () => clearTimeout(timer);
   }, [busy, state.pendingAt]);
   const deferProgress = busy && progressFor !== state.pendingAt;
+  // While the suggestion index is still visible, keep the composer in its original position.
+  const showIndex = empty || (isFirst && deferProgress);
   useEffect(() => {
     // The first response fits adjacent to the page title. Long histories need the latest question in view.
     if (lastTurn?.id && isFirst && variant === "page") {
@@ -284,7 +286,7 @@ export function AskPanel({ variant, q, scope, client, title, closeButton, onQues
   ) : null;
 
   const contextName = client ? pageCustomer.data?.name ?? null : null;
-  const body = state.userId !== userId ? null : empty || (isFirst && deferProgress) ? (
+  const body = state.userId !== userId ? null : showIndex ? (
     <div className="contents" inert={deferProgress} aria-busy={busy}><SalesIndex firstName={firstName} client={client ? contextName ?? "הלקוח שנבחר" : null}
       team={effectiveScope === "team"} suggestions={suggestions} onAsk={ask} help={firstOpen} /></div>
   ) : (
@@ -321,7 +323,7 @@ export function AskPanel({ variant, q, scope, client, title, closeButton, onQues
 
   const composer = (
     <form
-      data-reply={!empty || undefined}
+      data-reply={!showIndex || undefined}
       onSubmit={handleSubmit}
       className="directory-composer"
     >
@@ -376,7 +378,7 @@ export function AskPanel({ variant, q, scope, client, title, closeButton, onQues
   }
 
   return (
-    <div className="sales-directory directory-workspace" data-empty={empty}>
+    <div className="sales-directory directory-workspace" data-empty={showIndex}>
       {scopeSwitch ? <div className="flex items-center">{scopeSwitch}</div> : null}
       {body}
       {composer}

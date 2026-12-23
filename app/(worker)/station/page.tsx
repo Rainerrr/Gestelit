@@ -28,6 +28,8 @@ import { persistSessionState, clearPersistedSessionState } from "@/lib/utils/ses
 import type { SessionAbandonReason } from "@/lib/types";
 import type { StationWithOccupancy } from "@/lib/data/stations";
 import { BackButton } from "@/components/navigation/back-button";
+import { PressIllustration } from "@/components/brand/print-entry";
+import "./station.css";
 import { StationGroup } from "./station-group";
 import type { StationTileData } from "@/components/worker/station-selection/station-tile";
 import { cn } from "@/lib/utils";
@@ -164,11 +166,12 @@ export default function StationPage() {
   const activeGraceExpiresAt = pendingRecovery?.graceExpiresAt ?? backNavGraceExpiresAt;
 
   // ===== Computed =====
+  const [onlyFree, setOnlyFree] = useState(false);
   // Filter stations by search query
   const filteredStations = useMemo(() => {
     if (!searchQuery.trim()) return stations;
 
-    return filterHebrew(stations, searchQuery, (s) => [s.name, s.code]);
+    return filterHebrew(stations, searchQuery, (s) => [s.name, s.code, s.station_type]);
   }, [stations, searchQuery]);
 
   const stationGroups = useMemo(
@@ -178,7 +181,9 @@ export default function StationPage() {
 
   const hasAnyStations = stations.length > 0;
   const hasAnyJobItems = Object.values(jobItemCounts).some((c) => c > 0);
-  const hasSearchResults = stationGroups.size > 0;
+  const matching = Array.from(stationGroups.values()).flat();
+  const freeCount = matching.filter(s => !s.occupancy.isOccupied).length;
+  const hasSearchResults = onlyFree ? freeCount > 0 : matching.length > 0;
 
   // ===== Session Claim Listener =====
   const handleSessionClaimed = useCallback(() => {
@@ -442,144 +447,154 @@ export default function StationPage() {
           <BackButton href="/login" />
         </div>
       </header>
-      <div className="flex flex-col gap-4 border-t border-border pt-4 sm:flex-row sm:items-center sm:justify-between sm:pt-6">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-          <h1 className="text-2xl font-semibold sm:text-3xl">{t("station.title")}</h1>
-          <bdi className="text-base font-medium text-primary [overflow-wrap:anywhere]">{worker.full_name}</bdi>
-          {job && <Badge variant="secondary">{t("common.job")}: {job.job_number}</Badge>}
-          <p className="w-full text-sm text-muted-foreground sm:text-base">{t("station.subtitle")}</p>
+      <div className="factory-board" lang={language} dir={language === "he" ? "rtl" : "ltr"}>
+        <div className="factory-banner">
+          <span><bdi>{worker.full_name}</bdi>{job && <Badge variant="secondary">{t("common.job")} <bdi>{job.job_number}</bdi></Badge>}</span>
+          <h1>{t("station.title")}</h1>
+          <p>{t("station.subtitle")}</p>
+          <PressIllustration />
         </div>
         {!isLoading && !loadError && hasAnyStations && hasAnyJobItems && (
-          <div className="relative sm:w-2/5 sm:shrink-0">
-            <Search className="absolute right-3 top-1/2 -translate-y-1/2 h-5 w-5 text-muted-foreground pointer-events-none" />
-            <Input
-              type="text"
-              disabled={isRecoveryBlocking || isNavigating}
-              aria-label={t("station.searchPlaceholder")}
-              placeholder={t("station.searchPlaceholder")}
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="h-12 rounded-lg border-rule-strong px-11 text-base md:h-12 lg:text-base"
-            />
-            {searchQuery && (
+          <div className="factory-filter">
+            <div className="relative">
+              <Search className="absolute start-3 top-1/2 -translate-y-1/2 h-5 w-5 text-muted-foreground pointer-events-none" />
+              <Input
+                type="text"
+                disabled={isRecoveryBlocking || isNavigating}
+                aria-label={t("station.searchPlaceholder")}
+                placeholder={language === "he" ? "חיפוש" : "Поиск"}
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="h-12 rounded-lg border-rule-strong px-11 text-base md:h-12 lg:text-base"
+              />
+              {searchQuery && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label={language === "he" ? "ניקוי החיפוש" : "Очистить поиск"}
+                  onClick={() => setSearchQuery("")}
+                  className="absolute end-1 top-1/2 -translate-y-1/2 h-11 w-11 text-muted-foreground hover:text-foreground"
+                >
+                  <X className="h-4 w-4" />
+                </Button>
+              )}
+            </div>
+            <button type="button" aria-pressed={onlyFree} onClick={() => setOnlyFree(!onlyFree)}
+              disabled={isRecoveryBlocking || isNavigating}>
+              <span className="free-toggle" aria-hidden />
+              {language === "he" ? "רק פנויות" : "Свободные"} <bdi>({freeCount})</bdi>
+            </button>
+          </div>
+        )}
+
+        {/* Recovery Banner */}
+        {pendingRecovery ? (
+          <Alert
+            variant="default"
+            className="max-w-4xl border border-primary/30 bg-primary/10 text-right"
+          >
+            <AlertTitle className="text-primary">{t("station.resume.bannerTitle")}</AlertTitle>
+            <AlertDescription className="text-primary/80">
+              {t("station.resume.bannerSubtitle")}
+            </AlertDescription>
+          </Alert>
+        ) : null}
+
+        {deepLinkNotice ? (
+          <Alert
+            variant="default"
+            className="max-w-4xl border border-amber-500/30 bg-amber-500/10 text-right"
+          >
+            <AlertDescription className="text-amber-700 dark:text-amber-300">
+              {deepLinkNotice}
+            </AlertDescription>
+          </Alert>
+        ) : null}
+
+        {/* Main Content */}
+        <div className={cn("max-w-6xl", (isRecoveryBlocking || isNavigating) && "pointer-events-none opacity-50")}>
+          {isLoading ? (
+            // Loading skeleton
+            <div className="space-y-4">
+              {[1, 2].map((i) => (
+                <div
+                  key={i}
+                  className="h-48 rounded-lg border border-border bg-card motion-safe:animate-pulse"
+                />
+              ))}
+            </div>
+          ) : loadError ? (
+            // Error state
+            <div className="rounded-lg border border-late/30 bg-late-tint p-8 text-center">
+              <p className="text-lg font-semibold text-late">{t("station.error.load")}</p>
               <Button
-                variant="ghost"
-                size="icon"
-                aria-label={language === "he" ? "ניקוי החיפוש" : "Очистить поиск"}
-                onClick={() => setSearchQuery("")}
-                className="absolute left-1 top-1/2 -translate-y-1/2 h-11 w-11 text-muted-foreground hover:text-foreground"
+                variant="outline"
+                className="mt-4 h-12"
+                onClick={() => window.location.reload()}
               >
-                <X className="h-4 w-4" />
+                {t("station.tryAgain")}
               </Button>
-            )}
-          </div>
-        )}
+            </div>
+          ) : !hasAnyStations ? (
+            // No stations assigned
+            <div className="rounded-lg border border-due/30 bg-due-tint p-8 text-center">
+              <p className="text-lg font-semibold text-due">
+                {t("station.noAssignedStations")}
+              </p>
+              <p className="mt-2 text-sm text-due">
+                {t("station.contactAdmin")}
+              </p>
+            </div>
+          ) : !hasAnyJobItems ? (
+            // No job items available
+            <div className="rounded-lg border border-border bg-card p-8 text-center">
+              <p className="text-lg font-semibold text-muted-foreground">
+                {t("station.noJobsAvailable")}
+              </p>
+              <p className="mt-2 text-sm text-muted-foreground">
+                {t("station.allStationsEmpty")}
+              </p>
+            </div>
+          ) : (
+            // Station groups with search
+            <div className="factory-list">
+              {/* No search results */}
+              {!hasSearchResults && (searchQuery || onlyFree) && (
+                <div className="rounded-lg border border-border bg-card p-8 text-center">
+                  <p className="text-lg font-semibold text-muted-foreground">
+                    {t("station.noStationsFound")}
+                  </p>
+                  {onlyFree && matching.length > 0 ? (
+                    <Button variant="outline" className="mt-3 min-h-11" onClick={() => setOnlyFree(false)}>
+                      {language === "he" ? "הצגת עמדות תפוסות" : "Показать занятые станки"}
+                    </Button>
+                  ) : <p className="mt-2 text-sm text-muted-foreground">{t("station.tryDifferentSearch")}</p>}
+                </div>
+              )}
+
+              {/* Station groups */}
+              {Array.from(stationGroups.entries()).map(([stationType, stationTiles]) => (
+                <StationGroup
+                  key={stationType + String(!!searchQuery.trim()) + String(onlyFree)}
+                  onlyFree={onlyFree}
+                  blocked={isRecoveryBlocking || isNavigating}
+                  stationType={stationType}
+                  stations={stationTiles}
+                  selectedStationId={selectedStationId}
+                  onStationSelect={handleStationSelect}
+                />
+              ))}
+            </div>
+          )}
+
+          {/* Navigation error display */}
+          {navigationError && (
+            <div className="mt-4 rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-center">
+              <p className="text-sm font-medium text-late">{navigationError}</p>
+            </div>
+          )}
+        </div>
       </div>
-
-      {/* Recovery Banner */}
-      {pendingRecovery ? (
-        <Alert
-          variant="default"
-          className="max-w-4xl border border-primary/30 bg-primary/10 text-right"
-        >
-          <AlertTitle className="text-primary">{t("station.resume.bannerTitle")}</AlertTitle>
-          <AlertDescription className="text-primary/80">
-            {t("station.resume.bannerSubtitle")}
-          </AlertDescription>
-        </Alert>
-      ) : null}
-
-      {deepLinkNotice ? (
-        <Alert
-          variant="default"
-          className="max-w-4xl border border-amber-500/30 bg-amber-500/10 text-right"
-        >
-          <AlertDescription className="text-amber-700 dark:text-amber-300">
-            {deepLinkNotice}
-          </AlertDescription>
-        </Alert>
-      ) : null}
-
-      {/* Main Content */}
-      <div className={cn("max-w-6xl", (isRecoveryBlocking || isNavigating) && "pointer-events-none opacity-50")}>
-        {isLoading ? (
-          // Loading skeleton
-          <div className="space-y-4">
-            {[1, 2].map((i) => (
-              <div
-                key={i}
-                className="h-48 rounded-lg border border-border bg-card motion-safe:animate-pulse"
-              />
-            ))}
-          </div>
-        ) : loadError ? (
-          // Error state
-          <div className="rounded-lg border border-late/30 bg-late-tint p-8 text-center">
-            <p className="text-lg font-semibold text-late">{t("station.error.load")}</p>
-            <Button
-              variant="outline"
-              className="mt-4 h-12"
-              onClick={() => window.location.reload()}
-            >
-              {t("station.tryAgain")}
-            </Button>
-          </div>
-        ) : !hasAnyStations ? (
-          // No stations assigned
-          <div className="rounded-lg border border-due/30 bg-due-tint p-8 text-center">
-            <p className="text-lg font-semibold text-due">
-              {t("station.noAssignedStations")}
-            </p>
-            <p className="mt-2 text-sm text-due">
-              {t("station.contactAdmin")}
-            </p>
-          </div>
-        ) : !hasAnyJobItems ? (
-          // No job items available
-          <div className="rounded-lg border border-border bg-card p-8 text-center">
-            <p className="text-lg font-semibold text-muted-foreground">
-              {t("station.noJobsAvailable")}
-            </p>
-            <p className="mt-2 text-sm text-muted-foreground">
-              {t("station.allStationsEmpty")}
-            </p>
-          </div>
-        ) : (
-          // Station groups with search
-          <div className="space-y-4">
-            {/* No search results */}
-            {!hasSearchResults && searchQuery && (
-              <div className="rounded-lg border border-border bg-card p-8 text-center">
-                <p className="text-lg font-semibold text-muted-foreground">
-                  {t("station.noStationsFound")}
-                </p>
-                <p className="mt-2 text-sm text-muted-foreground">
-                  {t("station.tryDifferentSearch")}
-                </p>
-              </div>
-            )}
-
-            {/* Station groups */}
-            {Array.from(stationGroups.entries()).map(([stationType, stationTiles]) => (
-              <StationGroup
-                key={stationType}
-                stationType={stationType}
-                stations={stationTiles}
-                selectedStationId={selectedStationId}
-                onStationSelect={handleStationSelect}
-              />
-            ))}
-          </div>
-        )}
-
-        {/* Navigation error display */}
-        {navigationError && (
-          <div className="mt-4 rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-center">
-            <p className="text-sm font-medium text-late">{navigationError}</p>
-          </div>
-        )}
-      </div>
-
 
       {/* Recovery Dialog */}
       <SessionRecoveryDialog

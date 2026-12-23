@@ -11,7 +11,7 @@ const buttonVariants = cva(
       variant: {
         /** The one filled button per screen (spec R2). */
         default:
-          "bg-primary-fill text-primary-fill-foreground can-hover:hover:bg-primary-fill/90",
+          "kit-action bg-primary-fill text-primary-fill-foreground",
         /** Red text, no fill (spec §1.6). Destructive actions live in ⋯ menus and confirm dialogs. */
         destructive:
           "text-late can-hover:hover:bg-late-tint",

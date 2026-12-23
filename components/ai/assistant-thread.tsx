@@ -106,6 +106,7 @@ export function AssistantThread({ turns, busy, startedAt, stages, error, errorTo
           <article key={index} tabIndex={-1} data-answer-index={index} ref={index === turns.length - 1 ? lastAnswer : undefined} aria-label="תשובה">
             {turn.answer ? (
               <AssistantAnswerView
+                showSignal
                 answer={turn.answer}
                 stages={turn.stages}
                 question={turns[index - 1]?.role === "user" ? turns[index - 1].label ?? turns[index - 1].content : undefined}

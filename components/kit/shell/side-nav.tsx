@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { NavGlyph, PrintSignature } from "./print-navigation";
 import "./print-shell.css";
+import { SheetRibbon } from "./sheet-ribbon";
 import { cn } from "@/lib/utils";
 import { badgeCount } from "@/lib/format/display";
 import { AccountMenu, Avatar, type AccountLink } from "@/components/kit/shell/account-menu";
@@ -264,6 +265,7 @@ export function SideNav({
             </>
           )}
         </nav>
+        {!rail && <SheetRibbon />}
         {footerExtra}
         <div className="shrink-0 border-t p-2">
           {rail && onToggleRail ? (

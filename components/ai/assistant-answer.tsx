@@ -2,6 +2,7 @@
 
 import { PurchaseCheck, singleOpenRequest } from "./purchase-check";
 import { MaterialCheck, singleOrderReadiness } from "./material-check";
+import { AssistantSignal } from "./assistant-signal";
 import { PressIcon } from "@/components/kit/press-icons";
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
@@ -174,7 +175,7 @@ function stagePriority(answer: AssistantAnswer, question?: string) {
   return `הכי הרבה איחורים בשלב ${stage}, ${highest.toLocaleString("he-IL")} מתוך ${total.toLocaleString("he-IL")} הזמנות`;
 }
 
-export function AssistantAnswerView({ answer, stages, question, onAsk, disabled, onSaveReport, animate = false, className, tableView }: {
+export function AssistantAnswerView({ answer, stages, question, onAsk, disabled, onSaveReport, animate = false, className, tableView, showSignal = false }: {
   tableView?: ReactNode;
   answer: AssistantAnswer;
   stages?: StageLine[];
@@ -187,6 +188,7 @@ export function AssistantAnswerView({ answer, stages, question, onAsk, disabled,
   /** A live answer: the headline and notes fade in word by word ("streaming"). History renders at once. */
   animate?: boolean;
   className?: string;
+  showSignal?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [moreReplies, setMoreReplies] = useState(false);
@@ -265,6 +267,7 @@ export function AssistantAnswerView({ answer, stages, question, onAsk, disabled,
     <div className={cn("min-w-0 space-y-3.5", className)}>
       {headline ? (
         <p className="sheet-headline text-balance text-[18px] font-semibold leading-[1.4] tracking-tight num">
+          {showSignal && <AssistantSignal />}
           {animate ? <RevealText text={shekelSign(headline)} /> : <BidiText text={shekelSign(headline)} />}
           {undoInHeadline && memoryUndo ? <MemoryUndo action={memoryUndo} /> : null}
         </p>

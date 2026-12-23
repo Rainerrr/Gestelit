@@ -1,12 +1,13 @@
 "use client";
 
 import { useState } from "react";
+import { SheetContours } from "./assistant-signal";
 import { ChartNoAxesCombined, Check, Database, Factory, FileClock, Layers3, PencilLine, Plus, Truck, Users } from "lucide-react";
 
 type Counts = Record<string, number | undefined>;
 
 /** Review controls edit the local draft. Only the composer can submit the question. */
-export function AssistantReview({ topic, counts, onAdd }: { topic: string; counts: Counts; onAdd: (question: string) => void }) {
+export function AssistantReview({ topic, stage, counts, onAdd }: { topic: string; stage?: string; counts: Counts; onAdd: (question: string) => void }) {
   const [added, setAdded] = useState<string[]>([]);
   const production = topic === "הזמנות בבינה";
   const questions = production
@@ -16,10 +17,15 @@ export function AssistantReview({ topic, counts, onAdd }: { topic: string; count
       : [{ text: "מי הלקוחות המובילים?", icon: Users }, { text: "מה השתנה לעומת אשתקד?", icon: ChartNoAxesCombined }];
   return (
     <section className="ask-review">
-      <div className="review-status"><PencilLine size={15} aria-hidden />טיוטה לעריכה · טרם נשלחה</div>
-      <h3>{production ? "מה לתעדף בייצור?" : topic === "גבייה" ? "מה לתעדף בגבייה?" : "מה השתנה בהכנסות?"}</h3>
+      <header className="review-heading">
+        <SheetContours />
+        <div className="review-status"><PencilLine size={15} aria-hidden />טיוטה לעריכה · טרם נשלחה</div>
+        <h3>{production ? "מה לתעדף בייצור?" : topic === "גבייה" ? "מה לתעדף בגבייה?" : "מה השתנה בהכנסות?"}</h3>
+        {production && stage && <p>שלב שנבחר במסך · <bdi>{stage}</bdi></p>}
+      </header>
       {production && typeof counts.lateBinaOrders === "number" && typeof counts.late === "number" ? (
         <div className="review-sources">
+          {stage && <h4>כל שלבי הייצור</h4>}
           <div><span><Database size={16} aria-hidden />בינה</span><strong>{counts.lateBinaOrders}</strong>הזמנות באיחור</div>
           <div><span><Factory size={16} aria-hidden />רצפת הייצור</span><strong>{counts.late}</strong>עבודות באיחור</div>
           <p>אותה פק״ע יכולה להופיע בשני המקורות. אין לחבר את המספרים.</p>
