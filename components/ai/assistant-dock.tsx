@@ -1,6 +1,6 @@
 "use client";
 
-import { briefingTime } from "@/lib/automations/schedule";
+import { useReportChat } from "@/components/ai/report-chat";
 
 import { singleOrderReadiness } from "./material-check";
 import { singleOpenRequest } from "./purchase-check";
@@ -288,12 +288,6 @@ export function AssistantDockProvider({ children, enabled = true }: { children: 
   const ask = useCallback(async (input: AskInput, scope?: Record<string, unknown>) => {
     const prompt = input.prompt.trim();
     if (!enabled || !prompt || busyRef.current) return;
-    const time = briefingTime(prompt);
-    if (time) {
-      setOpenFor(false);
-      router.push("/account/automations?time=" + encodeURIComponent(time));
-      return;
-    }
     busyRef.current = true;
     setOpenFor(true);
     setUrlOpen(true);
@@ -406,7 +400,7 @@ export function AssistantDockProvider({ children, enabled = true }: { children: 
         setState((previous) => ({ ...previous, busy: false, startedAt: null, liveTables: [], liveCharts: [] }));
       }
     }
-  }, [enabled, pathname, router, setUrlOpen, setOpenFor, title, userKey]);
+  }, [enabled, pathname, setUrlOpen, setOpenFor, title, userKey]);
 
   const stop = useCallback(() => {
     const pending = active.current;
@@ -730,7 +724,10 @@ export function AssistantDock({ variant }: { variant: "docked" | "sheet" }) {
       log.removeEventListener("scroll", trackReading);
     };
   }, [dock?.isOpen, focused, state?.conversation.messages, state?.tab]);
-  const handleSend = useCallback((text: string) => dock?.ask({ prompt: text }), [dock]);
+  const reportChat = useReportChat(dock?.isOpen && state?.tab === "chat" ? user?.id ?? null : null);
+  const handleSend = (text: string) => {
+    if (!reportChat.begin(text)) dock?.ask({ prompt: text });
+  };
 
   // Prefill ("טבלה של … לפי …"): the cursor goes into the first gap.
   useEffect(() => {
@@ -1080,7 +1077,7 @@ export function AssistantDock({ variant }: { variant: "docked" | "sheet" }) {
               </span>
             </button>
           ) : null}
-          <button type="button" hidden={showPath && !tabsOpen} onClick={dock.newChat} disabled={state.busy || !state.conversation.messages.length} aria-label="שיחה חדשה" title="שיחה חדשה" className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-sunken hover:text-foreground disabled:opacity-40", tokens.focusRing)}>
+          <button type="button" hidden={showPath && !tabsOpen} onClick={() => { reportChat.clear(); dock.newChat(); }} disabled={state.busy || (!reportChat.panel && !state.conversation.messages.length)} aria-label="שיחה חדשה" title="שיחה חדשה" className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-sunken hover:text-foreground disabled:opacity-40", tokens.focusRing)}>
             <Plus className="h-4 w-4" aria-hidden />
           </button>
           {variant === "docked" ? (
@@ -1111,7 +1108,7 @@ export function AssistantDock({ variant }: { variant: "docked" | "sheet" }) {
       <div className="flex min-h-0 flex-1">
         {contextPane}
         <div className="sheet-main flex min-w-0 flex-1 flex-col">
-          {state.tab === "chat" ? (
+          {reportChat.panel ?? (state.tab === "chat" ? (
             <>
               <AssistantThread
                 turns={state.conversation.messages}
@@ -1137,7 +1134,7 @@ export function AssistantDock({ variant }: { variant: "docked" | "sheet" }) {
               {state.tab === "saved" ? <AssistantSaved onRun={(input) => dock.ask(input)} /> : null}
               {state.tab === "memory" ? <AssistantMemory onNavigate={variant === "sheet" || focused ? dock.close : undefined} /> : null}
             </div>
-          )}
+          ))}
         </div>
       </div>
     </section>

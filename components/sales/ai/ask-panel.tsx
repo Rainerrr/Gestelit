@@ -1,10 +1,10 @@
 "use client";
 
-import { briefingTime } from "@/lib/automations/schedule";
+import { useReportChat } from "@/components/ai/report-chat";
 
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { TODAY_CALLS_QUESTION } from "@/lib/sales/call-queue";
 import { CallList, callListRows, todayCallRows } from "./call-list";
 import { useAnswerFormat } from "@/components/ai/answer-format";
@@ -239,12 +239,10 @@ export function AskPanel({ variant, q, scope, client, title, closeButton, onQues
     el.style.height = "auto";
     el.style.height = el.scrollHeight + "px";
   }, [input]);
-  const router = useRouter();
+  const reportChat = useReportChat(userId);
   const submitDraft = () => {
     if (!input.trim() || busy || session.loading || format.tooLong) return;
-    const time = briefingTime(input);
-    if (time) router.push("/account/automations?time=" + encodeURIComponent(time));
-    else ask(format.question(input));
+    if (!reportChat.begin(input)) ask(format.question(input));
     setInput("");
     format.reset();
   };
@@ -375,15 +373,16 @@ export function AskPanel({ variant, q, scope, client, title, closeButton, onQues
       <div className="sales-directory directory-sheet flex h-full min-h-0 flex-col">
         <div className="flex min-h-16 shrink-0 items-center gap-2 border-b bg-card ps-5 pe-1">
           <div className="min-w-0 flex-1">{title}</div>
-          {scopeSwitch}
+          {!reportChat.panel && scopeSwitch}
           {closeButton}
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-5">{body}</div>
-        {composer}
+        {reportChat.panel ?? <><div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-5">{body}</div>
+        {composer}</>}
       </div>
     );
   }
 
+  if (reportChat.panel) return <div className="flex h-[calc(100dvh-180px-env(safe-area-inset-bottom))] min-h-[390px] min-w-0 lg:h-[calc(100dvh-160px)]">{reportChat.panel}</div>;
   return (
     <div className="sales-directory directory-workspace" data-empty={showIndex}>
       {scopeSwitch ? <div className="flex items-center">{scopeSwitch}</div> : null}

@@ -7,7 +7,7 @@ do $$ begin
   if not exists(select from pg_roles where rolname='authenticated') then create role authenticated; end if;
   if not exists(select from pg_roles where rolname='service_role') then create role service_role bypassrls; end if;
 end $$;
-create table sales_users(id uuid primary key,portal_role text,full_name text,email text,is_active boolean default true,scope boolean default true);
+create table sales_users(id uuid primary key,portal_role text,full_name text,email text,is_active boolean default true,scope boolean default true,session_version integer default 1);
 create function sales_user_has_scope(uuid,text) returns boolean language sql as $$ select scope from public.sales_users where id=$1 $$;
 create table sales_activity_logs(id serial,customer_name text,sales_user_id uuid,ai_next_action text,status text,next_action_date date,event_at timestamptz,event_type text);
 create table notifications(id uuid default gen_random_uuid(),created_at timestamptz default now(),is_read boolean default false,is_dismissed boolean default false);
@@ -18,9 +18,11 @@ create table job_items(id int, job_id int,planned_quantity int,is_active boolean
 create table job_item_progress(job_item_id int,completed_good int, completed_scrap int);
 create table sessions(id int,job_item_id int, job_id int);
 create table status_events(session_id int,job_item_id int,ended_at timestamptz,quantity_good int,quantity_scrap int);
+grant update on sales_users to service_role;
 grant select on all tables in schema public to service_role;
 \ir ../../supabase/migrations/20261223160000_portal_automations.sql
 \ir ../../supabase/migrations/20261223190000_briefing_content.sql
+\ir ../../supabase/migrations/20261224080000_briefing_items.sql
 set timezone='Asia/Jerusalem';
 insert into sales_users values
 ('00000000-0000-4000-8000-000000000001','sales','דנה לוי','dana@example.org'),
@@ -48,7 +50,7 @@ declare
   buyer uuid:='00000000-0000-4000-8000-000000000003';
   data jsonb;
 begin
-  if has_function_privilege('authenticated','get_daily_briefing(uuid,text[])','execute')
+  if has_function_privilege('authenticated','get_daily_briefing(uuid,text[],text[])','execute')
     or has_table_privilege('anon','portal_push_devices','select') then raise exception 'RLS boundary'; end if;
   data:=get_daily_briefing(rep);
   if data is null or data::text like '%hidden%' or data::text like '%supplier%'
@@ -69,12 +71,29 @@ begin
   if get_daily_briefing(admin)::text like '%supplier%' then raise exception 'Preview mutated preferences'; end if;
   if get_daily_briefing(rep,array['production','purchasing'])<>get_daily_briefing(rep)
     then raise exception 'Forbidden preview topics widened role access'; end if;
+  data:=get_daily_briefing(rep,array['sales'],array['meetings','overdueCallbacks']);
+  if jsonb_array_length(data->'metrics')<>1 or data#>>'{metrics,0,label}'<>'פגישות' or jsonb_array_length(data->'tasks')<>1
+    or data::text like '%ברוש%' or data->'highlights'<>'[]' then raise exception 'Granular preview failed'; end if;
+  if jsonb_array_length(get_daily_briefing(rep)->'metrics')<>3 then raise exception 'Preview saved changes'; end if;
   if (select count(*) from claim_portal_deliveries(true,true))<>8
     then raise exception 'Expected 3 email, 3 priority, 2 alert leases'; end if;
   if exists(select from claim_portal_deliveries(true,true)) then raise exception 'Duplicate claim'; end if;
   update portal_deliveries set available_at=now()-interval '1 hour' where kind='email' and user_id=rep;
   if (select count(*) from claim_portal_deliveries(true,true) where attempts=2)<>1 then raise exception 'Expired lease'; end if;
 end $$;
+begin;
+do $$
+declare rep uuid:='00000000-0000-4000-8000-000000000001';
+  rev timestamptz:=(select changed_at from portal_briefings where user_id=rep);
+begin
+  if not approve_briefing(rep,1,'sales','dana@example.org',rev,'09:20',true,array['calls'],array['sales'],array['metrics'])
+    then raise exception 'Approval failed'; end if;
+  if approve_briefing(rep,1,'sales','dana@example.org',rev,'11:00',true,array['meetings'],array['sales'],array['metrics'])
+    then raise exception 'Replayed approval'; end if;
+  if get_daily_briefing(rep)->'metrics'<>'[{"label":"שיחות","value":1}]' then raise exception 'Scheduled content mismatch'; end if;
+  if has_function_privilege('authenticated','approve_briefing(uuid,integer,text,text,timestamptz,time,boolean,text[],text[],text[])','execute') then raise exception 'Unexpected approval privilege'; end if;
+end $$;
+rollback;
 reset role;
 begin;
 update sales_users set scope=false where portal_role='sales';

@@ -1,0 +1,136 @@
+.panel,
+.saved {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  width: 100%;
+  max-width: 720px;
+  margin-inline: auto;
+  text-align: right;
+}
+.panel {
+  height: 100%;
+  font-size: 14px;
+}
+.top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 0 14px;
+  border-bottom: 1px solid hsl(var(--border));
+  background: linear-gradient(100deg, transparent, hsl(var(--primary) / 0.09));
+}
+.top svg {
+  color: hsl(var(--primary));
+}
+.top button {
+  margin-inline-start: auto;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+}
+.scroll {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 14px;
+  overflow-wrap: anywhere;
+}
+.message {
+  width: fit-content;
+  max-width: 94%;
+  background: hsl(var(--primary) / 0.1);
+  border-radius: 12px 3px 12px 12px;
+  padding: 9px 13px;
+  margin-bottom: 14px;
+  white-space: pre-wrap;
+}
+.meta {
+  font-size: 14px;
+  line-height: 1.5;
+  padding: 0 4px 10px;
+}
+.meta p {
+  font-size: 13px;
+  color: hsl(var(--muted-foreground));
+  margin-top: 5px;
+}
+.panel iframe {
+  background: #f2eff7;
+  display: block;
+  width: 100%;
+  height: 740px;
+  border: 0;
+  border-radius: 12px;
+}
+.actions {
+  display: grid;
+  gap: 9px;
+  padding: 10px 14px 13px;
+  border-top: 1px solid hsl(var(--border));
+  background: hsl(var(--card));
+}
+.actions form {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  border: 1px solid hsl(var(--border));
+  border-radius: 12px;
+  padding: 4px;
+}
+.actions form:focus-within {
+  box-shadow: 0 0 0 2px hsl(var(--primary) / 0.4);
+}
+.actions textarea {
+  background: none;
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  font-size: 16px;
+  line-height: 1.45;
+  outline: none;
+  resize: none;
+}
+.actions form button {
+  background: hsl(var(--primary));
+  color: hsl(var(--primary-foreground));
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  width: 37px;
+  height: 37px;
+}
+.actions form button:disabled {
+  opacity: 0.45;
+}
+.actions > div button {
+  min-height: 42px;
+  white-space: normal;
+}
+.saved {
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 14px;
+  padding: 20px;
+}
+.saved svg {
+  color: hsl(var(--primary));
+}
+.saved h3 {
+  font-size: 20px;
+  font-weight: 600;
+}
+@media (max-width: 420px) {
+  .scroll {
+    padding: 10px 6px;
+  }
+  .actions {
+    padding: 8px;
+  }
+}

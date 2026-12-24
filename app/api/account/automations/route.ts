@@ -49,7 +49,12 @@ export async function GET(req: Request) {
       if (!draft.success) return json({ error: "BAD_INPUT" }, 400);
       if (draft.data.topics?.some((topic) => !defaults.topics.includes(topic)))
         return denied();
-      const report = await readBriefing(db, user.id, draft.data.topics);
+      const report = await readBriefing(
+        db,
+        user.id,
+        draft.data.topics,
+        params.get("manual") === "1" ? [] : undefined,
+      );
       if (!report || report.actor.role !== user.portal_role) return denied();
       return json({
         html: renderBriefing(
@@ -61,7 +66,7 @@ export async function GET(req: Request) {
     const [prefs, receipt] = await Promise.all([
       db
         .from("portal_briefings")
-        .select("email_enabled,local_time,topics,sections")
+        .select("email_enabled,local_time,topics,sections,report_items")
         .eq("user_id", user.id)
         .maybeSingle(),
       db
@@ -78,6 +83,7 @@ export async function GET(req: Request) {
       process.env.GESTELIT_AUTOMATIONS ?? "",
     );
     return json({
+      items: prefs.data?.report_items ?? null,
       sections: prefs.data?.sections ?? defaults.sections,
       topics:
         user.portal_role === "admin"
@@ -98,6 +104,7 @@ const input = z.discriminatedUnion("action", [
     action: z.literal("schedule"),
     time: z.string().regex(WALL_TIME),
     enabled: z.boolean(),
+    resetItems: z.literal(true).optional(),
     sections: sectionsSchema.optional(),
     topics: topicsSchema.optional(),
   }),
@@ -158,6 +165,7 @@ export async function POST(req: Request) {
     const saved = await db.from("portal_briefings").upsert({
       user_id: user.id,
       local_time: data.time,
+      ...(data.resetItems ? { report_items: null } : {}),
       ...(data.topics ? { topics: data.topics } : {}),
       ...(data.sections ? { sections: data.sections } : {}),
       email_enabled: data.enabled,

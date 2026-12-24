@@ -19,9 +19,11 @@ import {
   topicKeys,
   type Content,
 } from "@/lib/automations/content";
+import { catalog, type Item } from "@/lib/automations/items";
 import styles from "./page.module.css";
 
 type Prefs = Content & {
+  items: Item[] | null;
   enabled: boolean;
   time: string;
   emailReady: boolean;
@@ -71,6 +73,7 @@ function Schedule() {
   const { user } = usePortal();
   const query = useSearchParams();
   const proposal = query?.get("time") ?? "";
+  const [manual, setManual] = useState(false);
   const [prefs, setPrefs] = useState<Prefs>();
   const [failed, setFailed] = useState(false);
   const [reload, setReload] = useState(0);
@@ -97,6 +100,7 @@ function Schedule() {
         const saved: Prefs = await r.json();
         if (!live) return;
         setPrefs(saved);
+        setManual(false);
         setContent({ sections: saved.sections, topics: saved.topics });
         setEnabled(proposed || saved.enabled);
         setTime(proposed ? proposal : saved.time);
@@ -130,6 +134,15 @@ function Schedule() {
       live = false;
     };
   }, [proposal, reload]);
+  useEffect(() => {
+    const refresh = () => {
+      setReload((v) => v + 1);
+      setHtml("");
+      setPreview(false);
+    };
+    window.addEventListener("gestelit:briefing-saved", refresh);
+    return () => window.removeEventListener("gestelit:briefing-saved", refresh);
+  }, []);
   const previewOpen = preview && !!content && !!user;
   useEffect(() => {
     if (previewOpen && window.matchMedia("(max-width: 900px)").matches)
@@ -142,6 +155,7 @@ function Schedule() {
     let live = true;
     const params = new URLSearchParams({
       preview: "1",
+      manual: manual ? "1" : "0",
       sections: reminder ? "tasks" : content.sections.join(","),
       topics: content.topics.join(","),
     });
@@ -170,7 +184,7 @@ function Schedule() {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [preview, content, reminder]);
+  }, [preview, content, reminder, manual]);
   if (failed)
     return (
       <div role="alert">
@@ -189,11 +203,13 @@ function Schedule() {
   if (!prefs || !user || !content)
     return <p role="status">טוענים את ההגדרות…</p>;
   const changed =
+    manual ||
     prefs.time !== time ||
     prefs.enabled !== enabled ||
     prefs.sections.join() !== content.sections.join() ||
     prefs.topics.join() !== content.topics.join();
   function editContent(next: Content) {
+    if (prefs?.items) setManual(true);
     setNote("");
     setHtml("");
     setPreviewFailed(false);
@@ -204,8 +220,24 @@ function Schedule() {
     setBusy(true);
     setNote("");
     try {
-      await updateDelivery({ action: "schedule", enabled, time, ...content });
-      setPrefs((prev) => prev && { ...prev, enabled, time, ...content });
+      await updateDelivery({
+        action: "schedule",
+        enabled,
+        time,
+        ...content,
+        ...(manual ? { resetItems: true } : {}),
+      });
+      setPrefs(
+        (prev) =>
+          prev && {
+            ...prev,
+            enabled,
+            time,
+            ...content,
+            items: manual ? null : prev.items,
+          },
+      );
+      setManual(false);
       setNote(
         enabled
           ? prefs?.emailReady
@@ -348,63 +380,86 @@ function Schedule() {
           </label>
           <fieldset className={styles.content} disabled={busy}>
             <legend>מה יופיע בדוח?</legend>
-            {user.portal_role === "admin" && (
-              <div
-                className={styles.topics}
-                role="group"
-                aria-label="תחומים בדוח"
-              >
-                {topicKeys.map((key) => (
-                  <label key={key}>
+            {prefs.items && !manual ? (
+              <div className="space-y-2">
+                <p className="text-sm">בחירה אישית מהשיחה עם העוזר</p>
+                <ul className="list-inside list-disc text-sm">
+                  {prefs.items.map((id) => (
+                    <li key={id}>{catalog[id][2]}</li>
+                  ))}
+                </ul>
+                <small>
+                  אפשר לבקש שינויים בצ׳אט או להחליף את הבחירה בסעיפים כלליים.
+                </small>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => editContent(content)}
+                >
+                  מעבר לבחירה לפי סעיפים
+                </Button>
+              </div>
+            ) : (
+              <>
+                {user.portal_role === "admin" && (
+                  <div
+                    className={styles.topics}
+                    role="group"
+                    aria-label="תחומים בדוח"
+                  >
+                    {topicKeys.map((key) => (
+                      <label key={key}>
+                        <input
+                          type="checkbox"
+                          checked={content.topics.includes(key)}
+                          disabled={
+                            content.topics.length === 1 &&
+                            content.topics.includes(key)
+                          }
+                          onChange={() =>
+                            editContent({
+                              ...content,
+                              topics: toggle(topicKeys, content.topics, key),
+                            })
+                          }
+                        />
+                        {topicLabels[key]}
+                      </label>
+                    ))}
+                  </div>
+                )}
+                {sectionKeys.map((key) => (
+                  <label key={key} className={styles.option}>
                     <input
                       type="checkbox"
-                      checked={content.topics.includes(key)}
+                      checked={content.sections.includes(key)}
+                      aria-label={sectionLabels[key]}
                       disabled={
-                        content.topics.length === 1 &&
-                        content.topics.includes(key)
+                        content.sections.length === 1 &&
+                        content.sections.includes(key)
                       }
                       onChange={() =>
                         editContent({
                           ...content,
-                          topics: toggle(topicKeys, content.topics, key),
+                          sections: toggle(sectionKeys, content.sections, key),
                         })
                       }
                     />
-                    {topicLabels[key]}
+                    <span>
+                      {sectionLabels[key]}
+                      <small>{sectionHints[user.portal_role][key]}</small>
+                    </span>
                   </label>
                 ))}
-              </div>
-            )}
-            {sectionKeys.map((key) => (
-              <label key={key} className={styles.option}>
-                <input
-                  type="checkbox"
-                  checked={content.sections.includes(key)}
-                  aria-label={sectionLabels[key]}
-                  disabled={
-                    content.sections.length === 1 &&
-                    content.sections.includes(key)
-                  }
-                  onChange={() =>
-                    editContent({
-                      ...content,
-                      sections: toggle(sectionKeys, content.sections, key),
-                    })
-                  }
-                />
-                <span>
-                  {sectionLabels[key]}
-                  <small>{sectionHints[user.portal_role][key]}</small>
-                </span>
-              </label>
-            ))}
-            {(content.sections.length === 1 ||
-              (user.portal_role === "admin" &&
-                content.topics.length === 1)) && (
-              <small>
-                יש לבחור לפחות סעיף אחד
-                {user.portal_role === "admin" ? " ותחום אחד" : ""}.
-              </small>
+                {(content.sections.length === 1 ||
+                  (user.portal_role === "admin" &&
+                    content.topics.length === 1)) && (
+                  <small>
+                    יש לבחור לפחות סעיף אחד
+                    {user.portal_role === "admin" ? " ותחום אחד" : ""}.
+                  </small>
+                )}
+              </>
             )}
           </fieldset>
           {!prefs.emailReady && (

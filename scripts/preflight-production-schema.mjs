@@ -12,7 +12,7 @@ const required = [
   "/rpc/get_sales_dormant_accounts", "/rpc/get_filtered_bina_sales_total",
   "/rpc/get_sales_dashboard_filter_options", "/rpc/ai_query_analytics", "/rpc/ai_query_sales_analytics",
   "/portal_briefings", "/portal_push_devices", "/portal_deliveries",
-  "/rpc/get_briefing_actor", "/rpc/get_daily_briefing", "/rpc/claim_portal_deliveries",
+  "/rpc/get_briefing_actor", "/rpc/get_daily_briefing", "/rpc/approve_briefing", "/rpc/claim_portal_deliveries",
   "/portal_invitations", "/portal_access_audit",
   "/rpc/manage_portal_user", "/rpc/accept_portal_invitation",
   "/chat_threads", "/chat_messages", "/chat_thread_reads",
