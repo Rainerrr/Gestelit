@@ -13,4 +13,9 @@ export async function register() {
   }
   const { scheduleBootWarmup } = await import("./lib/server/warmup");
   scheduleBootWarmup();
+  if (process.env.BINA_CUSTOMERS_TOKEN && process.env.NODE_ENV === "production"
+    && process.env.NEXT_PHASE !== "phase-production-build") {
+    const { startCustomerSync } = await import("./lib/server/bina-customer-sync.mjs");
+    startCustomerSync();
+  }
 }
