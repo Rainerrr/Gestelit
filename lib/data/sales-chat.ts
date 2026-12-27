@@ -1,3 +1,4 @@
+import { quoteDefinition, quoteQuery } from "@/lib/ai/tools/quote-history";
 import { TODAY_CALLS_QUESTION, type TodayCalls } from "@/lib/sales/call-queue";
 import { normalizeSalesClientRef } from "@/lib/data/sales-client-reference";
 import { aiReasoning } from "@/lib/ai/model";
@@ -214,6 +215,7 @@ export async function runSalesChat(input: {
   salesUserId: string;
   salesperson: string;
   canViewTeam: boolean;
+  canViewQuotes?: boolean;
   canShowCalls?: boolean;
   requestedScope?: "personal" | "team";
   dateFrom?: string | null;
@@ -239,6 +241,10 @@ export async function runSalesChat(input: {
   if (Date.parse(dateFrom) > Date.parse(dateTo)) throw new Error("SALES_AI_INVALID_DATE_RANGE");
   const context = sanitizeScreenContext(input.context);
   const filters = context.filters && typeof context.filters === "object" ? context.filters as Record<string, unknown> : {};
+  const quoteTools = input.canViewQuotes ? [quoteDefinition] : [];
+  const selectedRef = (context.selectedEntity as {clientRef?: unknown}|undefined)?.clientRef;
+  const quoteClient = typeof selectedRef === "string" ? selectedRef : undefined;
+  const allowedTools = ["query_sales_activity", "query_sales_business", ...quoteTools.map(t=>t.name)];
   const appliedFilters = Object.fromEntries(["search", "client", "eventType", "status", "accountManager", "customerGroup", "area", "coverage", "dormancyBucket", ...(scope === "team" ? ["salesperson"] : [])].flatMap((key) => typeof filters[key] === "string" ? [[key, normalizeSalesText(filters[key], 200)]] : []));
   const params = { dateFrom, dateTo, ...appliedFilters };
   const history = normalizeSalesChatHistory(input.history);
@@ -292,7 +298,7 @@ export async function runSalesChat(input: {
       "Do not combine currencies. Do not expose credentials. Do not provide SQL or execute changes.",
       "Always suggest a concrete next action and 2-4 useful next questions or comparisons.",
       "Cite mart_sales_activity_scoped for activity analytics and label confidence inferred where contact completeness matters.",
-      "For each data question, use query_sales_activity for recorded activity or query_sales_business for assigned customers, BINA invoices and production work orders. Run a fresh question-specific plan. Follow the dates requested in the question. Production work orders are not commercial orders. BINA quotes are not connected; never substitute opportunities or work orders for BINA quotes. The summary is orientation only. Never claim a query ran unless its tool returned successfully.",
+      "For each data question, use query_sales_activity for recorded activity or query_sales_business for assigned customers, BINA invoices and production work orders. Run a fresh question-specific plan. Follow the dates requested in the question. Production work orders are not commercial orders. For historical price quotes and specifications use search_bina_quotes if available. Always search before answering and identify the source quote number and date. Never substitute opportunities or work orders. If no match, say no match within scope, never claim none exist. Never assume a currency or VAT. For similar quotes use the returned id and label them as comparisons. The summary is orientation only. Never claim a query ran unless its tool returned successfully.",
       "Follow-up questions (פולואפים, למי לחזור, באיחור): answer from openFollowUps, which lists every open follow-up by its follow-up date with no limit on when it was logged. state overdue means the follow-up date has passed, today means due today. Give the customer, the follow-up date and the next step. If listed is smaller than total, say how many more exist.",
       "Job status questions (איפה העבודה, מתי X יוצאת): query sales_orders by customer_name contains or work_order_id, select due_at, status_text, floor_state, floor_station, completed_good, planned_quantity, is_late. Say the due date, the BINA stage (status_text) and the floor state in Hebrew: not_released = טרם שוחרר לרצפה, scheduled = מתוכנן לשחרור בתאריך מאוחר יותר (העובדים עוד לא רואים אותו), released = שוחרר וממתין, in_production = בייצור בתחנה floor_station (completed_good מתוך planned_quantity), completed = הושלם בייצור, shipped = נשלח, cancelled = בוטל. Mention when is_late is true. Never tell the user to contact the customer about it automatically; nothing is sent to customers.",
       "staleQuotes lists quotes the reps logged by hand that are still waiting for an answer 2 or more days after sending. They are manual records, not BINA quotes; label them that way.",
@@ -328,7 +334,7 @@ export async function runSalesChat(input: {
         binaInvoices: "available_via_query_sales_business",
         binaProductionOrders: "available_via_query_sales_business",
         binaCrmHistory: "not_connected",
-        binaQuotes: "not_connected",
+        binaQuotes: input.canViewQuotes ? "search_bina_quotes" : "not_available",
         manualQuotes: staleQuotes ? "available_in_staleQuotes" : "unavailable",
         commercialOrders: "not_connected",
         openFollowUps: openFollowUps ? "complete_by_follow_up_date" : "unavailable",
@@ -342,7 +348,7 @@ export async function runSalesChat(input: {
     model,
     reasoning: aiReasoning(model),
     instructions,
-    tools: [salesAnalyticsQueryTool, salesBusinessQueryTool, renderChartToolDefinition, ...memory.tools].map((tool) => ({...tool, strict: false}) as OpenAI.Responses.Tool),
+    tools: [salesAnalyticsQueryTool, salesBusinessQueryTool, ...quoteTools, renderChartToolDefinition, ...memory.tools].map((tool) => ({...tool, strict: false}) as OpenAI.Responses.Tool),
     input: conversationInput,
     text: { format: SALES_CHAT_FORMAT, verbosity: "medium" },
   }, { signal: input.signal });
@@ -353,7 +359,7 @@ export async function runSalesChat(input: {
   if (!(response.output ?? []).some((item) => item.type === "function_call") && answeredWithoutData(response.output_text)) {
     response = await client.responses.create({ model, reasoning: aiReasoning(model), instructions, previous_response_id: response.id,
       input: [{ role: "user", content: NO_QUERY_RETRY_NOTE }],
-      tools: [salesAnalyticsQueryTool, salesBusinessQueryTool, renderChartToolDefinition, ...memory.tools].map((tool) => ({...tool, strict: false}) as OpenAI.Responses.Tool),
+      tools: [salesAnalyticsQueryTool, salesBusinessQueryTool, ...quoteTools, renderChartToolDefinition, ...memory.tools].map((tool) => ({...tool, strict: false}) as OpenAI.Responses.Tool),
       text: { format: SALES_CHAT_FORMAT, verbosity: "medium" } }, { signal: input.signal });
     await logUsage(response);
   }
@@ -411,8 +417,10 @@ export async function runSalesChat(input: {
       const started = Date.now();
       const plan = parsePlanArguments(call.arguments);
       try {
-        if (++callCount > 6 || !["query_sales_activity", "query_sales_business"].includes(call.name)) throw new Error("SALES_AI_QUERY_UNAVAILABLE");
-        result = await (call.name === "query_sales_business" ? runSalesBusinessQuery : runSalesAnalyticsQuery)(JSON.parse(call.arguments), { id: input.salesUserId, scope }, input.signal);
+        if (++callCount > 6 || !allowedTools.includes(call.name)) throw new Error("SALES_AI_QUERY_UNAVAILABLE");
+        result = call.name === quoteDefinition.name
+          ? await quoteQuery(plan, {id:input.salesUserId,team:scope==="team"}, quoteClient)
+          : await (call.name === "query_sales_business" ? runSalesBusinessQuery : runSalesAnalyticsQuery)(JSON.parse(call.arguments), { id: input.salesUserId, scope }, input.signal);
         queryResults.push(result as SalesQueryResult);
         failedTools.delete(call.name);
         if (audit.sessionId) await bestEffort(() => logAiToolCall({ sessionId: audit.sessionId!, messageId: audit.userMessageId, toolName: call.name, params: plan, rowCount: Array.isArray((result as SalesQueryResult)?.rows) ? (result as SalesQueryResult).rows.length : 0, durationMs: Date.now() - started }));
@@ -436,8 +444,8 @@ export async function runSalesChat(input: {
       } catch (error) {
         const reason = error instanceof Error ? error.message : "";
         const code = ["AI_QUERY_PLAN_INVALID", "AI_QUERY_SCOPE_FORBIDDEN", "SALES_AI_QUERY_TIMEOUT", "SALES_AI_QUERY_FORBIDDEN"].includes(reason) ? reason : "SALES_AI_QUERY_UNAVAILABLE";
-        if (audit.sessionId) await bestEffort(() => logAiToolCall({ sessionId: audit.sessionId!, messageId: audit.userMessageId, toolName: ["query_sales_activity", "query_sales_business"].includes(call.name) ? call.name : "unapproved", params: plan, durationMs: Date.now() - started, errorCode: code }));
-        console.warn("SALES_AI_QUERY_FAILED", { code, tool: ["query_sales_activity", "query_sales_business"].includes(call.name) ? call.name : "unapproved", round });
+        if (audit.sessionId) await bestEffort(() => logAiToolCall({ sessionId: audit.sessionId!, messageId: audit.userMessageId, toolName: allowedTools.includes(call.name) ? call.name : "unapproved", params: plan, durationMs: Date.now() - started, errorCode: code }));
+        console.warn("SALES_AI_QUERY_FAILED", { code, tool: allowedTools.includes(call.name) ? call.name : "unapproved", round });
         failedTools.add(call.name);
         result = code === "AI_QUERY_PLAN_INVALID" ? { error: code, hint: "Correct the plan using only the documented fields; select at most 8 columns, and order only by selected output columns. Never add identity or scope arguments." } : { error: "SALES_AI_QUERY_UNAVAILABLE" };
       }
@@ -449,7 +457,7 @@ export async function runSalesChat(input: {
       // Round 1 sends none: the answer must come now. callCount and the memory cap bound it.
       // Round 1 offers only render_chart, and only when the user asked for a chart that is not drawn yet.
       ...(round === 1 && (tables.length || queryRows.length) && !charts.length && hasChartIntent(message) && input.memorySource !== "whatsapp" ? { tools: [{ ...renderChartToolDefinition, strict: false } as OpenAI.Responses.Tool] } : {}),
-      ...(round === 0 ? {tools: [salesAnalyticsQueryTool, salesBusinessQueryTool, renderChartToolDefinition, ...memory.tools].map(tool => ({...tool, strict:false}) as OpenAI.Responses.Tool)} : {}),
+      ...(round === 0 ? {tools: [salesAnalyticsQueryTool, salesBusinessQueryTool, ...quoteTools, renderChartToolDefinition, ...memory.tools].map(tool => ({...tool, strict:false}) as OpenAI.Responses.Tool)} : {}),
       text: { format: SALES_CHAT_FORMAT, verbosity: "medium" } }, { signal: input.signal });
     await logUsage(response);
   }
@@ -482,7 +490,7 @@ export async function runSalesChat(input: {
     ...answer,
     confidence: summary.analytics.filteredCount === 0 && !queryResults.some((result) => result.scannedRows > 0) && !openFollowUps?.total && !staleQuotes?.length && !memory.used() ? "missing_data" as const : answer.confidence,
     couldNotVerify: [...new Set([...answer.couldNotVerify, ...queryFailures, ...(queryResults.some((result) => result.sourceTruncated) ? ["הדירוג או הרשומות האחרונות מתייחסים למדגם מוגבל שאינו מדורג מראש; אי אפשר להסיק ממנו דירוג או עדכניות בכלל הנתונים."] : []), ...(queryResults.some((result) => result.sourceTruncated || result.outputTruncated) ? ["השאילתה המותאמת מוגבלת במדגם או במספר שורות התוצאה."] : []), "היסטוריית קשר מלאה מ-BINA אינה מחוברת; היעדר דיווח בגסטליט אינו הוכחה שלא התקיים קשר.", ...(summary.analytics.isTruncated ? ["חלק מהניתוח מבוסס על מדגם מוגבל של פעילויות."] : [])])],
-    evidence: [{ source: "mart_sales_activity_scoped", label: scope === "team" ? "פעילויות המכירה של הצוות לפי ההרשאה הנוכחית" : "פעילויות המכירה של המשתמש המחובר", freshness: null, confidence: "exact" as const }, ...(memory.used() ? [{ source: MEMORY_SOURCE, label: "הזיכרון האישי שלך", freshness: null, confidence: "exact" as const }] : []), ...queryResults.filter((result) => result.source && result.source !== "mart_sales_activity_scoped").map((result) => ({source: result.source, label: ({mart_sales_job_status: "פקודות ייצור BINA ומצב ברצפה של הלקוחות המשויכים", mart_sales_bina_orders: "פקודות ייצור BINA של הלקוחות המשויכים", mart_sales_bina_invoices: "חשבוניות BINA של הלקוחות המשויכים", mart_sales_client_dormancy: "תיק לקוחות והיסטוריית פנייה מתועדת"} as Record<string,string>)[result.source] ?? "שאילתה מאומתת", freshness: result.freshness, confidence: result.sourceTruncated ? "inferred" as const : "exact" as const}))],
+    evidence: [{ source: "mart_sales_activity_scoped", label: scope === "team" ? "פעילויות המכירה של הצוות לפי ההרשאה הנוכחית" : "פעילויות המכירה של המשתמש המחובר", freshness: null, confidence: "exact" as const }, ...(memory.used() ? [{ source: MEMORY_SOURCE, label: "הזיכרון האישי שלך", freshness: null, confidence: "exact" as const }] : []), ...queryResults.filter((result) => result.source && result.source !== "mart_sales_activity_scoped").map((result) => ({source: result.source, label: ({bina_quote_history: "הצעות מחיר היסטוריות מבינה", mart_sales_job_status: "פקודות ייצור BINA ומצב ברצפה של הלקוחות המשויכים", mart_sales_bina_orders: "פקודות ייצור BINA של הלקוחות המשויכים", mart_sales_bina_invoices: "חשבוניות BINA של הלקוחות המשויכים", mart_sales_client_dormancy: "תיק לקוחות והיסטוריית פנייה מתועדת"} as Record<string,string>)[result.source] ?? "שאילתה מאומתת", freshness: result.freshness, confidence: result.sourceTruncated ? "inferred" as const : "exact" as const}))],
     freshness: queryResults.map((result) => result.freshness).filter((value): value is string => Boolean(value)).sort()[0] ?? null,
     filtersUsed: [dateFrom, dateTo, scope, ...Object.entries(appliedFilters).map(([key, value]) => `${key}: ${value}`)],
     scope,

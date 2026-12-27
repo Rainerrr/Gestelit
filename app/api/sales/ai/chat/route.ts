@@ -24,6 +24,7 @@ export async function POST(request: Request) {
       context: body?.context,
       salesUserId: user.id,
       salesperson: user.full_name,
+      canViewQuotes: user.scopes.includes("sales_personal_view"),
       canShowCalls: user.scopes.includes("sales_personal_view") && user.scopes.includes("sales_activity_write"),
       canViewTeam: user.is_admin,
       // Managers default to the whole team unless the screen asked for personal.

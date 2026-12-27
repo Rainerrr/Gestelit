@@ -190,6 +190,10 @@ export function CustomerPage({ clientRef }: { clientRef: string }) {
   );
 
   const quotesSection = (
+    <div className="space-y-3">
+    <Button asChild variant="outline" className="w-full text-primary">
+      <Link href={code!==null?"/sales/quotes?for=bina:"+code:"/sales/quotes?nameQuery="+encodeURIComponent(name)}>{code!==null?"הצעות מחיר קודמות מבינה":"חיפוש הצעות בבינה לפי שם"}</Link>
+    </Button>
     <CustomerQuotesSection
       quotes={waiting}
       loading={quotes.loading}
@@ -199,6 +203,7 @@ export function CustomerPage({ clientRef }: { clientRef: string }) {
       onNewQuote={actions.onQuote}
       isManager={session.isManager}
     />
+    </div>
   );
 
   const kpis = (

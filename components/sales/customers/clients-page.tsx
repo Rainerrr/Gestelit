@@ -285,6 +285,7 @@ export function ClientsPage() {
         />
 
         <div className="space-y-3">
+          <Link href="/sales/quotes" className="inline-flex items-center gap-2 min-h-10 text-sm font-medium text-primary hover:underline"><Search className="size-4"/>חיפוש הצעות מחיר מבינה</Link>
           {/* Desktop (R11): search 280 and the view chips share one 44px toolbar row. */}
           <div className="space-y-3 lg:flex lg:items-center lg:gap-3 lg:space-y-0">
           <label className="relative block lg:w-[280px] lg:shrink-0">

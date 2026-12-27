@@ -17,5 +17,8 @@ export async function register() {
     && process.env.NEXT_PHASE !== "phase-production-build") {
     const { startCustomerSync } = await import("./lib/server/bina-customer-sync.mjs");
     startCustomerSync();
+    if (process.env.CACHE_WARMUP !== "0") setTimeout(() => {
+      void import("./lib/data/bina-quote-library").then(m=>m.warmQuotes()).catch(()=>console.warn("QUOTE_WARMUP_FAILED"));
+    }, 20000).unref();
   }
 }

@@ -1,3 +1,4 @@
+import { quoteHistoryTool } from "./quote-history";
 import type { AiToolResult } from "@/lib/ai/tools/bina-tools";
 import type { PortalRole } from "@/lib/auth/portal-policy";
 import { productionTableTool } from "@/lib/ai/tools/production-tools";
@@ -56,6 +57,7 @@ export const aiToolExtensions: AiToolExtension[] = [
   productionTableTool,
   labourTableTool,
   salesActivityTableTool,
+  quoteHistoryTool,
   // Admin spec §4.4 (היום): sales this month vs last month as a 2-row table, admin only.
   salesPeriodComparisonTool,
 ];
