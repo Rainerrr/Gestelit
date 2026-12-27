@@ -11,6 +11,7 @@ import type { AskScope } from "./ai-suggestions";
  */
 
 export type AskAnswer = {
+  quoteRefs?: string[];
   answer: string;
   confidence?: "exact" | "inferred" | "missing_data" | string;
   suggestedNextAction?: string | null;

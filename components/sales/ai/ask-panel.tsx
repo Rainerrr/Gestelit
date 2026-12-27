@@ -1,5 +1,6 @@
 "use client";
 
+import { BidiText } from "@/components/ai/answer-text";
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -141,6 +142,15 @@ function AssistantTurn({ turn, onAsk, busy, canReport }: { turn: AskTurn; canRep
       <AssistantAnswerView
         className="directory-answer"
         answer={answer} question={turn.question} onAsk={(input) => onAsk(input.prompt)} disabled={busy} animate={fresh(turn.at)} />
+      {turn.answer?.quoteRefs?.length ? (
+        <div className="flex flex-wrap gap-2">
+          {turn.answer.quoteRefs.map(ref => (
+            <Button key={ref} asChild variant="outline" className="h-11 lg:h-9">
+              <Link href={"/sales/quotes?doc="+encodeURIComponent(ref)}>פתיחת הצעה {ref.split("-")[1]} מבינה ←</Link>
+            </Button>
+          ))}
+        </div>
+      ) : null}
       {turn.link && !contacts ? (
         <Button asChild variant="outline" className="h-11 lg:h-9">
           <Link href={turn.link}>לפעילות המכירות הקשורה ←</Link>
@@ -306,7 +316,7 @@ export function AskPanel({ variant, q, scope, client, title, closeButton, onQues
           <div key={turn.id} ref={turn === latestQuestion ? latestRef : undefined} className="directory-question">
             <article aria-label="שאלה">
               {isManager && <span>{turn.context?.scope === "team" ? "הצוות" : "שלי"}</span>}
-              <p>{turn.content}</p>
+              <p><BidiText text={turn.content}/></p>
             </article>
             {turn.failure === "blocked" || turn.failure === "denied" ? (
               <p role="alert" className="py-2 text-sm text-muted-foreground">{FAILURE_TEXT[turn.failure]}</p>

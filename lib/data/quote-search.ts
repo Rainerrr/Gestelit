@@ -14,6 +14,7 @@ export type QuoteFilter = {
   to?: string;
   client?: string;
   similar?: string;
+  doc?: string;
   offset?: number;
 };
 
@@ -59,7 +60,7 @@ export function parseQuoteFilter(raw: Record<string, unknown>): QuoteFilter {
       ((["customer", "q", "size"].includes(key) && value.length <= 150) ||
         (["from", "to"].includes(key) && isIsoDate(value)) ||
         (key === "client" && /^(bina|crm):[1-9]\d{0,9}$/.test(value)) ||
-        (key === "similar" && /^(print|sales)-\d{1,10}$/.test(value)))
+        ((key === "similar" || key === "doc") && /^(print|sales)-\d{1,10}$/.test(value)))
     )
       out[key] = value;
     else throw new Error("SALES_QUOTE_SEARCH_INVALID");
@@ -113,6 +114,7 @@ export function findQuotes(entries: Entry[], viewer: Viewer, f: QuoteFilter, lim
     if (!canSee(row, viewer)) continue;
     if (f.client && !(row.code && f.client === "bina:" + row.code) && !row.crm.some(([id]) => f.client === "crm:" + id))
       continue;
+    if (f.doc && row.id !== f.doc) continue;
     if (f.number && f.number !== row.number) continue;
     if ((f.from && (!row.date || row.date < f.from)) || (f.to && (!row.date || row.date > f.to))) continue;
     if (customer && !name.includes(customer)) continue;

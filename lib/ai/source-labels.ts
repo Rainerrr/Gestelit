@@ -5,6 +5,7 @@
  * has no label here.
  */
 export const AI_SOURCE_LABELS: Record<string, string> = {
+  bina_quote_history: "הצעות מחיר מבינה",
   // Procurement
   mart_procurement_invoice_lines: "שורות חשבוניות ספק (BINA)",
   procurement_data_check: "בדיקת נתוני רכש",

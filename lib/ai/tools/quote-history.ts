@@ -71,3 +71,17 @@ export const quoteHistoryTool: AiToolExtension = {
     };
   },
 };
+
+// Link only to source keys from an authorized query. Never turn model text into a URL.
+export function verifiedQuoteRefs(results: SalesQueryResult[], answer: string) {
+  const numbers = new Set(answer.replace(/(\d),(?=\d{3}\b)/g, "$1").match(/\d+/g));
+  const refs = new Set<string>();
+  for (const result of results) {
+    if (result.source !== "bina_quote_history") continue;
+    for (const row of result.rows) {
+      const { id, number } = row as { id: string; number: number };
+      if (/^(print|sales)-\d+$/.test(id) && numbers.has(String(number)) && id.endsWith("-" + number)) refs.add(id);
+    }
+  }
+  return Array.from(refs).slice(0, 4);
+}

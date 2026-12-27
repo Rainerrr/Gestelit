@@ -5,7 +5,7 @@ import { readableHebrewDates } from "@/lib/format/hebrew";
 export function BidiText({ text }: { text: string }) {
   // A number keeps its range dash ("1–30", "4.12–10.12") and its currency sign ("25,487.50 ₪") inside one LTR isolate,
   // so a bucket never reads "30–1" and money reads "12,400 ₪" exactly as in the page's cells.
-  const parts = text.split(/([A-Za-z][A-Za-z0-9]*(?:[ ._/-][A-Za-z0-9]+)*|\d+(?:[.,:/\-–]\u2060?\d+)*(?:%|\s?[₪$€])?)/g);
+  const parts = text.split(/(\d+(?:[.,]\d+)?(?:[ \t]*[×xX*][ \t]*\d+(?:[.,]\d+)?)+|[A-Za-z][A-Za-z0-9]*(?:[ ._/-][A-Za-z0-9]+)*|\d+(?:[.,:/\-–]\u2060?\d+)*(?:%|\s?[₪$€])?)/g);
   return <>{parts.map((part, i) => i % 2 ? <bdi key={i} dir="ltr" className="[overflow-wrap:anywhere]">{part}</bdi> : <Fragment key={i}>{part}</Fragment>)}</>;
 }
 

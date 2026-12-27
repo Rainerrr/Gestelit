@@ -1,5 +1,6 @@
 "use client";
 
+import { BidiText } from "@/components/ai/answer-text";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { AssistantAnswerView } from "@/components/ai/assistant-answer";
@@ -100,7 +101,7 @@ export function AssistantThread({ turns, busy, startedAt, stages, error, errorTo
       {turns.map((turn, index) => (
         turn.role === "user" ? (
           <div key={index} data-thread-question className="flex justify-start animate-in fade-in-0 slide-in-from-bottom-1 duration-200 motion-reduce:animate-none">
-            <p className="max-w-[88%] rounded-2xl rounded-se-md bg-primary-tint px-3.5 py-2.5 [overflow-wrap:anywhere] text-[14px] leading-5">{(turn.label ?? turn.content).replace(/\s*›\s*$/, "")}</p>
+            <p className="max-w-[88%] rounded-2xl rounded-se-md bg-primary-tint px-3.5 py-2.5 [overflow-wrap:anywhere] text-[14px] leading-5"><BidiText text={(turn.label ?? turn.content).replace(/\s*›\s*$/, "")} /></p>
           </div>
         ) : (
           <article key={index} tabIndex={-1} data-answer-index={index} ref={index === turns.length - 1 ? lastAnswer : undefined} aria-label="תשובה">

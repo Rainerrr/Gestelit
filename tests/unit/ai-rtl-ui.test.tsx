@@ -8,6 +8,10 @@ import { shiftMonth } from "@/components/ui/hebrew-calendar";
 import { readableHebrewDates, hebrewTimestamp } from "@/lib/format/hebrew";
 afterEach(cleanup);
 describe("Hebrew operational answers", () => {
+  it("keeps print dimensions in order within Hebrew text", () => {
+    const { container } = render(<AnswerText text="ספר בגודל 21×15, עטיפה 22 x 16"/>);
+    expect([...container.querySelectorAll("bdi")].map(el=>el.textContent)).toEqual(["21×15","22 x 16"]);
+  });
   it("turns legacy job separators into readable fields without changing quantities or identifiers", () => {
     const { container } = render(<AnswerText text={'נכנסו 25 עבודות:\n- 28518 | ישקר בעמ | כמות BINA: 2,000 | תאריך אספקה: 10.12.2026\n- 28517 | PIX ELINIR | כמות BINA: 12,000 | תאריך אספקה: 26.11.2026'}/>);
     expect(container.textContent).not.toContain("|");

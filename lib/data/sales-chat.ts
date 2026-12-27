@@ -1,4 +1,4 @@
-import { quoteDefinition, quoteQuery } from "@/lib/ai/tools/quote-history";
+import { quoteDefinition, quoteQuery, verifiedQuoteRefs } from "@/lib/ai/tools/quote-history";
 import { TODAY_CALLS_QUESTION, type TodayCalls } from "@/lib/sales/call-queue";
 import { normalizeSalesClientRef } from "@/lib/data/sales-client-reference";
 import { aiReasoning } from "@/lib/ai/model";
@@ -522,7 +522,8 @@ export async function runSalesChat(input: {
     && !input.dateFrom && !input.dateTo && !Object.keys(appliedFilters).length
     && !tables.length && !shownCharts.length && followUpSnapshot
     ? todayCallsForViewer(followUpSnapshot, input.salesUserId) : null;
-  return { ...final, todayCalls: todayCalls ?? undefined, ...(audit.sessionId ? { sessionId: audit.sessionId } : {}) };
+  const quoteRefs = input.canViewQuotes ? verifiedQuoteRefs(queryResults, final.answer) : [];
+  return { ...final, ...(quoteRefs.length ? {quoteRefs} : {}), todayCalls: todayCalls ?? undefined, ...(audit.sessionId ? { sessionId: audit.sessionId } : {}) };
 }
 
 /** Audit writes must never break or delay a sales answer beyond the write itself. */

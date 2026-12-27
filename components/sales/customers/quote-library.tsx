@@ -116,6 +116,7 @@ export function QuoteLibrary() {
   const session = useSalesSession();
   const client = params.get("for") || "";
   const name = params.get("nameQuery") || "";
+  const doc = params.get("doc") || "";
   return (
     <AppPage className="space-y-4">
       <PageHeader
@@ -131,9 +132,10 @@ export function QuoteLibrary() {
       />
       {session.user ? (
         <Library
-          key={JSON.stringify([session.user.id, client, name])}
+          key={JSON.stringify([session.user.id, client, name, doc])}
           client={client}
           name={name}
+          doc={doc}
           canAsk={session.canAskAi}
           canWrite={session.canWrite}
         />
@@ -144,13 +146,26 @@ export function QuoteLibrary() {
   );
 }
 
-function Library({ client, name, canAsk, canWrite }: { client: string; name: string; canAsk: boolean; canWrite: boolean }) {
-  const [filters, change] = useState({ ...blank, q: name });
+function Library({
+  client,
+  name,
+  canAsk,
+  canWrite,
+  doc,
+}: {
+  doc: string;
+  client: string;
+  name: string;
+  canAsk: boolean;
+  canWrite: boolean;
+}) {
+  const [selected, selectDoc] = useState(doc);
+  const [filters, change] = useState({ ...blank, q: name, number: doc.split("-")[1] ?? "" });
   const [similar, setSimilar] = useState("");
   const [offset, page] = useState(0);
   const [draft, setDraft] = useState<HistoricalQuote | null>(null);
   const [retry, refresh] = useState(0);
-  const url = withQuery("/api/sales/quotes/history", { ...filters, client, similar, offset });
+  const url = withQuery("/api/sales/quotes/history", { ...filters, client, similar, offset, doc: selected });
   const [loaded, setLoaded] = useState<{ url: string; result?: QuoteMatches }>();
   const current = loaded?.url === url ? loaded : undefined;
   const data = current?.result;
@@ -171,10 +186,12 @@ function Library({ client, name, canAsk, canWrite }: { client: string; name: str
     };
   }, [url, retry]);
   function set(key: keyof typeof blank, value: string) {
+    selectDoc("");
     change({ ...filters, [key]: value });
     page(0);
   }
   function compare(id = "") {
+    selectDoc("");
     change(blank);
     page(0);
     setSimilar(id);
@@ -247,7 +264,7 @@ function Library({ client, name, canAsk, canWrite }: { client: string; name: str
       ) : (
         <>
           <div className="flex flex-wrap justify-between gap-1 text-sm" role="status">
-            <strong>{data.total.toLocaleString("he-IL")} הצעות בהרשאות שלך</strong>
+            <strong>{data.total === 1 ? "הצעה אחת" : data.total.toLocaleString("he-IL") + " הצעות"} בהרשאות שלך</strong>
             <span className="text-muted-foreground">
               עדכון אחרון{" "}
               {new Date(data.synced).toLocaleString("he-IL", {
@@ -266,7 +283,7 @@ function Library({ client, name, canAsk, canWrite }: { client: string; name: str
           )}
           <div className="divide-y rounded-xl border bg-card">
             {data.rows.map((q) => (
-              <details key={q.id} className="group">
+              <details key={q.id} className="group" open={selected === q.id || undefined}>
                 <summary className="flex items-center gap-3 cursor-pointer list-none p-3 hover:bg-accent/40 md:p-4 [&::-webkit-details-marker]:hidden">
                   <div className="grid grow min-w-0 gap-x-3 gap-y-1 md:grid-cols-[8rem_minmax(0,1fr)_9rem_12rem] md:items-center">
                     <div className="flex items-start gap-2 text-xs text-muted-foreground md:flex-col md:gap-0.5">

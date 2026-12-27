@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { findQuotes, indexQuote, parseQuoteFilter, type SourceQuote } from "@/lib/data/quote-search";
 import { quoteDraft } from "@/lib/sales/bina-quotes";
-import { quoteHistoryTool, quoteQuery } from "@/lib/ai/tools/quote-history";
+import { quoteHistoryTool, quoteQuery, verifiedQuoteRefs } from "@/lib/ai/tools/quote-history";
 
 const common: SourceQuote = {
   id: "print-125",
@@ -59,6 +59,20 @@ describe("BINA quote history", () => {
       expect(() => parseQuoteFilter(f)).toThrow("INVALID");
     await expect(quoteHistoryTool.run({}, { identity: "other", role: "purchasing" })).rejects.toThrow("FORBIDDEN");
     await expect(quoteQuery({ team: true }, { id: "rep", team: false })).rejects.toThrow("INVALID");
+  });
+  it("links only quoted results and checks permissions again for a direct link", () => {
+    const result = {
+      source: "bina_quote_history",
+      rows: [common],
+      scannedRows: 1,
+      sourceTruncated: false,
+      outputTruncated: false,
+      freshness: null,
+    };
+    expect(verifiedQuoteRefs([result], "הצעות 125, 1234")).toEqual(["print-125"]);
+    expect(verifiedQuoteRefs([result], "הצעה 1254")).toEqual([]);
+    expect(findQuotes(data, mine, { doc: "sales-125" }).total).toBe(0);
+    expect(findQuotes(data, admin, { doc: "sales-125" }).total).toBe(1);
   });
   it("copies specs without carrying a quote number, customer or status", () => {
     expect(quoteDraft(common)).toContain("\u206621×15\u2069");
