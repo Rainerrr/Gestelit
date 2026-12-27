@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { SimilarActivityDialog, similarActivity } from "@/components/sales/report/similar-activity-dialog";
+import type { SimilarActivity } from "@/lib/data/sales-similar";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -122,6 +124,7 @@ export function QuickReportForm({ params, variant, onDirtyChange, onSent, onCanc
   );
   const [editAttempt, setEditAttempt] = useState(0);
   const [draftRestored, setDraftRestored] = useState(false);
+  const [previous, setPrevious] = useState<SimilarActivity | null>(null);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null | false>(false);
   const [hints, setHints] = useState<ReportHints | null>(null);
@@ -334,8 +337,9 @@ export function QuickReportForm({ params, variant, onDirtyChange, onSent, onCanc
     }
   };
 
-  const handleSend = async () => {
-    if (sending) return;
+  const handleSend = async (confirmedId?: string) => {
+    if (sending || (previous && !confirmedId)) return;
+    setPrevious(null);
     if (missingStep(state)) {
       focusMissing();
       return;
@@ -360,7 +364,7 @@ export function QuickReportForm({ params, variant, onDirtyChange, onSent, onCanc
         onSent?.({ activityId: row.id, clientRef: target.client_ref, customerName: target.name, touchLabel: row.touchLabel });
         return;
       }
-      const result = await submitReport(state, { resolves: params.resolves, attachments: files });
+      const result = await submitReport(state, { resolves: params.resolves, attachments: files, confirmedId });
       clearDraft(target.client_ref);
       rememberType(state.type);
       rememberRecentCustomer(target);
@@ -382,6 +386,8 @@ export function QuickReportForm({ params, variant, onDirtyChange, onSent, onCanc
       onSent?.({ activityId: id, clientRef: target.client_ref, customerName: target.name, touchLabel: nextTouchLabel });
     } catch (error) {
       if (mode === "create") writeDraft(state);
+      const duplicate = similarActivity(error);
+      if (duplicate) { setPrevious(duplicate); return; }
       setSendError(error instanceof SalesApiError ? error.code : null);
     } finally {
       setSending(false);
@@ -550,6 +556,10 @@ export function QuickReportForm({ params, variant, onDirtyChange, onSent, onCanc
         </div>
       </div>
 
+      {previous && (
+        <SimilarActivityDialog previous={previous} onBack={() => setPrevious(null)}
+          onSeparate={() => void handleSend(previous.id)} />
+      )}
       {newClientName !== null ? (
         <NewClientSheet
           open

@@ -16,8 +16,8 @@ export type SubmitResult = {
   quote: "created" | "failed" | null;
 };
 
-export async function submitReport(state: ReportState, options: { resolves?: string | null; attachments?: File[] } = {}): Promise<SubmitResult> {
-  const result = await createActivity(buildCreateInput(state, options));
+export async function submitReport(state: ReportState, options: { resolves?: string | null; attachments?: File[]; confirmedId?: string } = {}): Promise<SubmitResult> {
+  const result = await createActivity(buildCreateInput(state, options), options.confirmedId);
   const quoteInput = buildQuoteInput(state);
   let quote: SubmitResult["quote"] = null;
   if (quoteInput) {

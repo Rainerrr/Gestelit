@@ -1,5 +1,7 @@
 "use client";
 
+import { SimilarActivityDialog, similarActivity } from "@/components/sales/report/similar-activity-dialog";
+import type { SimilarActivity } from "@/lib/data/sales-similar";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DatePicker } from "@/components/ui/date-picker";
@@ -43,6 +45,7 @@ export function FollowUpDialog({ open, onOpenChange, clientRef, customerName }: 
   const [choice, setChoice] = useState<Choice>("tomorrow");
   const [customDate, setCustomDate] = useState<string | null>(null);
   const [note, setNote] = useState("");
+  const [previous, setPrevious] = useState<SimilarActivity | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -51,6 +54,7 @@ export function FollowUpDialog({ open, onOpenChange, clientRef, customerName }: 
   const date = days !== null ? addDays(today, days) : customDate;
 
   const reset = () => {
+    setPrevious(null);
     setChoice("tomorrow");
     setCustomDate(null);
     setNote("");
@@ -63,7 +67,9 @@ export function FollowUpDialog({ open, onOpenChange, clientRef, customerName }: 
     onOpenChange(next);
   };
 
-  const handleSave = async () => {
+  const handleSave = async (confirmedId?: string) => {
+    if (saving || (previous && !confirmedId)) return;
+    setPrevious(null);
     if (!date) {
       setError("בחרו תאריך");
       return;
@@ -81,11 +87,13 @@ export function FollowUpDialog({ open, onOpenChange, clientRef, customerName }: 
         note: text || "חזרה שנקבעה מכרטיס הלקוח",
         nextAction: text || "לחזור ללקוח",
         followUpDate: date,
-      });
+      }, confirmedId);
       toast({ text: `תזכורת ל-${shortDate(date)} · תופיע בהיום וביומן` });
       reset();
       onOpenChange(false);
     } catch (saveError) {
+      const duplicate = similarActivity(saveError);
+      if (duplicate) { setPrevious(duplicate); return; }
       setError(saveError instanceof SalesApiError ? saveError.message : "החזרה לא נשמרה. נסו שוב.");
     } finally {
       setSaving(false);
@@ -126,6 +134,10 @@ export function FollowUpDialog({ open, onOpenChange, clientRef, customerName }: 
             <span className="text-[13px] text-muted-foreground">הערה</span>
             <Textarea value={note} onChange={(event) => setNote(event.target.value)} rows={3} maxLength={1000} className={tokens.input} />
           </label>
+          {previous && (
+            <SimilarActivityDialog previous={previous} onBack={() => setPrevious(null)}
+              onSeparate={() => void handleSave(previous.id)} />
+          )}
           {error ? <p role="alert" className="text-[13px] text-late">{error}</p> : null}
         </div>
         <DialogFooter className="gap-2">

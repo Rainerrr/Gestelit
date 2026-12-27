@@ -426,8 +426,9 @@ const setIf = (form: FormData, key: string, value: unknown) => {
   form.set(key, typeof value === "boolean" ? String(value) : String(value));
 };
 
-export async function createActivity(input: CreateActivityInput): Promise<CreateActivityResult> {
+export async function createActivity(input: CreateActivityInput, confirmedId?: string): Promise<CreateActivityResult> {
   const form = new FormData();
+  setIf(form, "confirmed_similar_id", confirmedId);
   const identity = customerIdentity(input.clientRef);
   setIf(form, "customer_code", identity.customer_code);
   setIf(form, "local_client_id", identity.local_client_id);

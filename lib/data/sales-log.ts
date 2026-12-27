@@ -1,3 +1,4 @@
+import { withActivityWarning } from "./sales-similar";
 import { resolveSalesActivityCustomer } from "@/lib/data/sales-customer-ownership";
 import { clientOwnershipSource, type ClientOwnershipSource } from "@/lib/sales/ownership-label";
 import { createServiceSupabase } from "@/lib/supabase/client";
@@ -706,7 +707,7 @@ async function createSalesActivityResolving(input: SalesActivityInput, salesUser
 export async function createSalesActivityForUser(
   salesUser: { id: string; full_name: string },
   input: Omit<SalesActivityInput, "salesperson" | "sales_user_id" | "portal_submitted_at">,
-  options: { resolvesActivityId?: string | null } = {},
+  options: { resolvesActivityId?: string | null; team?: boolean; confirmedId?: string | null } = {},
 ) {
   const resolvesActivityId = options.resolvesActivityId?.trim() || null;
   if (resolvesActivityId && !UUID_RE.test(resolvesActivityId)) throw new SalesValidationError("SALES_RESOLVES_ACTIVITY_INVALID");
@@ -723,7 +724,11 @@ export async function createSalesActivityForUser(
       ...(resolvesActivityId ? { resolvesActivityId } : {}),
     },
   };
-  return resolvesActivityId ? createSalesActivityResolving(full, salesUser.id, resolvesActivityId) : createSalesActivity(full);
+  const normalized = cleanActivityInput(full);
+  full.event_at = normalized.event_at;
+  return withActivityWarning(full, salesUser.id, { ...options, resolvesActivityId }, () =>
+    resolvesActivityId ? createSalesActivityResolving(full, salesUser.id, resolvesActivityId) : createSalesActivity(full)
+  );
 }
 
 export async function updateSalesActivityForUser(

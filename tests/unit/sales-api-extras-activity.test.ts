@@ -40,7 +40,7 @@ function reset() {
   state.tables = {
     sales_customer_directory: () => ({ data: { customer_code: 7016, local_client_id: null, customer_name: "גליל דפוס", account_manager_sales_user_id: OTHER } }),
     sales_activity_attachments: () => ({ data: [] }),
-    sales_activity_logs: () => ({ data: [savedRow()] }),
+    sales_activity_logs: (calls) => ({ data: calls.some(([m]) => m === "gte") ? [] : [savedRow()] }),
     sales_notifications: () => ({ data: [] }),
   };
 }
@@ -78,7 +78,7 @@ describe("resolves_activity_id on POST activity (spec §9)", () => {
   it("before the migration: checks the logger, inserts, then closes the follow-up", async () => {
     state.tables.sales_activity_logs = (calls) => calls.some((c) => c[0] === "insert")
       ? { data: [savedRow()] }
-      : { data: [{ id: FOLLOW_UP, status: "follow_up" }] };
+      : { data: calls.some(([m]) => m === "gte") ? [] : [{ id: FOLLOW_UP, status: "follow_up" }] };
     await createSalesActivityForUser({ id: ME, full_name: "רוני כהן" }, input, { resolvesActivityId: FOLLOW_UP });
     const logQueries = state.queries.filter((q) => q.table === "sales_activity_logs");
     const check = logQueries.find((q) => q.calls.some((c) => c[0] === "select") && !q.calls.some((c) => c[0] === "insert" || c[0] === "update"))!;
@@ -101,6 +101,50 @@ describe("resolves_activity_id on POST activity (spec §9)", () => {
     for (const [key, value] of Object.entries(fields)) data.set(key, value);
     return new Request("http://localhost/api/sales/activity", { method: "POST", body: data });
   };
+
+  it("warns before closing a follow-up and checks the specific confirmed report again", async () => {
+    const fields = { customer_code: "7016", outcome: "talked", event_at: "2026-12-27T10:00:00Z", resolves_activity_id: FOLLOW_UP };
+    state.tables.sales_activity_logs = () => ({ data: [savedRow({ id: OTHER, event_at: fields.event_at, raw_note: "א".repeat(300) })] });
+    const response = await postActivity(form(fields));
+    expect(response.status).toBe(409);
+    const body = await response.json();
+    expect(body).toMatchObject({ error: "SALES_SIMILAR_ACTIVITY", previous: { id: OTHER } });
+    expect(body.previous.preview).toHaveLength(240);
+    const q = state.queries.find((item) => item.table === "sales_activity_logs")!;
+    for (const pair of [["eq","customer_code",7016], ["eq","sales_user_id",ME], ["eq","event_type","call"],
+      ["neq","id",FOLLOW_UP], ["gte","event_at","2026-12-27T09:50:00.000Z"],
+      ["lte","event_at","2026-12-27T10:10:00.000Z"], ["limit",1]]) expect(q.calls).toContainEqual(pair);
+    expect((await postActivity(form({ ...fields, confirmed_similar_id: ME }))).status).toBe(409);
+    expect(state.rpcs).toHaveLength(0);
+    expect(state.queries.flatMap(q => q.calls).some(([m]) => m === "insert" || m === "update")).toBe(false);
+    state.rpc.create_sales_activity_resolving = () => ({ data: savedRow() });
+    expect((await postActivity(form({ ...fields, confirmed_similar_id: OTHER }))).status).toBe(201);
+    expect(state.rpcs).toHaveLength(1);
+  });
+
+  it("uses the local ID and callback date, with team visibility from the session", async () => {
+    state.user.scopes.push("sales_team_view");
+    state.tables.sales_customer_directory = () => ({data:{customer_code:null, local_client_id:OTHER,customer_name:"בדיקה"}});
+    state.tables.sales_activity_logs = () => ({data:[savedRow({event_type:"follow_up",id:OTHER,sales_user_id:OTHER})]});
+    const result = await postActivity(form({local_client_id:OTHER, event_type:"follow_up", raw_note:"לחזור",next_action_date:"2026-12-30"}));
+    expect(result.status).toBe(409);
+    const q=state.queries.find(q=>q.table==="sales_activity_logs")!;
+    expect(q.calls).toContainEqual(["eq","local_client_id",OTHER]);
+    expect(q.calls).toContainEqual(["eq","next_action_date","2026-12-30"]);
+    expect(q.calls.some(([,field])=>field==="sales_user_id")).toBe(false);
+  });
+
+  it("serializes simultaneous submissions for the same customer and channel", async () => {
+    let writes=0;
+    state.tables.sales_activity_logs = calls => {
+      if (calls.some(([m])=>m==="insert")) writes++;
+      return {data:writes ? [savedRow({id:OTHER,event_at:"2026-12-27T10:00:00Z"})] : []};
+    };
+    const send=()=>postActivity(form({customer_code:"7016",outcome:"talked"}));
+    const results=await Promise.all([send(),send()]);
+    expect(results.map(x=>x.status).sort()).toEqual([201,409]);
+    expect(writes).toBe(1);
+  });
 
   it("the route returns 201 with resolved.id and clears the follow-up's bell entry", async () => {
     state.rpc.create_sales_activity_resolving = () => ({ data: savedRow() });

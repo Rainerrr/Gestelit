@@ -1,3 +1,4 @@
+import { SimilarActivityError } from "@/lib/data/sales-similar";
 import { NextResponse } from "next/server";
 import { requireSalesScope } from "@/lib/auth/sales-session";
 import {
@@ -87,6 +88,9 @@ const CREATE_BAD_REQUEST = new Set([
 
 /** Error code -> HTTP status for POST. Validation codes are returned as they are; anything else is a 500. */
 function createErrorResponse(error: unknown) {
+  if (error instanceof SimilarActivityError) {
+    return NextResponse.json({ error: error.message, previous: error.previous }, { status: 409 });
+  }
   const message = error instanceof Error ? error.message : "SALES_ACTIVITY_CREATE_FAILED";
   if (message === "SALES_UNAUTHORIZED") return NextResponse.json({ error: message }, { status: 401 });
   if (message === "SALES_FORBIDDEN") return NextResponse.json({ error: message }, { status: 403 });
@@ -143,7 +147,10 @@ export async function POST(request: Request) {
 
     // "דווח" on a follow-up task: the follow-up is closed in the same transaction as the new report.
     const resolvesActivityId = formText(formData, "resolves_activity_id").trim() || null;
-    const activity = await createSalesActivityForUser(user, formPayload(formData), { resolvesActivityId });
+    const activity = await createSalesActivityForUser(user, formPayload(formData), {
+      resolvesActivityId, team: user.scopes.includes("sales_team_view"),
+      confirmedId: formText(formData, "confirmed_similar_id") || null,
+    });
     const attachments = [];
 
     // The activity (and any resolved follow-up) is already committed. Retrying
