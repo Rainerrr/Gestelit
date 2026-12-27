@@ -267,7 +267,7 @@ function ShellRouter({ children }: { children: ReactNode }) {
     () => navItemsForRole(role, { hr }).flatMap((item) => (item.badge ? [item.badge] : [])),
     [role, hr],
   );
-  const badges = useNavBadges(role, { hr, enabled: role === "admin" || role === "purchasing", sources: badgeSources });
+  const badges = useNavBadges(role, { hr, enabled: role === "admin" || role === "purchasing", defer: onSales, sources: badgeSources });
   const groups = useNavGroups(role, hr, badges);
 
   // Sales roles keep the sales chrome. Admin viewing /sales/* stays in the portal shell (admin spec §2.2): the same

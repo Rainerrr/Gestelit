@@ -76,7 +76,7 @@ export type FollowUpList = { items: FollowUpItem[]; counts: { overdue: number; t
 /** The viewer's own open follow-ups that are overdue or due today. */
 export async function listDueFollowUps(options: { includeUpcoming?: boolean; signal?: AbortSignal } = {}): Promise<FollowUpList> {
   const json = await salesFetch<{ followUps?: RawFollowUp[]; followUpCounts?: { total?: number; overdue?: number; dueToday?: number } }>(
-    withQuery("/api/sales/dashboard", { scope: "personal" }), { signal: options.signal },
+    withQuery("/api/sales/dashboard", { scope: "personal", view: "followups" }), { signal: options.signal },
   );
   const today = israelDate();
   const all = (json.followUps ?? []).map((row) => toItem(row, today));

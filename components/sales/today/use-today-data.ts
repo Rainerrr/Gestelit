@@ -133,14 +133,14 @@ export const TODAY = {
   followUpsMine: resource("today:followups:mine", (signal) => listDueFollowUps({ signal })),
   quotesMine: resource("today:quotes:mine", (signal) => listQuotes({}, signal)),
   jobs: (scope: "mine" | "all") => resource(`today:jobs:${scope}`, (signal) => listJobs({ open: true, scope, limit: 200 }, signal)),
-  recentMine: resource("today:activity:mine:recent", (signal) => listActivities({ scope: "mine", pageSize: 5, summary: false }, signal)),
-  weekMine: resource("today:activity:mine:week", (signal) => listActivities({ scope: "mine", period: "week", pageSize: 1, summary: false }, signal)),
+  recentMine: resource("today:activity:mine:recent", (signal) => listActivities({ scope: "mine", pageSize: 5, summary: false, projection: "recent" }, signal)),
+  weekMine: resource("today:activity:mine:week", (signal) => listActivities({ scope: "mine", period: "week", pageSize: 1, projection: "totals" }, signal)),
   kpiPersonal: resource("today:kpi:personal", (signal) => getMonthInvoiced(signal)),
   dormantAttention: resource("today:dormant:attention", (signal) => listDormant({ bucket: "attention", limit: 1 }, signal)),
   // pageSize 200: if an older server answers without a summary, the counts come from today's rows.
-  teamToday: resource("today:activity:team:today", (signal) => listActivities({ scope: "team", period: "today", pageSize: 200 }, signal)),
-  teamRecent: resource("today:activity:team:recent", (signal) => listActivities({ scope: "team", pageSize: 5, summary: false }, signal)),
-  teamOverdue: resource("today:activity:team:overdue", (signal) => listActivities({ scope: "team", status: "follow_up", due: "late", pageSize: 1 }, signal)),
+  teamToday: resource("today:activity:team:today", (signal) => listActivities({ scope: "team", period: "today", pageSize: 200, projection: "totals" }, signal)),
+  teamRecent: resource("today:activity:team:recent", (signal) => listActivities({ scope: "team", pageSize: 5, summary: false, projection: "recent" }, signal)),
+  teamOverdue: resource("today:activity:team:overdue", (signal) => listActivities({ scope: "team", due: "late", pageSize: 1, projection: "totals" }, signal)),
   teamQuotes: resource("today:quotes:team", (signal) => listTeamQuotes(signal)),
 };
 

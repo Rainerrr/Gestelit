@@ -185,7 +185,7 @@ onClientCacheClear(() => {
   computedAlerts = null;
 });
 
-export function useNavBadges(role: PortalRole | null | undefined, options: { hr?: boolean; enabled?: boolean; sources?: readonly BadgeSource[] } = {}): NavBadges {
+export function useNavBadges(role: PortalRole | null | undefined, options: { hr?: boolean; enabled?: boolean; defer?: boolean; sources?: readonly BadgeSource[] } = {}): NavBadges {
   const memoryKey = `${role ?? ""}|${options.hr ? 1 : 0}|${options.sources ? [...options.sources].sort().join(",") : ""}`;
   const [badges, setBadges] = useState<NavBadges>(() => lastBadges.get(memoryKey) ?? {});
   const [version, setVersion] = useState(0);
@@ -223,13 +223,16 @@ export function useNavBadges(role: PortalRole | null | undefined, options: { hr?
       lastBadges.set(memoryKey, next);
       setBadges(next);
     };
-    void run();
+    // Give the sales page priority over the six unrelated admin badge reads.
+    const deferred = options.defer ? setTimeout(() => void run(), 15_000) : undefined;
+    if (!options.defer) void run();
     const timer = setInterval(() => void run(), POLL_MS);
     return () => {
+      clearTimeout(deferred);
       clearInterval(timer);
       controller.abort();
     };
-  }, [enabled, role, hr, version, sourcesKey, memoryKey]);
+  }, [enabled, role, hr, version, sourcesKey, memoryKey, options.defer]);
 
   return badges;
 }

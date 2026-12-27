@@ -21,6 +21,18 @@ export async function GET(request: Request) {
     const teamWide = scope === "team";
     // Server cache per viewer and parameters (lib/server/app-cache.ts); every app write drops it.
     const query = searchParamsKey(new URL(request.url).searchParams);
+    // The Today queue needs only due dates. Avoid rebuilding the portfolio,
+    // recent log and financial totals on every personal follow-up refresh.
+    if (query.view === "followups" && !teamWide) {
+      const result = await cachedAppRead("sales-personal-followups", { u: user.id }, () =>
+        fetchOpenSalesFollowUps({ salesUserId: user.id, limit: 30 }),
+      );
+      return NextResponse.json({
+        scope,
+        followUps: result.rows,
+        followUpCounts: { total: result.total, overdue: result.overdue, dueToday: result.dueToday, today: result.today },
+      }, { headers: { "Cache-Control": "private, no-store" } });
+    }
     const [summary, followUps, recent, portfolio] = await cachedAppRead("sales-dashboard", { u: user.id, name: user.full_name, team: canViewTeam, q: query }, () => Promise.all([
       fetchSalesUserDashboard(teamWide ? null : user.id, params),
       // Open follow-ups by follow-up date, regardless of when the activity was logged.

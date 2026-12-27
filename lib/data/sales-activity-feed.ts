@@ -105,6 +105,8 @@ export type SalesActivityFeedRow = SalesActivityPeople & {
 };
 
 export type SalesActivityFeedParams = {
+  /** Today cards either use summary counts only or five recent rows without profile fields. */
+  projection?: "totals" | "recent";
   scope: SalesActivityScope;
   clientRef?: string | null;
   /** Legacy free-text customer filter (name or code); clientRef is the exact one. */
@@ -137,6 +139,11 @@ const FEED_COLUMNS = [
   // Only the preset id leaves metadata (never the rest of it, e.g. lostReason).
   "quick_outcome:metadata->>quickOutcome",
 ].join(",");
+
+// Compact cards display a customer link, touch number, time, outcome and logger.
+const RECENT_COLUMNS = FEED_COLUMNS.split(",")
+  .filter((column) => !["account_manager", "account_manager_sales_user_id", "customer_group"].includes(column))
+  .join(",");
 
 type ScopedActivityRow = {
   id: string;
@@ -317,8 +324,15 @@ export async function fetchSalesActivityFeed(
   const wantSummary = params.summary !== false;
   // Without search terms the tier is "none" up front, so the summary runs beside the page instead of after it
   // (one Supabase round trip less on the critical path; perf, Dec 2026).
+  if (params.projection === "totals" && !terms) {
+    // Reuse the exact same authorized filters as the full list. Without any
+    // profile fields Postgres can skip the join to the entire client directory.
+    const summary = await summarizeFilteredSet(() => build(SUMMARY_COLUMNS), spec, null, null, "none");
+    return { rows: [], count: summary.total, limit, offset, scope: params.scope, sort, period: params.period ?? null, summary };
+  }
+  const compact = params.projection === "recent";
   const page = heTieredSearch<ScopedActivityRow, ReturnType<typeof build>>({
-    build: () => build(),
+    build: () => build(compact ? RECENT_COLUMNS : FEED_COLUMNS),
     spec,
     terms,
     offset,
@@ -345,7 +359,7 @@ export async function fetchSalesActivityFeed(
     customer_code: row.customer_code,
     local_client_id: row.local_client_id,
     customer_name: row.customer_name,
-    customer_group: row.customer_group,
+    customer_group: row.customer_group ?? null,
     contact_person: row.contact_person,
     contact_occurred: row.contact_occurred,
     contact_reason: reasons.get(row.id) ?? null,
@@ -359,8 +373,8 @@ export async function fetchSalesActivityFeed(
     source: row.source,
     logger_sales_user_id: row.sales_user_id,
     logger_name: row.salesperson,
-    owner_sales_user_id: row.account_manager_sales_user_id,
-    owner_name: row.account_manager,
+    owner_sales_user_id: row.account_manager_sales_user_id ?? null,
+    owner_name: row.account_manager ?? null,
     touch_no: touches.get(row.id)?.touch_no ?? null,
     touch_label: touches.get(row.id)?.touch_label ?? null,
     logged_by_viewer: row.sales_user_id === viewer.id,

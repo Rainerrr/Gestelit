@@ -39,6 +39,7 @@ export async function GET(request: Request) {
       { id: user.id, canViewTeam },
       {
         scope: scopeParam,
+        projection: params.get("projection") === "totals" ? "totals" : params.get("projection") === "recent" ? "recent" : undefined,
         sort: sortParam,
         period,
         // Without a period chip, dateFrom/dateTo are raw ISO bounds.

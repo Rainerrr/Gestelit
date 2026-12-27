@@ -112,6 +112,21 @@ describe("GET /api/sales/dashboard manager scope (A3 side bug)", () => {
     mocks.portfolio.mockResolvedValue({ rows: [], count: 0, coverage: "gestelit_only" });
   });
 
+  it("returns only personal follow-ups without loading the dashboard, even for a rep requesting team scope", async () => {
+    for (const [user, scope] of [[rep, "team"], [manager, "personal"]] as const) {
+      mocks.scope.mockResolvedValue(user);
+      const response = await dashboard(new Request(`http://localhost/api/sales/dashboard?view=followups&scope=${scope}`));
+      expect(await response.json()).toEqual({
+        scope: "personal", followUps: [], followUpCounts: { total: 0, overdue: 0, dueToday: 0, today: "2026-12-09" },
+      });
+      expect(mocks.followUps).toHaveBeenLastCalledWith({ salesUserId: user.id, limit: 30 });
+    }
+    expect(mocks.dashboard).not.toHaveBeenCalled();
+    expect(mocks.portfolio).not.toHaveBeenCalled();
+    expect(mocks.userActivities).not.toHaveBeenCalled();
+    expect(mocks.teamActivities).not.toHaveBeenCalled();
+  });
+
   it("a manager's הכל reaches the data layer as the whole team", async () => {
     mocks.scope.mockResolvedValue(manager);
     const body = await (await dashboard(new Request("http://localhost/api/sales/dashboard?scope=team"))).json();

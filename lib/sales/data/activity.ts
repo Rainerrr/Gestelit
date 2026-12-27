@@ -163,6 +163,7 @@ export type ActivityFilters = {
   sort?: "newest" | "oldest" | "callback" | null;
   /** false skips the server summary (cheaper; `summary` is then counted from the page). Default true. */
   summary?: boolean | null;
+  projection?: "totals" | "recent";
   /** 1-based page with pageSize, or raw limit/offset. */
   page?: number | null;
   pageSize?: number | null;
@@ -226,6 +227,7 @@ function apiParams(filters: ActivityFilters) {
     search: filters.q || undefined,
     sort: filters.sort || undefined,
     summary: filters.summary === false ? "0" : undefined,
+    projection: filters.projection,
     limit: Math.min(200, Math.max(1, pageSize)),
     offset: offset || undefined,
   };

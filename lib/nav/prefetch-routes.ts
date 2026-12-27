@@ -220,7 +220,9 @@ let idleScheduled = false;
  * pages one at a time (so the 0.5-CPU server is never flooded), skipping the page on screen.
  */
 export function scheduleIdlePrefetch(ctx: PrefetchContext, currentPath: string) {
-  if (idleScheduled || typeof window === "undefined") return;
+  // Sales has several concurrent reads of its own. An idle browser does not mean
+  // that the database is idle. Keep hover, touch, focus and current-page preloads.
+  if (idleScheduled || typeof window === "undefined" || /^\/sales(?:\/|$)/.test(currentPath)) return;
   idleScheduled = true;
   // At most three pages: the role's main screens, not every screen it may open.
   const paths = prefetchablePaths(ctx.role).filter((path) => path !== currentPath).slice(0, 3);
@@ -231,6 +233,8 @@ export function scheduleIdlePrefetch(ctx: PrefetchContext, currentPath: string) 
   const next = (index: number) => {
     if (index >= paths.length || currentContext?.role !== ctx.role) return;
     idle(() => {
+      // A sign-in or admin page may have scheduled this before we navigated.
+      if (window.location.pathname !== currentPath || currentContext?.role !== ctx.role || document.hidden) return;
       prefetchRoute(paths[index], currentContext);
       window.setTimeout(() => next(index + 1), 1_500);
     });

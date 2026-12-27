@@ -15,7 +15,7 @@ import { activityHref, type LoggerCount } from "./use-today-data";
 /**
  * "בצוות: דורש תשומת לב ({n})" (spec §4.3 block 4): the team's stale quotes with the rep's name and the three
  * working quote buttons, then overdue follow-ups grouped by rep: "יוסי לוי · 3 חזרות באיחור [הצג]" → the team
- * activity table with logger + status=follow_up + due=overdue (the same filter the count came from).
+ * activity table with logger + due=overdue (the same filter the count came from).
  * Progressive disclosure (H6): only the oldest 3 quotes show (each carries 3 buttons, ~150px on phone) before the
  * per-rep lines, which stay visible; "הצג את כל ההצעות ({n})" inserts the rest in place above them.
  */
@@ -23,7 +23,7 @@ import { activityHref, type LoggerCount } from "./use-today-data";
 export const TEAM_QUOTES_VISIBLE = 3;
 
 function OverdueRepRow({ rep }: { rep: LoggerCount }) {
-  const href = rep.id ? activityHref({ scope: "team", logger: rep.id, status: "follow_up", due: "overdue" }) : null;
+  const href = rep.id ? activityHref({ scope: "team", logger: rep.id, due: "overdue" }) : null;
   return (
     <div className="flex min-h-[64px] items-center gap-3 py-2 lg:min-h-11">
       <DueDot due="late" label="" className="shrink-0" />

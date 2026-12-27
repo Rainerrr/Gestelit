@@ -196,7 +196,9 @@ export function AskPanel({ variant, q, scope, client, title, closeButton, onQues
   // From a customer page the job suggestion is one of THIS customer's open jobs (none for a local customer).
   const clientCode = binaCustomerCode(client);
   const latestJob = useSalesResource(
-    empty && !session.loading && (!client || clientCode !== null) ? `ask-job|${jobScope ?? "-"}|${clientCode ?? "-"}` : null,
+    // The team view displays three team prompts. Its unused fourth suggestion
+    // should not run the all-jobs query just to render an empty conversation.
+    empty && !session.loading && effectiveScope === "personal" && (!client || clientCode !== null) ? `ask-job|${jobScope ?? "-"}|${clientCode ?? "-"}` : null,
     (signal) => listJobs({ open: true, limit: 1, scope: jobScope, customerCode: clientCode }, signal),
   );
   const customerName = client ? pageCustomer.data?.name ?? null : recent[0]?.name ?? null;
