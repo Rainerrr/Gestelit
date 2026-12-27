@@ -365,9 +365,15 @@ export function QuickReportForm({ params, variant, onDirtyChange, onSent, onCanc
       rememberType(state.type);
       rememberRecentCustomer(target);
       const id = result.activity.id;
+      const missing = result.failedAttachments ?? [];
       toast({
-        text: `נשמר · ${label} עם ${target.name}${result.quote === "failed" ? ". ההצעה לא נרשמה" : ""}`,
-        duration: 8000,
+        text: [
+          missing.length ? "הדיווח נשמר. אין לשלוח אותו שוב." : `נשמר · ${label} עם ${target.name}`,
+          missing.length ? `לא צורפו הקבצים ${missing.join(", ")}.` : "",
+          result.quote === "failed" ? "ההצעה לא נרשמה." : "",
+        ].filter(Boolean).join(" "),
+        tone: missing.length ? "danger" : undefined,
+        duration: missing.length ? 15000 : 8000,
         actions: [
           { label: "עריכה", onClick: () => router.push(reportHref(`${window.location.pathname}${window.location.search}`, { edit: id }), { scroll: false }) },
           { label: "פתיחת הלקוח", onClick: () => router.push(`/sales/clients/${encodeURIComponent(target.client_ref)}`) },

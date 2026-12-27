@@ -402,6 +402,7 @@ export type CreateActivityInput = {
 };
 
 export type CreateActivityResult = {
+  failedAttachments?: string[];
   activity: ActivityView;
   /**
    * How the follow-up was closed: "server" (same transaction), "patched" (older-server fallback), "failed" (not the
@@ -453,7 +454,7 @@ export async function createActivity(input: CreateActivityInput): Promise<Create
   if (Object.keys(metadata).length) form.set("metadata", JSON.stringify(metadata));
   for (const file of input.attachments ?? []) form.append("attachments", file);
 
-  type CreateResponse = { activity: RawRow; resolved?: { id?: unknown } | null };
+  type CreateResponse = { activity: RawRow; failedAttachments?: string[]; resolved?: { id?: unknown } | null };
   const post = (body: FormData) => salesFetch<CreateResponse>("/api/sales/activity", { method: "POST", body });
 
   let json: CreateResponse;
@@ -479,7 +480,7 @@ export async function createActivity(input: CreateActivityInput): Promise<Create
     }
   }
   invalidateSales();
-  return { activity: toActivityView(json.activity ?? {}), resolved };
+  return { activity: toActivityView(json.activity ?? {}), resolved, failedAttachments: json.failedAttachments };
 }
 
 export type ActivityPatch = Partial<Omit<CreateActivityInput, "outcome" | "attachments" | "resolvesActivityId">>;

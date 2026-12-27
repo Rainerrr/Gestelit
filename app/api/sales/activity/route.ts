@@ -146,20 +146,28 @@ export async function POST(request: Request) {
     const activity = await createSalesActivityForUser(user, formPayload(formData), { resolvesActivityId });
     const attachments = [];
 
+    // The activity (and any resolved follow-up) is already committed. Retrying
+    // the whole form on a storage failure would create a second activity.
+    const failedAttachments: string[] = [];
     for (const file of files) {
-      const uploaded = await uploadSalesAttachmentToStorage(file, {
-        pathPrefix: `${user.id}/${activity.id}`,
-      });
-      attachments.push(await createSalesActivityAttachment({
-        salesActivityId: activity.id,
-        salesUserId: user.id,
-        fileName: file.name,
-        fileType: file.type,
-        fileSize: file.size,
-        storageBucket: "sales-activity-attachments",
-        storagePath: uploaded.path,
-        publicUrl: uploaded.publicUrl,
-      }));
+      try {
+        const uploaded = await uploadSalesAttachmentToStorage(file, {
+          pathPrefix: `${user.id}/${activity.id}`,
+        });
+        attachments.push(await createSalesActivityAttachment({
+          salesActivityId: activity.id,
+          salesUserId: user.id,
+          fileName: file.name,
+          fileType: file.type,
+          fileSize: file.size,
+          storageBucket: "sales-activity-attachments",
+          storagePath: uploaded.path,
+          publicUrl: uploaded.publicUrl,
+        }));
+      } catch {
+        failedAttachments.push(file.name);
+        console.error("SALES_ACTIVITY_ATTACHMENT_FAILED", { activityId: activity.id });
+      }
     }
 
     // A follow-up dated today or earlier shows on the bell immediately, not only after the morning cron.
@@ -173,6 +181,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       activity: { ...activity, attachments },
+      ...(failedAttachments.length ? { failedAttachments } : {}),
       ...(resolvesActivityId ? { resolved: { id: resolvesActivityId } } : {}),
     }, { status: 201 });
   } catch (error) {

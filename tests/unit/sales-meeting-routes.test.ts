@@ -1,8 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  scope: vi.fn(), create: vi.fn(), feed: vi.fn(), dashboard: vi.fn(), followUps: vi.fn(), userActivities: vi.fn(),
+  scope: vi.fn(), upload: vi.fn(), create: vi.fn(), feed: vi.fn(), dashboard: vi.fn(), followUps: vi.fn(), userActivities: vi.fn(),
   teamActivities: vi.fn(), portfolio: vi.fn(), pending: vi.fn(),
+}));
+vi.mock("@/lib/utils/storage", async (original) => ({
+  ...(await original<typeof import("@/lib/utils/storage")>()), uploadSalesAttachmentToStorage: mocks.upload,
 }));
 vi.mock("@/lib/auth/sales-session", () => ({ requireSalesScope: mocks.scope }));
 vi.mock("@/lib/data/sales-log", () => ({
@@ -40,6 +43,21 @@ describe("POST /api/sales/activity quick report (B1)", () => {
     vi.resetAllMocks();
     mocks.scope.mockResolvedValue(rep);
     mocks.create.mockImplementation(async (_user, input) => ({ id: "new", next_action_date: null, ...input }));
+  });
+
+  it("returns the saved report and a file warning after a storage failure", async () => {
+    mocks.upload.mockRejectedValue(new Error("private details"));
+    const body = new FormData();
+    body.set("customer_code", "1");
+    body.set("quick_outcome", "talked");
+    body.set("raw_note", "בדיקה");
+    body.append("attachments", new Blob(["proof"], { type: "image/png" }), "proof.png");
+    const response = await createActivity(new Request("http://localhost/api/sales/activity", { method: "POST", body }));
+    expect(response.status).toBe(201);
+    const result = await response.json();
+    expect(result).toMatchObject({ activity: { id: "new", attachments: [] }, failedAttachments: ["proof.png"] });
+    expect(JSON.stringify(result)).not.toContain("private details");
+    expect(mocks.create).toHaveBeenCalledTimes(1);
   });
 
   it("a preset fills type, status, contact and the note", async () => {

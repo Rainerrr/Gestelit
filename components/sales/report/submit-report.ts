@@ -9,6 +9,7 @@ import { buildCreateInput, buildPatch, buildQuoteInput, type ReportState } from 
  */
 
 export type SubmitResult = {
+  failedAttachments?: string[];
   activity: ActivityView;
   resolved: CreateActivityResult["resolved"];
   /** null = no quote asked; "failed" = the report was saved but the quote was not. */
@@ -22,7 +23,7 @@ export async function submitReport(state: ReportState, options: { resolves?: str
   if (quoteInput) {
     quote = await createQuote({ ...quoteInput, note: null }).then(() => "created" as const, () => "failed" as const);
   }
-  return { activity: result.activity, resolved: result.resolved, quote };
+  return { ...result, quote };
 }
 
 export async function saveReportEdit(id: string, state: ReportState, original: ActivityView): Promise<ActivityView> {
