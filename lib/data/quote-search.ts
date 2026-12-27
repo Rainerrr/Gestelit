@@ -73,21 +73,21 @@ function canSee(q: SourceQuote, viewer: Viewer) {
 }
 
 // Compare one component at a time. Matching a cover size and a different inside page count is misleading.
-function likeness(a: SourceQuote, b: SourceQuote) {
+function likeness(a: SourceQuote, b: SourceQuote, sizeKey: (s: string) => string) {
   if (a.id === b.id) return 0;
   let best = 0;
   for (const p of a.parts)
     for (const other of b.parts) {
-      const size = !!p.size && normalize(p.size) === normalize(other.size);
+      const size = !!p.size && sizeKey(p.size) === sizeKey(other.size);
       const pages = !!p.pages && p.pages === other.pages;
-      const title = !!p.title && normalize(p.title) === normalize(other.title);
+      const title = !!p.title && p.title === other.title;
       if (title || (size && (pages || !p.pages)))
         best = Math.max(
           best,
           Number(size) * 3 + Number(pages) * 3 + Number(title) * 2 + Number(!!p.colors && p.colors === other.colors),
         );
     }
-  if (a.title && normalize(a.title) === normalize(b.title)) best += 4;
+  if (a.title && a.title === b.title) best += 4;
   return best ? best + Number(!!a.quantity && a.quantity === b.quantity) + Number(a.code !== null && a.code === b.code) : 0;
 }
 
@@ -99,6 +99,15 @@ export function findQuotes(entries: Entry[], viewer: Viewer, f: QuoteFilter, lim
   const size = normalize(f.size ?? "");
   const ref = f.similar ? entries.find((e) => e.row.id === f.similar && canSee(e.row, viewer))?.row : null;
   if (f.similar && !ref) throw new Error("SALES_QUOTE_NOT_FOUND");
+  // Sizes repeat across most components. Normalize each distinct size once per search.
+  const normalizedSizes = new Map<string, string>();
+  function sizeKey(s: string) {
+    const known = normalizedSizes.get(s);
+    if (known !== undefined) return known;
+    const key = normalize(s);
+    normalizedSizes.set(s, key);
+    return key;
+  }
   const matches: { row: SourceQuote; score: number }[] = [];
   for (const { row, customer: name, text } of entries) {
     if (!canSee(row, viewer)) continue;
@@ -112,10 +121,10 @@ export function findQuotes(entries: Entry[], viewer: Viewer, f: QuoteFilter, lim
     if (f.quantity && row.quantity !== f.quantity && !row.parts.some((p) => p.quantity === f.quantity)) continue;
     if (
       (size || f.pages) &&
-      !row.parts.some((p) => (!size || size === normalize(p.size)) && (!f.pages || f.pages === p.pages))
+      !row.parts.some((p) => (!size || size === sizeKey(p.size)) && (!f.pages || f.pages === p.pages))
     )
       continue;
-    const score = ref ? likeness(ref, row) : 1;
+    const score = ref ? likeness(ref, row, sizeKey) : 1;
     if (score) matches.push({ row, score });
   }
   // Source index is newest first. Preserve that order for tied similarity scores.

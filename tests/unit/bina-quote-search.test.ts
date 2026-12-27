@@ -61,7 +61,7 @@ describe("BINA quote history", () => {
     await expect(quoteQuery({ team: true }, { id: "rep", team: false })).rejects.toThrow("INVALID");
   });
   it("copies specs without carrying a quote number, customer or status", () => {
-    expect(quoteDraft(common)).toContain("21×15");
+    expect(quoteDraft(common)).toContain("\u206621×15\u2069");
     expect(quoteDraft(common)).toContain("עטיפה מבריקה");
     expect(quoteDraft(common)).not.toContain("125");
     expect(quoteDraft(common)).not.toContain(common.customer);

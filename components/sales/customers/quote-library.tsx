@@ -9,7 +9,7 @@ import { PageHeader } from "@/components/sales/ui/page-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { partText, quoteDraft, type HistoricalQuote, type QuoteMatches } from "@/lib/sales/bina-quotes";
+import { dimensions, partText, quoteDraft, type HistoricalQuote, type QuoteMatches } from "@/lib/sales/bina-quotes";
 import { date } from "@/lib/sales/format";
 import { useSalesSession } from "@/lib/sales/use-sales-session";
 import { salesFetch, withQuery } from "@/lib/sales/fetcher";
@@ -122,7 +122,12 @@ export function QuoteLibrary() {
         title="הצעות מחיר מבינה"
         showTitleOnPhone
         back={{ href: "/sales/clients", label: "לקוחות" }}
-        context="חיפוש במפרטים ובמחירים קודמים"
+        context={
+          <>
+            <span className="lg:hidden font-bold text-foreground">הצעות מחיר מבינה</span>
+            <span className="hidden lg:inline">חיפוש במפרטים ובמחירים קודמים</span>
+          </>
+        }
       />
       {session.user ? (
         <Library
@@ -252,21 +257,29 @@ function Library({ client, name, canAsk, canWrite }: { client: string; name: str
               })}
             </span>
           </div>
-          {!data.rows.length && <p>לא נמצאו הצעות תואמות בהצעות הזמינות לך. נסו להסיר מסנן או לחפש בשם חלקי.</p>}
+          {!data.rows.length && (
+            <p>
+              {["bina:50319", "bina:518358", "bina:520871"].includes(client)
+                ? "זהו כרטיס משותף. חפשו את שם הלקוח או את מספר ההצעה בכל ההצעות הזמינות לכם."
+                : "לא נמצאו הצעות תואמות בהצעות הזמינות לך. נסו להסיר מסנן או לחפש בשם חלקי."}
+            </p>
+          )}
           <div className="divide-y rounded-xl border bg-card">
             {data.rows.map((q) => (
               <details key={q.id} className="group">
                 <summary className="flex items-center gap-3 cursor-pointer list-none p-3 hover:bg-accent/40 md:p-4 [&::-webkit-details-marker]:hidden">
                   <div className="grid grow min-w-0 gap-x-3 gap-y-1 md:grid-cols-[8rem_minmax(0,1fr)_9rem_12rem] md:items-center">
-                    <div className="text-xs text-muted-foreground md:grid">
+                    <div className="flex items-start gap-2 text-xs text-muted-foreground md:flex-col md:gap-0.5">
                       <bdi dir="ltr" className="text-primary font-medium text-sm">
                         #{q.number}
                       </bdi>{" "}
-                      · {q.date ? date(q.date) : "ללא תאריך"} {q.id.startsWith("sales-") ? " · כללית" : ""}
+                      <bdi>{q.date ? date(q.date) : "ללא תאריך"}</bdi> {q.id.startsWith("sales-") ? " · כללית" : ""}
                     </div>
                     <div className="min-w-0">
                       <strong>{q.customer || "ללא שם לקוח"}</strong>
-                      <p className="truncate text-sm text-muted-foreground">{q.title || q.parts[0]?.title || "ללא כותרת"}</p>
+                      <p className="truncate text-sm text-muted-foreground">
+                        {dimensions(q.title || q.parts[0]?.title || "ללא כותרת")}
+                      </p>
                     </div>
                     <div className="text-sm">
                       {q.quantity ? q.quantity.toLocaleString("he-IL") + " יח׳" : q.parts.length + " שורות"}
@@ -276,7 +289,7 @@ function Library({ client, name, canAsk, canWrite }: { client: string; name: str
                   <ChevronDown className="size-4 shrink-0 transition-transform group-open:rotate-180" />
                 </summary>
                 <div className="bg-muted/35 space-y-3 px-4 py-4 text-sm border-t">
-                  <p className="font-medium">{q.title}</p>
+                  <p className="font-medium">{dimensions(q.title)}</p>
                   {q.parts.map((p, i) => (
                     <p key={i} className="border-s-2 border-primary/50 ps-3 leading-6">
                       {partText(p)}

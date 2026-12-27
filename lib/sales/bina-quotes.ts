@@ -20,10 +20,18 @@ export type HistoricalQuote = {
 };
 export type QuoteMatches = { rows: HistoricalQuote[]; total: number; synced: string; full: string };
 
+// Isolate dimensions in RTL text, including copied text and downloaded drafts.
+export function dimensions(text: string) {
+  return text.replace(
+    /\d+(?:[.,]\d+)?(?:\s*[xX*×]\s*\d+(?:[.,]\d+)?)+/g,
+    (value) => "\u2066" + value.replace(/\s*[xX*×]\s*/g, "×") + "\u2069",
+  );
+}
+
 export function partText(part: QuotePart) {
   return [
-    part.title,
-    part.size.replace(/(\d)\s*[*xX]\s*(?=\d)/g, "$1×"),
+    dimensions(part.title),
+    dimensions(part.size),
     part.pages && part.pages + " עמ׳",
     part.colors && (part.colors === 1 ? "צבע אחד" : part.colors + " צבעים"),
     part.quantity && part.quantity.toLocaleString("he-IL") + " יח׳",
@@ -33,7 +41,7 @@ export function partText(part: QuotePart) {
 }
 
 export function quoteDraft(q: HistoricalQuote) {
-  return [q.title, q.quantity && "כמות " + q.quantity.toLocaleString("he-IL"), ...q.parts.map(partText)]
+  return [dimensions(q.title), q.quantity && "כמות " + q.quantity.toLocaleString("he-IL"), ...q.parts.map(partText)]
     .filter(Boolean)
     .join("\n");
 }
