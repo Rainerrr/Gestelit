@@ -20,6 +20,6 @@ writes. Unchanged partitions are reused. Retain old partitions while a manifest
 can still be cached. Never grant public bucket access or log source rows.
 
 The cache shares immutable data across requests. Customer authorization is
-re-read for each request. Historical prices have no inferred VAT or currency.
+re-read for each request. Historical quote amounts are ILS by company policy. VAT is never inferred.
 Missing dates are excluded from bounded searches. Current prices, internal cost
 breakdowns and production machine settings are outside this library.

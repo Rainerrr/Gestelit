@@ -22,7 +22,7 @@ export function salesActivityPlan(args: Record<string, unknown>): { mode: Mode; 
   const mode: Mode = (SALES_TABLE_MODES as readonly string[]).includes(String(args.mode)) ? (args.mode as Mode) : "by_salesperson";
   const filters: NonNullable<SalesAnalyticsPlan["filters"]> = [];
   if (typeof args.from === "string" && ISO_DAY.test(args.from)) filters.push({ column: "event_at", op: "gte", value: args.from });
-  if (typeof args.to === "string" && ISO_DAY.test(args.to)) filters.push({ column: "event_at", op: "lte", value: `${args.to}T23:59:59` });
+  if (typeof args.to === "string" && ISO_DAY.test(args.to)) filters.push({ column: "event_at", op: "lte", value: args.to });
   for (const [arg, column] of [["customer", "customer_name"], ["salesperson", "salesperson"]] as const) {
     const value = typeof args[arg] === "string" ? (args[arg] as string).trim().slice(0, 80) : "";
     if (value) filters.push({ column, op: "contains", value });

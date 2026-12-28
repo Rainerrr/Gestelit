@@ -17,7 +17,7 @@ import { askHref } from "@/lib/sales/overlay-links";
 
 function price(q: HistoricalQuote) {
   return q.price
-    ? q.price.toLocaleString("he-IL", { maximumFractionDigits: 4 }) + " " + (q.currency || "· מטבע לא צוין")
+    ? q.price.toLocaleString("he-IL", { maximumFractionDigits: 4 }) + " ₪"
     : "ללא מחיר";
 }
 
@@ -25,9 +25,8 @@ function Draft({ quote: q, close }: { quote: HistoricalQuote; close: () => void 
   const [customer, setCustomer] = useState(q.customer);
   const [body, setBody] = useState(quoteDraft(q));
   const [amount, setAmount] = useState(String(q.price ?? ""));
-  const [currency, setCurrency] = useState(q.currency ?? "");
   const [message, setMessage] = useState("");
-  const text = ["טיוטת הצעת מחיר", customer, body, amount && "מחיר מוצע " + amount + " " + (currency || "(יש לאמת מטבע)")]
+  const text = ["טיוטת הצעת מחיר", customer, body, amount && "מחיר מוצע " + amount + " ₪"]
     .filter(Boolean)
     .join("\n\n");
   function save() {
@@ -49,7 +48,7 @@ function Draft({ quote: q, close }: { quote: HistoricalQuote; close: () => void 
         <DialogHeader>
           <DialogTitle>טיוטה מהצעה {q.number}</DialogTitle>
           <DialogDescription>
-            המחיר היסטורי. בדקו מחיר, מטבע ומע״מ לפני שימוש. הטיוטה זמנית ותימחק בסגירה. אין שליחה או שינוי בבינה.
+            המחיר היסטורי. בדקו מחיר ומע״מ לפני שימוש. הטיוטה זמנית ותימחק בסגירה. אין שליחה או שינוי בבינה.
           </DialogDescription>
         </DialogHeader>
         <label>
@@ -65,16 +64,10 @@ function Draft({ quote: q, close }: { quote: HistoricalQuote; close: () => void 
             onChange={(e) => setBody(e.target.value)}
           />
         </label>
-        <div className="grid grid-cols-2 gap-3">
-          <label>
-            מחיר מוצע
-            <Input inputMode="decimal" dir="ltr" value={amount} onChange={(e) => setAmount(e.target.value)} />
-          </label>
-          <label>
-            מטבע
-            <Input value={currency} placeholder="לא צוין בבינה" onChange={(e) => setCurrency(e.target.value)} />
-          </label>
-        </div>
+        <label>
+          מחיר מוצע (₪)
+          <Input inputMode="decimal" dir="ltr" value={amount} onChange={(e) => setAmount(e.target.value)} />
+        </label>
         <div className="flex flex-wrap gap-2">
           <Button
             onClick={async () => {

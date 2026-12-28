@@ -1,3 +1,4 @@
+import { activityBoardDays } from "@/lib/ai/query/activity-calendar";
 import type { XlsxColumn, XlsxSheet, XlsxWorkbookSpec } from "@/lib/export/xlsx";
 import { validateSalesAnalyticsPlan, type SalesAnalyticsPlan } from "@/lib/ai/query/plan";
 import { runSalesAnalyticsQuery, type SalesQueryResult } from "@/lib/ai/query/sales-execute";
@@ -102,12 +103,7 @@ export function boardRangeFromPlan(plan: unknown, scope: "personal" | "team", no
   if (scope !== "team" || !plan || typeof plan !== "object") return null;
   const value = plan as Partial<SalesAnalyticsPlan>;
   if (value.dataset !== "sales_activity" || !value.measures || !Array.isArray(value.groupBy) || value.groupBy.length !== 1 || value.groupBy[0] !== "salesperson") return null;
-  const filters = value.filters ?? [];
-  if (filters.some((filter) => filter.column !== "event_at")) return null;
-  const day = (filter: { value?: unknown } | undefined) => (typeof filter?.value === "string" && /^\d{4}-\d{2}-\d{2}/.test(filter.value) ? filter.value.slice(0, 10) : null);
-  const from = day(filters.find((filter) => filter.op === "gte" || filter.op === "gt"));
-  const to = day(filters.find((filter) => filter.op === "lte" || filter.op === "lt")) ?? israelDate(now);
-  return from && from <= to ? { from, to } : null;
+  return activityBoardDays(value.filters ?? [], israelDate(now));
 }
 
 const LABELS: Record<string, { label: string; type?: "number" | "date"; width?: number }> = {

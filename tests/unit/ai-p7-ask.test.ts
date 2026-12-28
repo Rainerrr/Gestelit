@@ -185,7 +185,7 @@ describe("tools (§4.6)", () => {
   it("sales activity per salesperson is a counted, team-scoped plan", () => {
     const { mode, plan } = salesActivityPlan({ mode: "by_salesperson", from: "2026-12-01", to: "2026-12-09" });
     expect(mode).toBe("by_salesperson");
-    expect(plan).toMatchObject({ groupBy: ["salesperson"], measures: [{ op: "count" }], filters: [{ column: "event_at", op: "gte", value: "2026-12-01" }, { column: "event_at", op: "lte", value: "2026-12-09T23:59:59" }] });
+    expect(plan).toMatchObject({ groupBy: ["salesperson"], measures: [{ op: "count" }], filters: [{ column: "event_at", op: "gte", value: "2026-12-01" }, { column: "event_at", op: "lte", value: "2026-12-09" }] });
     expect(salesActivityPlan({ mode: "list" }).plan.columns).toContain("raw_note");
   });
   it("labour refuses every role without HR access, before reading anything", async () => {

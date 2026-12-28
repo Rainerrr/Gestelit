@@ -135,7 +135,8 @@ export function findQuotes(entries: Entry[], viewer: Viewer, f: QuoteFilter, lim
   const rows = matches.slice(offset, offset + limit).map(({ row }) => {
     const { rep, ...safe } = row;
     void rep;
-    return safe;
+    // BINA quotes are always in shekels, including archived rows with a blank source field.
+    return { ...safe, currency: "ILS" };
   });
   return { rows, total: matches.length };
 }

@@ -81,3 +81,8 @@ describe("BINA quote history", () => {
     expect(quoteDraft(common)).not.toContain(common.customer);
   });
 });
+
+it("returns ILS for existing private quote snapshots that omitted currency", () => {
+  const result = findQuotes(data, mine, { number: 125 });
+  expect(result.rows[0]).toMatchObject({ price: 2540, currency: "ILS" });
+});
