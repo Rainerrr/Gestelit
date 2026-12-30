@@ -59,7 +59,7 @@ export function ProcurementDataCheckTable({ check }: { check: CheckResponse }) {
                 {grain.grainLabel}
                 {statusWord[grain.status].tone ? <StatusMark text={statusWord[grain.status].label} tone={statusWord[grain.status].tone ?? "muted"} /> : null}
               </p>
-              {grainNotes[grain.grain] ? <p className="mt-0.5 text-[12px] leading-5 text-muted-foreground">{grainNotes[grain.grain]}</p> : null}
+              {grain.status==="synced" ? <p className="mt-0.5 text-[12px] leading-5 text-muted-foreground">שורות עסקיות עם שיוך למסמך · כולל יחידות מחושבות {grain.knownGap}</p> : grainNotes[grain.grain] ? <p className="mt-0.5 text-[12px] leading-5 text-muted-foreground">{grainNotes[grain.grain]}</p> : null}
             </div>
             <dl className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)] gap-x-3 gap-y-1 text-[13px]">
               <dt className="text-[12px] text-muted-foreground">שורות</dt>

@@ -122,6 +122,7 @@ const ORIGIN_ORDER: Record<PaperOrigin, number> = { local: 0, import: 1, unknown
 export function paperYearFigures(board: BoardRow[], year: number) {
   let tons = 0;
   let importTons = 0;
+  let incomplete = false;
   let hasTons = false;
   let priceAmount = 0;
   let priceTons = 0;
@@ -130,6 +131,7 @@ export function paperYearFigures(board: BoardRow[], year: number) {
     if (!cell || cell.tons == null) continue;
     hasTons = true;
     tons += cell.tons;
+    if(row.origin==="unknown" && cell.tons !== 0) incomplete = true;
     if (row.origin === "import") importTons += cell.tons;
     if (cell.pricePerTon != null && cell.pricedTons > 0) {
       priceAmount += cell.pricePerTon * cell.pricedTons;
@@ -139,6 +141,6 @@ export function paperYearFigures(board: BoardRow[], year: number) {
   return {
     tons: hasTons ? tons : null,
     pricePerTon: priceTons > 0 ? priceAmount / priceTons : null,
-    importShare: hasTons && tons > 0 ? (importTons / tons) * 100 : null,
+    importShare: !incomplete && hasTons && tons > 0 ? (importTons / tons) * 100 : null,
   };
 }

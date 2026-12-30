@@ -1,5 +1,6 @@
 "use client";
 
+import {ImportRegister} from "../../_components/purchase-insights";
 import { useEffect, useMemo } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
@@ -83,7 +84,7 @@ export function ImportFilesList() {
 
   const figures: FigureItem[] = imports.data ? [
     { key: "import", label: "₪ לטון יבוא", value: importPerTon == null ? "—" : <Money value={importPerTon} />, title: "ממוצע משוקלל לפי טון; תיק סופי לפי בפועל, תיק פתוח לפי הערכה" },
-    { key: "local", label: "₪ לטון מקומי", value: localPerTon == null ? "—" : <Money value={localPerTon} />, title: "אותן משפחות ושנים, רכש בש״ח מספקים שלא סווגו כיבוא" },
+    { key: "local", label: "₪ לטון מקומי", value: localPerTon == null ? "—" : <Money value={localPerTon} />, title: "אותן משפחות ושנים, רכש בש״ח מספקים שסווגו כמקומיים" },
     { key: "gap", label: "פער יבוא מול מקומי", value: gap == null ? "—" : <Delta value={gap} good="down" className="text-[18px] xl:text-[20px]" /> },
     { key: "open", label: "תיקים פתוחים", value: int(open), href: filters.hrefFor({ state: state === "estimated" ? null : "estimated" }), active: state === "estimated" },
   ] : [];
@@ -154,9 +155,11 @@ export function ImportFilesList() {
         tabs={tabs}
         primary={newButton}
         actions={[<AskChip key="ask" label="השוואת עלות לטון בין תיקים" prompt="השוואת עלות מועמסת לטון בין תיקי היבוא, ומול רכש מקומי של אותה משפחה." requires="get_landed_costs" />]}
-        exportSlot={<ExportButton filename={xlsxFilename("תיקי יבוא", { search: q || null, to: new Date() })} sheets={[exportSheet]} details={{ title: "תיקי יבוא · עלות מועמסת", range: "כל התיקים", generatedBy: user?.full_name || user?.email || null, filters: { ...(q ? { "חיפוש": q } : {}), ...(state ? { "מצב": STATE_LABELS[state] } : {}) }, source: "תיקי יבוא שהוזנו במערכת; רכש מקומי מ-BINA", caveats: ["תיק סופי לפי סכומים בפועל, תיק פתוח לפי הערכה. פיקדון מוחזר אינו עלות.", "מקומי = רכש בש״ח של אותה משפחת נייר באותה שנה מספקים שלא סווגו כיבוא."] }} disabled={!rows.length} />}
+        exportSlot={<ExportButton filename={xlsxFilename("תיקי יבוא", { search: q || null, to: new Date() })} sheets={[exportSheet]} details={{ title: "תיקי יבוא · עלות מועמסת", range: "כל התיקים", generatedBy: user?.full_name || user?.email || null, filters: { ...(q ? { "חיפוש": q } : {}), ...(state ? { "מצב": STATE_LABELS[state] } : {}) }, source: "תיקי יבוא שהוזנו במערכת; רכש מקומי מ-BINA", caveats: ["תיק סופי לפי סכומים בפועל, תיק פתוח לפי הערכה. פיקדון מוחזר אינו עלות.", "מקומי = רכש בש״ח של אותה משפחת נייר באותה שנה מספקים שסווגו כמקומיים."] }} disabled={!rows.length} />}
         screen={{ screen: "imports", filters: { ...(q ? { "חיפוש": q } : {}), ...(state ? { "מצב": STATE_LABELS[state] } : {}) }, counts: { rows: rows.length, open } }}
       />
+      <ImportRegister/>
+      <h2 className="pt-2 text-sm font-semibold">תיקי עלות שהוזנו במערכת</h2>
       <FigureStrip items={figures} loading={imports.loading} ariaLabel="סיכום תיקי יבוא" note={paper.error ? "מחירי מקומי לא נטענו" : undefined} />
       <Toolbar>
         <SearchBox value={q} onApply={(value) => filters.set({ q: value || null })} placeholder="אסמכתא, ספק, נמל או משפחה" label="חיפוש תיק" className="w-full sm:w-[300px]" />
@@ -175,7 +178,7 @@ export function ImportFilesList() {
         error={imports.error}
         onRetry={imports.retry}
         totals={{ label: `סה״כ (${int(rows.length)} תיקים)` }}
-        empty={<EmptyLine text={q ? `לא נמצא תיק יבוא עבור "${q}".` : state ? "אין תיקים במצב הזה." : "עדיין לא נפתחו תיקי יבוא."} action={!q && !state ? <Link className="text-primary hover:underline" href="/purchasing/imports/new">פתיחת תיק</Link> : undefined} />}
+        empty={<EmptyLine text={q ? `לא נמצא תיק יבוא עבור "${q}".` : state ? "אין תיקים במצב הזה." : "טרם הוזנו תיקי עלות ידניים."} action={!q && !state ? <Link className="text-primary hover:underline" href="/purchasing/imports/new">פתיחת תיק</Link> : undefined} />}
         mobileRow={(row) => (
           <div className="min-w-0">
             <div className="flex items-baseline justify-between gap-3 text-[15px]"><span className="truncate"><bdi dir="ltr">{row.reference}</bdi> · {row.supplier_name}</span><span className="num shrink-0">{row.perTon == null ? "—" : <><Money value={row.perTon} /> לטון</>}</span></div>

@@ -1,3 +1,4 @@
+import { purchaseAdvisor } from "./purchase-advisor";
 import { quoteHistoryTool } from "./quote-history";
 import type { AiToolResult } from "@/lib/ai/tools/bina-tools";
 import type { PortalRole } from "@/lib/auth/portal-policy";
@@ -46,6 +47,7 @@ export type AiToolExtension = {
 
 export const aiToolExtensions: AiToolExtension[] = [
   ...procurementAiTools,
+  purchaseAdvisor,
   // p3-landed-paper: landed cost (get_landed_costs) and paper (get_paper_analysis).
   ...procurementExtraToolDefinitions.map((definition) => ({
     definition,

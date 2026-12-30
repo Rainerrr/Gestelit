@@ -5,8 +5,7 @@ import { hebrewDate } from "@/lib/format/hebrew";
  * returns (plan 0.5 / 3.1). The model is instructed to follow these rules; the
  * guards make the two most important ones hold even when it does not:
  *  1. a procurement answer opens with the date range actually queried;
- *  2. a purchasing-only answer that talks about "הזמנות" carries a warning, because no purchase-order data is
- *     synced (receipts and requests are not orders) — only when the QUESTION is about orders (admin spec §4.6:
+ *  2. a purchasing-only answer that talks about "הזמנות" carries a warning, when the dedicated order register was not queried (receipts and requests are not orders) — only when the QUESTION is about orders (admin spec §4.6:
  *     the guard is dropped when the question does not mention orders).
  */
 // get_paper_analysis reads supplier-invoice lines too (its own 5-year default, stated in range.note).
@@ -38,7 +37,7 @@ export function ensureRangeOpening(answer: string, ranges: ProcurementRangeEvide
   return `${line}\n\n${answer}`;
 }
 
-export const PURCHASE_ORDER_WARNING = "התשובה מזכירה הזמנות, אבל נתוני הזמנות רכש עדיין אינם מסונכרנים מ-BINA. השורות שנבדקו הן בקשות רכש, תעודות קליטה או חשבוניות ספק, ואינן הזמנות.";
+export const PURCHASE_ORDER_WARNING = "לבדיקת הזמנות רכש יש לשאול על הזמנות טובין בבינה. המסמכים שנבדקו כאן אינם הזמנות.";
 
 export function mentionsOrders(answer: string) {
   return /הזמנ(?:ה|ות)(?!\s+עבודה)/.test(answer);

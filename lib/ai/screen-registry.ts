@@ -137,6 +137,7 @@ const REGISTRY: Partial<Record<NavKey, ChipDef[]>> = {
   workers: [exportChip("לאקסל")],
   stations: [exportChip("לאקסל")],
   purchasing: [
+    {id:"purchase-alerts",search:"without",label:"מה דורש טיפול ברכש?",prompt:"אילו מחירים עלו, איפה יש הזדמנות לחיסכון ואילו פריטים דורשים בדיקת מלאי? צרף מספרי חשבוניות.",requires:"get_purchase_advisor"},
     { id: "q-all", search: "with", label: (context) => `כל הרכש של "${searchText(context)}" + אקסל`, prompt: (context) => `טבלה של כל הרכש של "${searchText(context)}" מתחילת השנה: ספק, תאריך ומס׳ חשבונית, פריט, כמות, מחיר יחידה וסכום, לאקסל.`, requires: "build_purchase_table" },
     { id: "q-when", search: "with", label: (context) => `מתי קנינו "${searchText(context)}" ומאיזה ספק`, prompt: (context) => `מתי קנינו "${searchText(context)}" לאחרונה, מאיזה ספק ובאיזה מחיר יחידה? טבלה לפי ספק עם מחיר אחרון.`, requires: "build_purchase_table" },
     { id: "lamination", search: "without", label: "רכש למינציה מינואר + אקסל", prompt: "טבלה של כל הרכש של למינציה מתחילת השנה: ספק, תאריך ומס׳ חשבונית, פריט, גימור, רוחב, עובי, כמות, מחיר יחידה וסכום, לאקסל.", requires: "build_purchase_table" },
@@ -149,6 +150,7 @@ const REGISTRY: Partial<Record<NavKey, ChipDef[]>> = {
     { id: "paper-5y", label: "5 שנים של מחיר לטון לפי ספק", prompt: "מחיר לטון של נייר לפי ספק וסוג נייר ב-5 השנים האחרונות. טבלה.", requires: "get_paper_analysis" },
   ],
   imports: [
+    {id:"import-documents",label:"הזמנות יבוא בבינה",prompt:"אילו הזמנות טובין סומנו כיבוא השנה ומה שווי חשבוניות הסחורה מספקי חו״ל? הפרד בין ההזמנות והחשבוניות.",requires:"get_purchase_advisor"},
     { id: "imports-per-ton", label: "השוואת עלות לטון בין תיקי יבוא", prompt: "טבלה של תיקי היבוא עם עלות לטון בהערכה ובפועל, ספק וסוג נייר.", requires: "get_landed_costs" },
     { id: "imports-vs-local", label: "תיקי יבוא מול רכש מקומי השנה", prompt: "השוואת עלות לטון: תיקי היבוא השנה מול רכש נייר מקומי באותה תקופה.", requires: "get_landed_costs" },
   ],
@@ -256,6 +258,7 @@ const STAGES: Record<string, string> = {
   build_purchase_table: "בונה טבלת רכש",
   get_open_debts: "קורא חשבוניות פתוחות",
   get_sales_period_comparison: "משווה מכירות בין תקופות",
+  get_purchase_advisor: "בודק הזמנות וחריגות רכש",
   get_procurement_analysis: "קורא שורות חשבוניות ספק",
   get_procurement_data_check: "בודק את נתוני הרכש",
   get_paper_analysis: "קורא רכש נייר",

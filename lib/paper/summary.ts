@@ -37,7 +37,7 @@ export type PaperRow = {
   /** Lines whose currency BINA left empty on the line and the header, read as ₪ (BINA's local default). */
   currency_assumed_lines?: number;
 };
-export type TonsSource = "unit" | "sheets" | "suspect";
+export type TonsSource = "estimate" | "unit" | "sheets" | "suspect";
 export type PaperAnalysis = {
   from: string;
   to: string;
@@ -62,6 +62,7 @@ export type PaperAnalysis = {
   paperTypes: string[];
   latestSync: string | null;
   coverage: {
+    estimatedImportLines?: number;
     invoiceLinesInRange: number;
     paperLines: number;
     missingUnitLines: number;

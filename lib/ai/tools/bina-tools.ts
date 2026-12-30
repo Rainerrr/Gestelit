@@ -727,7 +727,7 @@ async function runAiToolCore(name: string, args: ToolArgs, context?: AiToolConte
       const result = await runAnalyticsQuery(args);
       if (args.dataset !== "purchasing" || !result.data || typeof result.data !== "object") return result;
       // G10: label the purchasing grains so receipts/requests are never read as purchase orders.
-      return { ...result, data: { ...(result.data as Record<string, unknown>), grainLabels: { purchase_request: PROCUREMENT_GRAIN_LABELS.purchase_request, goods_receipt: PROCUREMENT_GRAIN_LABELS.goods_receipt }, grainRules: "flow_type purchase_request = בקשת רכש (request line, no business date); goods_receipt = תעודת קליטה (receipt HEADER: no item and no quantity; its item_name column holds the receipt status text, which is NOT an item or an order type such as a direct order). Neither is a purchase order (הזמנת רכש): purchase orders are not synced. Never call these rows הזמנות." } };
+      return { ...result, data: { ...(result.data as Record<string, unknown>), grainLabels: { purchase_request: PROCUREMENT_GRAIN_LABELS.purchase_request, goods_receipt: PROCUREMENT_GRAIN_LABELS.goods_receipt }, grainRules: "flow_type purchase_request = בקשת רכש (request line, no business date); goods_receipt = תעודת קליטה (receipt HEADER: no item and no quantity; its item_name column holds the receipt status text, which is NOT an item or an order type such as a direct order). This legacy projection cannot answer purchase questions. Call get_purchase_advisor for actual documents instead." } };
     }
     case "get_bina_dashboard_summary": {
       const summary = await fetchBinaDashboardSummary();

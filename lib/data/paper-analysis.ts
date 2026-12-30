@@ -1,3 +1,4 @@
+import {reconcilePaper} from "./purchase-ledger";
 import { createServiceSupabase } from "@/lib/supabase/client";
 import { compactDate } from "@/lib/calendar";
 import { cachedBina } from "@/lib/server/bina-cache";
@@ -19,7 +20,7 @@ export async function fetchPaperAnalysis(input: { from?: string; to?: string; pa
       .rpc("get_paper_analysis_v1", { date_from: from, date_to: to, paper_type_filter: paperType })
       .abortSignal(AbortSignal.timeout(20000));
     if (error || !data) throw Error("PAPER_UNAVAILABLE");
-    return data as PaperAnalysis;
+    return reconcilePaper(data as PaperAnalysis);
   });
 }
 

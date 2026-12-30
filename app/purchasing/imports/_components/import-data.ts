@@ -59,17 +59,17 @@ export function upliftPct(stage: StageSummary): number | null {
 const yearOf = (file: Pick<ImportFileRow, "order_date" | "work_year">) => (file.order_date ? Number(file.order_date.slice(0, 4)) : file.work_year ?? null);
 
 /**
- * ₪ per ton bought locally per paper family and year: ILS lines with tons from suppliers not classified as import.
- * Unclassified suppliers count as local (most of them are), and the column header says so.
+ * ₪ per ton bought locally per paper family and year: ILS lines with tons from confirmed local suppliers.
+ * Unknown origin cannot establish the domestic baseline.
  */
 export function localPriceIndex(rows: PaperRow[], originOf: (code: number | null) => PaperOrigin) {
   const index = new Map<string, { amount: number; tons: number }>();
   for (const row of rows) {
-    if (originOf(row.supplier_code) === "import" || row.currency !== "ILS" || row.tons == null || !(row.tons > 0) || row.amount == null) continue;
+    if (originOf(row.supplier_code) !== "local" || row.currency !== "ILS" || row.tons == null || !(row.tons > 0) || row.amount == null) continue;
     const key = `${row.paper_type}|${row.year}`;
     const entry = index.get(key) ?? { amount: 0, tons: 0 };
     entry.amount += row.amount;
-    entry.tons += row.tons;
+    entry.tons += row.priced_tons ?? row.tons;
     index.set(key, entry);
   }
   return index;

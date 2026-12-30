@@ -49,6 +49,10 @@ const report = {
 };
 const stubFetch = () => vi.stubGlobal("fetch", vi.fn((url: string) => {
   if (url.startsWith("/api/admin/supplier-roles")) return json({ roles: [] });
+  if(url.includes('view=purchase-alerts')) {
+    const params=new URL(url,'https://example.org').searchParams;
+    return json({range:{from:params.get("from"),to:params.get("to")},synced:"2026-12-30",counts:{rises:0,savings:0,stock:0,overruns:0},rises:[],savings:[],overruns:[],lowStock:[],importFiles:0})
+  }
   return json(report);
 }));
 

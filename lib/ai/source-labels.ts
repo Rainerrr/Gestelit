@@ -12,6 +12,7 @@ export const AI_SOURCE_LABELS: Record<string, string> = {
   mart_bina_purchase_flow: "בקשות רכש ותעודות קליטה (BINA)",
   supplier_capabilities: "יכולות ומחירוני ספקים",
   supplier_roles: "סיווג ספקים",
+  bina_purchasing_archive: "מסמכי רכש ויבוא מבינה",
   import_files: "תיקי ייבוא",
   import_cost_lines: "שורות עלות ייבוא",
   landed_cost_defaults: "ברירות מחדל לעלות ייבוא",

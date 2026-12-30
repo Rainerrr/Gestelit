@@ -68,7 +68,7 @@ describe("procurement prompt rules (owner p3-procurement-ai)", () => {
       "search by the ITEM", "ספק שלא צוין בשאלה",
       "בקשת רכש, תעודת קליטה or חשבונית ספק", "NEVER call requests, receipts or invoices הזמנות",
       "אי אפשר לקבוע כמות מהנתונים הנוכחיים", "get_procurement_data_check",
-      "supplier_role is a manual classification",
+      "supplier_role is based on BINA supplier groups and manual overrides",
       "SCREEN CONTEXT IS A HINT", "must NOT inherit the screen's date range",
       "translating or drafting a message for a supplier",
     ]) expect(instructions).toContain(rule);

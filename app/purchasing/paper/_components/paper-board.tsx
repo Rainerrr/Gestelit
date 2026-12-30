@@ -393,6 +393,7 @@ export function PaperBoard() {
             </button>
           </>
         ) : null}
+        {paper.data?.coverage.estimatedImportLines ? <> משקל היבוא ב־{paper.data.coverage.estimatedImportLines} שורות הוערך לפי כמות, מחיר ושער בבינה. </> : null}
         {unconfirmed ? <> הסיווג למשפחות ממתין לאישור רכש (<bdi className="num">{int(unconfirmed)}</bdi> שורות).</> : null}
       </Footnote>
       <Section

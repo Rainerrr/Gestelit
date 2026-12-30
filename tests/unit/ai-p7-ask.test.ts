@@ -142,7 +142,7 @@ describe("chips per screen (§4.4)", () => {
   });
   it("purchasing chips follow the page search", () => {
     expect(chipsForScreen("purchasing", { role: "purchasing", counts: {}, filters: {}, q: "מגרסה" }).map((chip) => chip.label)).toEqual(['כל הרכש של "מגרסה" + אקסל', 'מתי קנינו "מגרסה" ומאיזה ספק']);
-    expect(chipsForScreen("purchasing", { role: "purchasing", counts: {}, filters: {} }).map((chip) => chip.id)).toEqual(["lamination", "price-supplier"]);
+    expect(chipsForScreen("purchasing", { role: "purchasing", counts: {}, filters: {} }).map((chip) => chip.id)).toEqual(["purchase-alerts", "lamination", "price-supplier"]);
   });
   it("complaints and users: no AI chips; no 'סכם לי' fallback", () => {
     expect(chipsForScreen("complaints", { role: "admin", counts: {}, filters: {} })).toEqual([]);

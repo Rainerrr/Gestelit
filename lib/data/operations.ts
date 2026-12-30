@@ -1,3 +1,5 @@
+import {sourceQuality} from "./purchase-quality";
+import { normalizedLines, checkedAnalysis } from "./purchase-ledger";
 import { cachedBinaKey } from "@/lib/server/bina-cache";
 import {describeRowTimestamps} from "@/lib/ai/query/row-timestamps";
 import { createServiceSupabase } from "@/lib/supabase/client";
@@ -38,6 +40,7 @@ export async function fetchProcurementAnalysis(
       const retry = await run(mapped);
       if (matchedLines(retry) > 0) { data = retry; keyboardLayoutSearch = mapped; }
     }
+    data = await checkedAnalysis(data,from,to,keyboardLayoutSearch??search,supplierCode);
     return Object.assign(describeRowTimestamps(data), {
       appliedFilters: { from, to, search, ...(keyboardLayoutSearch ? { keyboardLayoutSearch } : {}), ...(supplierCode ? { supplierCode } : {}), ...(supplierRole ? { supplierRole } : {}) },
       range,
@@ -83,7 +86,7 @@ export async function fetchProcurementInvoiceLines(
       supplier_code: supplierCode === undefined ? null : String(supplierCode), row_limit: rowLimit,
     }).abortSignal(AbortSignal.timeout(20000));
     if (error || !data) throw Error("PROCUREMENT_LINES_UNAVAILABLE");
-    return data as ProcurementInvoiceLines;
+    return {...data,lines:await normalizedLines(data.lines,from,to)} as ProcurementInvoiceLines;
   });
 }
 /**
@@ -138,6 +141,9 @@ export async function fetchProcurementDataCheck(input: { from?: string; to?: str
   if (!validProcurementRange(from, to)) throw Error("INVALID_DATE_RANGE");
   const search = (input.search ?? "").trim().slice(0, 150);
   return cachedBinaKey(`bina:procurement-check:${JSON.stringify([from, to, search])}`, async () => {
+    if(createServiceSupabase().storage){
+      return {from,to,search,valid:true,range,appliedFilters:{from,to,search},generatedAt:new Date().toISOString(),rules:{scope:"Matched business lines only. No annotations or ambiguous headers. Includes calculated units."},grains:await sourceQuality(from,to,search)}
+    }
     const { data, error } = await createServiceSupabase().rpc("get_procurement_data_check", {
       date_from: from, date_to: to, search_text: search,
     }).abortSignal(AbortSignal.timeout(20000));

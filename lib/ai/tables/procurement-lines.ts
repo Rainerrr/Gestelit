@@ -1,3 +1,4 @@
+import { normalizedLines } from "@/lib/data/purchase-ledger";
 import { createServiceSupabase } from "@/lib/supabase/client";
 
 /**
@@ -87,5 +88,5 @@ export async function fetchProcurementInvoiceLines(
     })
     .abortSignal(signal ? AbortSignal.any([signal, timeout]) : timeout);
   if (error) throw new Error(error.code === "57014" ? "AI_TABLE_SOURCE_TIMEOUT" : "AI_TABLE_SOURCE_UNAVAILABLE");
-  return normalizeProcurementLines(data);
+  return normalizeProcurementLines({...data,lines:await normalizedLines(data.lines,params.dateFrom,params.dateTo)});
 }

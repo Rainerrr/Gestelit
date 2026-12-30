@@ -54,6 +54,7 @@ import {
   type SupplierAgg,
   type SupplierTypeFilter,
 } from "@/lib/procurement/ledger";
+import {PurchaseAlerts} from "./purchase-insights";
 import { useJson } from "./use-json";
 import { usePurchasingTabs } from "./purchasing-tabs";
 import { registerPurchasingBadges } from "./nav-badges";
@@ -520,8 +521,9 @@ export function ProcurementLedger() {
         items={figureItems}
         loading={loading}
         ariaLabel="סיכום רכש"
-        note={partial ? "מחושב מהשורות שנטענו" : undefined}
+        note={partial ? "מחושב מהשורות שנטענו" : "מחיר נטו לפי סכום השורה חלקי הכמות. יחידות מחושבות מסומנות בנפרד."}
       />
+      {!q && !supplier && !type && <PurchaseAlerts from={range.from} to={range.to}/>}
       <Toolbar>
         <SearchBox
           value={q}
