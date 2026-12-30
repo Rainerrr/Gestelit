@@ -3,6 +3,29 @@ import { importRegister, lookupPurchases, purchasingAlerts } from "@/lib/data/pu
 import { sanitizeToolText } from "@/lib/ai/safety";
 import type { AiToolExtension } from "./registry";
 
+// Keep non-direct documents for traceability without offering a second spend total.
+export function importEvidence(a: Awaited<ReturnType<typeof importRegister>>) {
+  const { invoices, orders, ...facts } = a;
+  const direct = invoices.filter((i) => i.direct);
+  const linked = invoices.filter((i) => !i.direct);
+  return {
+    ...facts,
+    orderCount: orders.length,
+    orders: orders.slice(0, 28),
+    directOverseasInvoices: direct.slice(0, 28),
+    linkedForReviewCount: linked.length,
+    linkedForReviewOnly: linked.slice(0, 28).map(({ document, supplier, code, date, orderNumbers }) => ({
+      document,
+      supplier,
+      code,
+      date,
+      orderNumbers,
+    })),
+    truncated: orders.length > 28 || direct.length > 28 || linked.length > 28,
+    rule: "Use directInvoices and directGoodsILS for direct overseas material spend. Never total orders or linkedForReviewOnly invoices. Report that group separately as linked documents excluded from direct imports. Do not infer shipment status. estimatedTons is always an estimate. No landed costs without separate get_landed_costs evidence.",
+  };
+}
+
 export const purchaseAdvisor: AiToolExtension = {
   definition: {
     type: "function",
@@ -46,15 +69,7 @@ export const purchaseAdvisor: AiToolExtension = {
         sources,
         rowCount: a.orders.length + a.invoices.length,
         freshness: a.synced,
-        data: sanitizeToolText({
-          ...a,
-          orderCount: a.orders.length,
-          invoiceCount: a.invoices.length,
-          orders: a.orders.slice(0, 28),
-          invoices: a.invoices.slice(0, 28),
-          truncated: a.orders.length > 28 || a.invoices.length > 28,
-          rule: "Never add orders to invoices. Direct invoices from foreign material suppliers are a subset. Linked domestic invoices are subject to review. goodsILS = invoice subtotal only. estimatedTons inferred, never confirmed. No shipped/arrived status inferred. For separate manually entered landed costs call get_landed_costs.",
-        }),
+        data: sanitizeToolText(importEvidence(a)),
       };
     }
     if (view === "alerts") {

@@ -277,8 +277,8 @@ export function ProcurementLedger() {
   /* ---------- Labels, context, export ---------- */
   const rangeText = `${date(range.from)}–${date(range.to)}`;
   const supplierName = supplier ? report?.suppliers.find((row) => row.supplier_code === supplier)?.supplier_name ?? String(supplier) : null;
-  // The API renames the RPC's latestSync to latestRecordTimestamp; the paper screen shows the same value.
-  const latest = report?.latestSync ?? report?.latestRecordTimestamp ?? null;
+  // The last record timestamp can predate the last successful reconciliation.
+  const latest = report?.coverage?.verifiedAt ?? report?.latestSync ?? report?.latestRecordTimestamp ?? null;
   // §4.4 nudge, on the context line (a line of its own would push the first row past the 1093×700 budget).
   const nudge = user?.portal_role && figures && !loading
     ? nudgeForScreen("purchasing", { role: user.portal_role, counts: { missingUnit: figures.noUnit } })

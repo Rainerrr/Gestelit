@@ -90,14 +90,16 @@ export function ImportRegister() {
     "/api/admin/operations?view=import-register" + query,
   );
   if (error) return <Retry retry={retry} />;
-  if (!data) return <p className="text-xs text-muted-foreground">טוענים מסמכי יבוא מבינה…</p>;
+  if (!data || (year && !data.range.from.startsWith(year)) || (!year && data.range.source !== "default"))
+    return <p className="text-xs text-muted-foreground">טוענים מסמכי יבוא מבינה…</p>;
   return (
     <section className={frame}>
       <div className="flex flex-wrap items-center justify-between gap-2 p-3">
         <div>
           <h2 className="font-semibold">יבוא בבינה · {data.range.label}</h2>
           <p className="mt-1">
-            {data.orders.length} הזמנות שסומנו כיבוא · {data.directInvoices} חשבוניות מספקי חומרי גלם בחו״ל{" "}
+            {data.orders.length === 1 ? "הזמנה אחת שסומנה כיבוא" : data.orders.length + " הזמנות שסומנו כיבוא"} ·{" "}
+            {data.directInvoices === 1 ? "חשבונית אחת מספק חומרי גלם בחו״ל" : data.directInvoices + " חשבוניות מספקי חומרי גלם בחו״ל"}{" "}
             {data.directGoodsILS != null && (
               <>
                 ·{" "}
@@ -126,7 +128,7 @@ export function ImportRegister() {
           <AskChip
             label="בדיקת הזמנות יבוא"
             requires="get_purchase_advisor"
-            prompt={`איזה הזמנות טובין סומנו כיבוא בבינה מ־${data.range.from} עד ${data.range.to}? הפרד בין ההזמנות לחשבוניות לפי תאריכיהן, הצג קישורים חסרים ועלות סחורה בשקלים.`}
+            prompt={`אילו הזמנות טובין סומנו כיבוא בבינה מ־${data.range.from} עד ${data.range.to}? הצג את מספרי ההזמנות ואת מספר החשבוניות ושווי הסחורה בשקלים מספקי חומרי גלם בחו״ל בלבד. ציין בנפרד כמה חשבוניות נוספות מקושרות לבדיקה ואינן נכללות בסכום, והאם חסרות עלויות שילוח.`}
           />
         </div>
       </div>

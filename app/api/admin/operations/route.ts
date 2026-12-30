@@ -1,4 +1,4 @@
-import {purchaseRange,importRegister,purchasingAlerts} from "@/lib/data/purchase-advisor";
+import {importRegister,purchasingAlerts} from "@/lib/data/purchase-advisor";
 import { NextResponse } from "next/server";
 import { invalidateProcurementReads } from "@/lib/server/bina-cache";
 import {
@@ -27,7 +27,7 @@ export async function GET(request: Request) {
     const p = new URL(request.url).searchParams,
       db = createServiceSupabase();
     if(p.get("view")==="purchase-alerts"||p.get("view")==="import-register"){
-      const o=purchaseRange({from:p.get("from")||undefined,to:p.get("to")||undefined})
+      const o = { from: p.get("from") || undefined, to: p.get("to") || undefined };
       return NextResponse.json(p.get("view")==="purchase-alerts"?await purchasingAlerts(o):await importRegister(o),{headers:{"Cache-Control":"private, no-store"}})
     }
     if (p.get("view") === "procurement-check")

@@ -93,6 +93,7 @@ export type ProcurementReport = {
   suppliers: ServerSupplierRow[];
   suppliersTruncated?: boolean;
   coverage: {
+    verifiedAt?: string;
     unknownUnitLines: number;
     unknownCurrencyLines: number;
     unassignedRoleSuppliers?: number;

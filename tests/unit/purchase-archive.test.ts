@@ -4,7 +4,7 @@ import { priceSignals } from "@/lib/data/purchase-advisor";
 import { projectLine } from "@/lib/data/purchase-ledger";
 import { canUseAdminApi, canUseAiTool } from "@/lib/auth/portal-policy";
 import { localPriceIndex } from "@/app/purchasing/imports/_components/import-data";
-import { purchaseAdvisor } from "@/lib/ai/tools/purchase-advisor";
+import { importEvidence, purchaseAdvisor } from "@/lib/ai/tools/purchase-advisor";
 
 const h: Header = { yr: 2026, doc: 71, vendor: 115, base: 0, currency: "", total: 8168.16, d: "2026-04-10" };
 const l: Detail = {
@@ -79,4 +79,21 @@ it("isolates purchasing from sales and prohibits writes to the advisor", async (
     expect(canUseAdminApi("purchasing", new Request(u, { method: "POST" }))).toBe(false);
   }
   await expect(purchaseAdvisor.run({ view: "orders" }, { role: "sales" })).rejects.toThrow("FORBIDDEN");
+});
+
+it("separates linked invoices from direct import spend in the AI evidence", () => {
+  const a = importEvidence({
+    orders: [{ document: 101 }],
+    invoices: [
+      { document: 41, direct: true, goodsILS: 50 },
+      { document: 42, direct: false, goodsILS: 200, orderNumbers: [101] },
+    ],
+    directGoodsILS: 50,
+    directInvoices: 1,
+  } as Parameters<typeof importEvidence>[0]);
+  expect(a.directGoodsILS).toBe(50);
+  expect(a.directOverseasInvoices.map((i) => i.document)).toEqual([41]);
+  expect(a.linkedForReviewOnly[0]).toMatchObject({ document: 42, orderNumbers: [101] });
+  expect(a.linkedForReviewOnly[0]).not.toHaveProperty("goodsILS");
+  expect(a).not.toHaveProperty("invoices");
 });
