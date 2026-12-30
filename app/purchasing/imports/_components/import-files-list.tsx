@@ -1,6 +1,6 @@
 "use client";
 
-import {ImportRegister} from "../../_components/purchase-insights";
+import { ImportWorkspace } from "../../_components/paper-import-tracker";
 import { useEffect, useMemo } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
@@ -42,13 +42,19 @@ const SCHEMA = {
 type Row = ImportFileRow & { perTon: number | null; uplift: number | null; local: number | null; localYear: number | null; vsLocal: number | null; total: number | null };
 
 export function ImportFilesList() {
+  const tabs = usePurchasingTabs("imports");
+  useEffect(() => registerPurchasingBadges(), []);
+  return <AppPage variant="fluid" className="space-y-2 lg:pt-3">
+    <PageHeader title="ייבוא נייר" tabs={tabs}/>
+    <ImportWorkspace><ManualCosts/></ImportWorkspace>
+  </AppPage>
+}
+
+function ManualCosts() {
   const { user } = usePortal();
   const filters = useUrlFilters(SCHEMA);
   const q = (filters.values.q ?? "").trim();
   const state = filters.values.state ?? null;
-  const tabs = usePurchasingTabs("imports");
-  useEffect(() => registerPurchasingBadges(), []);
-
   const imports = useJson<ImportsPayload>(`/api/admin/imports?${new URLSearchParams({ search: q })}`, { errorText: "לא הצלחנו לטעון את תיקי היבוא." });
   const paperRange = useMemo(() => defaultPaperRange(), []);
   const paper = useJson<PaperAnalysis>(`/api/admin/paper?${new URLSearchParams(paperRange)}`);
@@ -148,18 +154,15 @@ export function ImportFilesList() {
   );
 
   return (
-    <AppPage variant="fluid" className="space-y-2 lg:pt-2">
+    <div className="space-y-3 pt-2">
       <PageHeader
-        title="תיקי יבוא"
+        title="תיקי עלות"
         context={imports.data ? <span className="num">{int(allRows.length)} תיקים{open ? ` · ${int(open)} פתוחים` : ""}</span> : undefined}
-        tabs={tabs}
         primary={newButton}
         actions={[<AskChip key="ask" label="השוואת עלות לטון בין תיקים" prompt="השוואת עלות מועמסת לטון בין תיקי היבוא, ומול רכש מקומי של אותה משפחה." requires="get_landed_costs" />]}
         exportSlot={<ExportButton filename={xlsxFilename("תיקי יבוא", { search: q || null, to: new Date() })} sheets={[exportSheet]} details={{ title: "תיקי יבוא · עלות מועמסת", range: "כל התיקים", generatedBy: user?.full_name || user?.email || null, filters: { ...(q ? { "חיפוש": q } : {}), ...(state ? { "מצב": STATE_LABELS[state] } : {}) }, source: "תיקי יבוא שהוזנו במערכת; רכש מקומי מ-BINA", caveats: ["תיק סופי לפי סכומים בפועל, תיק פתוח לפי הערכה. פיקדון מוחזר אינו עלות.", "מקומי = רכש בש״ח של אותה משפחת נייר באותה שנה מספקים שסווגו כמקומיים."] }} disabled={!rows.length} />}
         screen={{ screen: "imports", filters: { ...(q ? { "חיפוש": q } : {}), ...(state ? { "מצב": STATE_LABELS[state] } : {}) }, counts: { rows: rows.length, open } }}
       />
-      <ImportRegister/>
-      <h2 className="pt-2 text-sm font-semibold">תיקי עלות שהוזנו במערכת</h2>
       <FigureStrip items={figures} loading={imports.loading} ariaLabel="סיכום תיקי יבוא" note={paper.error ? "מחירי מקומי לא נטענו" : undefined} />
       <Toolbar>
         <SearchBox value={q} onApply={(value) => filters.set({ q: value || null })} placeholder="אסמכתא, ספק, נמל או משפחה" label="חיפוש תיק" className="w-full sm:w-[300px]" />
@@ -191,7 +194,7 @@ export function ImportFilesList() {
         עלות מועמסת: סחורה + שחרור מהנמל + הובלה + מכס ועלויות נוספות, בש״ח לפי שער כל שורה. פיקדון מוחזר אינו עלות.
         {imports.data?.truncated ? " מוצגים 500 התיקים האחרונים." : ""}
       </Footnote>
-    </AppPage>
+    </div>
   );
 }
 
