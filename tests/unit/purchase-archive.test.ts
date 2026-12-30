@@ -72,7 +72,7 @@ it("does not classify unknown origin as local", () => {
 it("isolates purchasing from sales and prohibits writes to the advisor", async () => {
   for (const role of ["admin", "purchasing", "sales"] as const)
     expect(canUseAiTool(role, "get_purchase_advisor")).toBe(role !== "sales");
-  for (const view of ["import-register", "purchase-alerts"]) {
+  for (const view of ["import-register", "purchase-alerts", "paper-imports"]) {
     const u = "https://example.org/api/admin/operations?view=" + view;
     expect(canUseAdminApi("purchasing", new Request(u))).toBe(true);
     expect(canUseAdminApi("sales", new Request(u))).toBe(false);

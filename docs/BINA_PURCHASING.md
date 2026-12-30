@@ -14,3 +14,9 @@ Compare document dates in Asia/Jerusalem, independently of work-year partition. 
 Use get_purchase_advisor only through the admin or purchasing role. Test orders, requests, and an invoice by document number. Compare import_register with the import page and alerts with the purchasing page. Import orders require an explicit title. Invoice links require matching supplier and order number. Overseas raw material invoices can exist without linked orders. Never add order and invoice totals. Final cost needs separate freight, handling and other costs. Empty import files cannot establish zero overruns.
 
 Price signals compare matching SKU, description and unit within 180 days, similar quantities and at least a 5% price difference. Stock is the latest snapshot even for historical date filters. Check physical quantities and obtain a current quote before ordering. These views generate no orders or emails.
+
+## Paper import tracking
+
+The title after trimming must equal ייבוא. Count positive item lines and ignore comments. An item starting with Y or y is complete, independent of invoices. An order with both prefixes is partial. Older entries without Y need review. The screen uses order dates and reconciles against linked invoices through today. Keep the invoice-date register separate.
+
+Use sheets × width in cm × height in cm × grams per square metre / 10,000,000,000. The three confirmed 2026 tonnage orders are keyed by vendor, year, order, SKU and quantity. Review other small or contradictory quantities. The Python reader extracts only currency and price bands from Hearot. Unknown bands and missing prices stay blank. Estimate each line before rounding the total. Compare by vendor, order, normalized item and invoice rate. Duplicate items, unknown exchange rates or incomplete links cannot support a full cost comparison. No shipping status or landed cost can be inferred.

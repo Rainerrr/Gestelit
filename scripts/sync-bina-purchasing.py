@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import json
 import os
+import re
 import sys
 from collections import defaultdict
 from zoneinfo import ZoneInfo
@@ -58,8 +59,8 @@ DOCS = {
 }
 EXTRA = {
     "importOrders": """MisparTovin doc,ShnatAvoda yr,TarikTovin d,TarikAspaka due,KodSapak vendor,ShemSapak name,
-       MisparHeshbonitSapak invoice,Status state FROM dbo.TovinRashi
-       WHERE LTRIM(RTRIM(Koteret)) IN (N'ייבוא',N'יבוא',N'Import')""",
+       MisparHeshbonitSapak invoice,Status state,Hearot priceNotes FROM dbo.TovinRashi
+       WHERE LTRIM(RTRIM(Koteret)) = N'ייבוא'""",
     "vendors": "KodSapak id,ShemSapak name,KvoSapak category,EngMedina country,IrSapak city FROM dbo.Sapakim",
     "stock": """KodParit id,TeorParit label,KvoParit category,YhidatMidaRechisha unit,NihulMlay managed,
       KamutBeMlay stock,KamutMuzmanMeSapak ordered,NekodatHazmana minimum,TarikRechishaAharon lastBuy,
@@ -96,6 +97,55 @@ def read(db, fields):
             }
 
 
+def paper_prices(row):
+    # Keep only structured facts. Neither the browser nor the AI gets free text from Hearot.
+    notes = row.pop("priceNotes", "")
+    prices = []
+    for line in notes.splitlines():
+        # A rate, freight charge or line-specific exception is not a paper price.
+        if re.search(r"שער|הובלה|הובלות|ביטוח|עמיל|משלוח", line):
+            continue
+        if "סעיף" in line:
+            row["priceReview"] = True
+            continue
+        matches = list(
+            re.finditer(
+                r"(?<![.,0-9])([0-9]{3,4}(?:[.][0-9]{1,2})?)\s*(דולר|[$]|USD|אירו|יורו|€|EUR|ש[\"״]ח|₪)",
+                line,
+                re.I,
+            )
+        )
+        if len(matches) != 1:
+            if len(matches) > 1:
+                row["priceReview"] = True
+            continue
+        token = matches[0]
+        currency = token[2].upper()
+        if currency in ("₪", 'ש"ח', "ש״ח") and not re.search("טון|טונ", line):
+            continue
+        band = re.search(
+            r"(\d{2,3})(?:\s*[-–]\s*(\d{2,3}))?\s*גר", line[: token.start()]
+        )
+        if not band and re.search(r"גרם|ג[״\"]ר|גר׳", line):
+            row["priceReview"] = True
+            continue
+        prices.append(
+            dict(
+                price=float(token[1]),
+                currency="USD"
+                if currency in ("$", "דולר", "USD")
+                else "EUR"
+                if currency in ("אירו", "יורו", "€", "EUR")
+                else "ILS",
+                low=int(band[1]) if band else None,
+                high=int(band[2] or band[1]) if band else None,
+            )
+        )
+    row["prices"] = prices
+    row["termsReview"] = bool(re.search("שחרור|שיחרור|משוחרר|הובל|%", notes))
+    return row
+
+
 def extract(db, year, full):
     for kind, (table, num, date, more) in DOCS.items():
         by_year = defaultdict(lambda: {"headers": [], "lines": []})
@@ -114,13 +164,13 @@ def extract(db, year, full):
             if kind == "imports"
             else "ErechMtbea fx"
         )
-        for l in read(
+        for detail in read(
             db,
             f"""RecordID id,KodSug doc,ShnatAvoda yr,KodParit item,TeorParit label,Kamut qty,Yehida unit,
             Mhir price,Matbea currency,{fx},Sahacol amount,Hanaha discount{vendor} FROM dbo.{table}Nigrar"""
             + where,
         ):
-            by_year[l.get("yr", 0)]["lines"].append(l)
+            by_year[detail.get("yr", 0)]["lines"].append(detail)
         for yr, value in by_year.items():
             for rows in value.values():
                 rows.sort(
@@ -133,7 +183,10 @@ def extract(db, year, full):
         yield (
             kind,
             sorted(
-                read(db, fields),
+                (
+                    paper_prices(r) if kind == "importOrders" else r
+                    for r in read(db, fields)
+                ),
                 key=lambda x: str(x["doc"] if kind == "importOrders" else x["id"]),
             ),
         )

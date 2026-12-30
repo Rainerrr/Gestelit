@@ -502,7 +502,7 @@ export async function runBinaAiChat(
     "PROCUREMENT RANGE: the date range actually queried goes in scope_label (e.g. רכש · למינציה · 1.1–9.12.2026); the dock header shows it. Do not open the headline with the range and never write (ברירת מחדל); when the user named no period, one short note may say which period was used (e.g. מתחילת השנה). When the user names a period (מתחילת 2026, השנה, ברבעון האחרון) pass it explicitly as from/to, e.g. מתחילת 2026 = from 2026-01-01 to today. With no period in the question the default is year to date (1 January of the current year to today); the exceptions are get_paper_analysis and build_purchase_table group_by family_year (per-year questions), whose default is five calendar years (the range.note says so), and LAST PURCHASE questions (three years). Never present a range you did not query.",
     "PROCUREMENT COUNTS: report invoice counts only from invoice_count / invoiceCount (distinct supplier invoices). line_count and sourceRows count invoice LINES; write them as שורות, never as חשבוניות, e.g. 12 חשבוניות (19 שורות).",
     "PROCUREMENT COMPARISONS: for an item compared across suppliers (e.g. למינציה מט מנוי לעומת גטר) search by the ITEM, not by the supplier names, and report every supplier in itemSuppliers for that item. List suppliers the user did not name under the heading ספק שלא צוין בשאלה. Compare only rows with the same item, unit and currency.",
-    "PROCUREMENT GRAINS: call get_purchase_advisor for הזמנות רכש or הזמנות טובין (view orders), בקשות רכש (requests), תעודות משלוח מספק (delivery), returns or credits. For a specific supplier invoice use view invoices with doc and no text search to get the full document subtotal. Use view import_register for any import question, even when there are no manual files. Always distinguish import orders, direct overseas goods invoices, and landed cost files. Use view alerts for price increases, cost-saving opportunities, stock and import exceptions. NEVER call requests, receipts or invoices הזמנות. Never use query_analytics purchasing for document counts or quantities.",
+    "PROCUREMENT GRAINS: call get_purchase_advisor for הזמנות רכש or הזמנות טובין (view orders), בקשות רכש (requests), תעודות משלוח מספק (delivery), returns or credits. For a specific supplier invoice use view invoices with doc and no text search to get the full document subtotal. For open import orders, paper import tracking, tons and purchase order comparisons with invoices use get_purchase_advisor view paper_imports. The exact BINA title is ייבוא. For paper only, a Y-prefixed item is complete; all other lines remain open, even with an invoice. For general import orders and direct overseas spending use view import_register, even when there are no manual files. Use its directGoodsILS and directInvoices without further filtering or supplier lookups. Always distinguish import orders, direct overseas goods invoices, and landed cost files. Use view alerts for price increases, cost-saving opportunities, stock and import exceptions. NEVER call requests, receipts or invoices הזמנות. Never use query_analytics purchasing for document counts or quantities.",
     "PROCUREMENT QUANTITIES: require an identical known unit for comparisons. גיליון (מחושב) and טון (הערכה) are estimates. Reconciled invoice line amounts (Sahacol) and effective net prices are in ILS, regardless of foreign currency of the original Mhir unit price. Never convert amounts again. Missing units remain unknown. Say אי אפשר לקבוע כמות מהנתונים הנוכחיים when units prevent a quantity total.",
     "PROCUREMENT DATA CHECK: for questions about missing data, data quality, coverage or בדיקת נתוני רכש, call get_procurement_data_check and report per grain with numbers (rows, date range, missing %, recent-window sample). not_mapped means the BINA column is not identified yet; not_synced means no data at all.",
     "SUPPLIER ROLES: supplier_role is based on BINA supplier groups and manual overrides. ספקי גלילים / חומר גלם = raw_material; עבודות למינציה / קבלני משנה / עבודות חוץ = subcontractor; שילוח ויבוא = import_forwarder. Filter with supplier_role when the question is about a kind of supplier. A supplier without a role is לא מסווג; never infer a role from the supplier name.",
@@ -659,6 +659,7 @@ export async function runBinaAiChat(
   const citations: AiToolCitation[] = [];
   const queryWarnings = new Set<string>();
   let freshness: string | null = null;
+  let importSummary: ReturnType<typeof import("./tools/purchase-advisor").importEvidence> | undefined;
   const procurementRanges: ProcurementRangeEvidence[] = [];
   let purchasingGrainOnly = true;
   let usedToolCalls = 0;
@@ -736,6 +737,10 @@ export async function runBinaAiChat(
           queryWarnings.add(
             "הנתונים אומתו בעותק המסונכרן בלבד; הכיסוי מול BINA חלקי. רשומות ללא תאריך עסקי אינן משויכות לשבוע.",
           );
+        if (call.name === "get_purchase_advisor" && args.view === "import_register" &&
+            !args.supplier && !args.doc && !args.search && label === "בדיקת הזמנות ייבוא") {
+          importSummary = result.data as typeof importSummary;
+        }
         const range = procurementRangeFromResult(call.name, result.data);
         if (range) procurementRanges.push(range);
         if (!PROCUREMENT_TOOL_NAMES.has(call.name) && !(call.name === "query_analytics" && args.dataset === "purchasing"))
@@ -894,6 +899,20 @@ export async function runBinaAiChat(
     ? emptyResultFollowups({ procurementSearch: toolCalls.some((call) => PROCUREMENT_TOOL_NAMES.has(call.name)) })
     : [...new Set([...normalized.followups, ...tables.flatMap((table) => table.followups ?? [])])].slice(0, 3);
 
+  // The fixed import action and screen must show the same invoice population.
+  if (importSummary && importSummary.range && request.message.includes(importSummary.range.from) &&
+      request.message.includes(importSummary.range.to) && importSummary.orders?.length) {
+    const a = importSummary;
+    const amount = a.directGoodsILS == null ? "חסר סכום מאומת" : a.directGoodsILS.toLocaleString("en-US",{ minimumFractionDigits:2,maximumFractionDigits:2 })+" ₪";
+    normalized.headline = a.orderCount+" הזמנות שסומנו כייבוא · "+a.directInvoices+" חשבוניות ישירות מספקי חומרי גלם בחו״ל · "+amount;
+    normalized.notes = [
+      "הזמנות לפי תאריך ההזמנה · "+a.orders.map(x=>x.document).join(", ")+(a.orders.length<a.orderCount?" (רשימה חלקית)":""),
+      a.linkedForReviewCount+" חשבוניות מקושרות נוספות לבדיקה, מחוץ לסכום הרכש הישיר.",
+    ];
+    normalized.caveat = "סחורה בלבד. "+(a.sourceShipping || a.sourceCostLines ? "יש לבדוק שילוח ושחרור בנפרד." : "בבינה חסרים נתוני שילוח ושחרור.");
+    normalized.scope = {label:"ייבוא בבינה · "+a.range.label};
+    normalized.answer = composeAnswerText(normalized);
+  }
   // Memory (§4.5): one coherent line, "נשמר בזיכרון: "{text}"" with an inline ביטול, whatever the model wrote.
   const memoryWrites = memory.writes ?? [];
   // The model said "נשמר בזיכרון" without writing (the note is already in the memory it was given): say so, quoted,

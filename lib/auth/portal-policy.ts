@@ -43,7 +43,7 @@ export function canUseAdminApi(role: PortalRole, request: Request) {
   const url = new URL(request.url);
   if (request.method === "GET" && url.pathname === "/api/admin/operations")
     return (
-      url.searchParams.get("view") === "purchase-alerts" || url.searchParams.get("view") === "import-register" ||
+      url.searchParams.get("view") === "paper-imports" || url.searchParams.get("view") === "purchase-alerts" || url.searchParams.get("view") === "import-register" ||
       url.searchParams.get("view") === "procurement" ||
       url.searchParams.get("view") === "procurement-check" ||
       // Read-only supplier capabilities for the suppliers drawer (spec §5.15); writes stay admin-only.
