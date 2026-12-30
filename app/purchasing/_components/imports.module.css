@@ -751,3 +751,32 @@
     font-size: 11px;
   }
 }
+
+@container (max-width: 470px) {
+  .nav {
+    gap: 4px;
+    padding-bottom: 2px;
+  }
+  .nav button {
+    font-size: 12px;
+    padding: 0 6px;
+    white-space: nowrap;
+  }
+  .nav label select {
+    font-size: 12px;
+    padding-inline: 5px 18px;
+  }
+}
+@container (max-width: 353px) {
+  .nav button {
+    font-size: 11px;
+    padding: 0 4px;
+  }
+  .nav label select {
+    font-size: 11px;
+    padding-inline: 4px 16px;
+  }
+  .nav label svg:last-child {
+    left: 1px;
+  }
+}

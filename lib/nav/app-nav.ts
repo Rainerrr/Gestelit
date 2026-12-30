@@ -147,7 +147,7 @@ const matchesPrefix = (pathname: string, prefix: string) =>
 /** Items the role sees, in config order. `hr` = the viewer passes the HR gate. */
 export function navItemsForRole(role: NavRole | null | undefined, options: { hr?: boolean } = {}): NavItem[] {
   if (!role) return [];
-  return NAV_ITEMS.filter((item) => item.roles.includes(role) && (!item.hrOnly || options.hr !== false));
+  return NAV_ITEMS.filter((item) => item.key !== "imports" && item.roles.includes(role) && (!item.hrOnly || options.hr !== false));
 }
 
 /** Grouped items for the sidebar; empty groups are dropped. */
@@ -174,7 +174,7 @@ export function activeNavKey(pathname: string): NavKey | null {
       if (matchesPrefix(path, prefix) && (!best || prefix.length > best.length)) best = { key: item.key, length: prefix.length };
     }
   }
-  return best?.key ?? null;
+  return best?.key === "imports" ? "paper" : best?.key ?? null;
 }
 
 export function navItem(key: NavKey): NavItem {

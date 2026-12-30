@@ -2,6 +2,7 @@
 import { useState, useRef, type ReactNode } from "react";
 import {
   ArrowRight,
+  ChartNoAxesCombined,
   CalendarDays,
   Check,
   ChevronDown,
@@ -13,7 +14,7 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { AskChip } from "@/components/ai/ask-chip";
 import { useAssistantScreenContext } from "@/components/ai/use-assistant-screen-context";
 import type { paperImports } from "@/lib/data/paper-imports";
@@ -37,7 +38,12 @@ const weight = (v: number | null) => (v == null ? "לאימות" : <bdi>{n(v)} �
 const needs = (o: Order) =>
   !o.lines.length ||
   o.lines.some((l) => l.conflict || l.ambiguous || l.estimated == null || (!l.complete && l.invoiceNumbers.length > 0));
-const tabs = ["הזמנות", "חשבוניות", "תיקי עלות"];
+const sections = ["overview", "orders", "invoices", "costs"] as const;
+const tabs = ["סקירה", "הזמנות ייבוא", "חשבוניות", "תיקי עלות"];
+export function usePaperSection() {
+  const view = useSearchParams()?.get("view");
+  return sections.find((v) => v === view) ?? "overview";
+}
 function PaperStack() {
   return (
     <svg className={s.art} aria-hidden viewBox="0 0 310 180" fill="none">
@@ -78,28 +84,42 @@ function Pending({ error, retry }: { error: string | null; retry: () => void }) 
     </div>
   );
 }
-export function ImportWorkspace({ children }: { children: ReactNode }) {
-  const params = useSearchParams();
-  const [tab, setTab] = useState(params?.has("state") || params?.has("q") || params?.get("view") === "costs" ? 2 : 0);
+function usePeriod() {
   const today = israelToday();
-  const [year, setYear] = useState(today.slice(0, 4));
-  const from = year + "-01-01",
-    to = today.startsWith(year) ? today : year + "-12-31";
+  const selected = useSearchParams()?.get("importYear") ?? "";
+  const year =
+    /^20[0-9]{2}$/.test(selected) && selected >= "2018" && selected <= today.slice(0, 4) ? selected : today.slice(0, 4);
+  return { today, year, from: year + "-01-01", to: today.startsWith(year) ? today : year + "-12-31" };
+}
+export function PaperNavigation() {
+  const view = usePaperSection();
+  const params = useSearchParams();
+  const router = useRouter();
+  const { today, year } = usePeriod();
+  function change(section: (typeof sections)[number], newYear?: string) {
+    const next = new URLSearchParams(params?.toString());
+    if (section === "overview") next.delete("view");
+    else next.set("view", section);
+    if (newYear) next.set("importYear", newYear);
+    const href = "/purchasing/paper" + (next.size ? "?" + next.toString() : "");
+    if (newYear) router.replace(href, { scroll: false });
+    else if (section !== view) router.push(href, { scroll: false });
+  }
   return (
-    <div dir="rtl" className={s.space}>
-      <div className={s.nav}>
+    <div className={s.space} style={{ paddingBottom: 0 }}>
+      <nav className={s.nav} aria-label="מסכי נייר">
         <div>
-          {[Layers3, ReceiptText, FileSpreadsheet].map((Icon, i) => (
-            <button key={i} aria-pressed={tab === i} onClick={() => setTab(i)}>
+          {[ChartNoAxesCombined, Layers3, ReceiptText, FileSpreadsheet].map((Icon, i) => (
+            <button key={i} aria-pressed={view === sections[i]} onClick={() => change(sections[i])}>
               <Icon />
               {tabs[i]}
             </button>
           ))}
         </div>
-        {tab !== 2 && (
+        {(view === "orders" || view === "invoices") && (
           <label>
             <CalendarDays />
-            <select aria-label="שנת מסמכי ייבוא" value={year} onChange={(e) => setYear(e.target.value)}>
+            <select aria-label="שנת מסמכי ייבוא" value={year} onChange={(e) => change(view, e.target.value)}>
               {Array.from({ length: Number(today.slice(0, 4)) - 2017 }, (_, i) => (
                 <option key={i}>{Number(today.slice(0, 4)) - i}</option>
               ))}
@@ -107,10 +127,18 @@ export function ImportWorkspace({ children }: { children: ReactNode }) {
             <ChevronDown />
           </label>
         )}
-      </div>
-      {tab === 0 ? (
+      </nav>
+    </div>
+  );
+}
+export function ImportWorkspace({ children }: { children: ReactNode }) {
+  const view = usePaperSection();
+  const { year, from, to } = usePeriod();
+  return (
+    <div dir="rtl" className={s.space}>
+      {view === "orders" ? (
         <Orders key={year} from={from} to={to} />
-      ) : tab === 1 ? (
+      ) : view === "invoices" ? (
         <Invoices key={year} from={from} to={to} />
       ) : (
         children

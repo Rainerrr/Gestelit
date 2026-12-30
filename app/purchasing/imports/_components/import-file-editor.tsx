@@ -171,7 +171,7 @@ export function ImportFileEditor({ id }: { id: string }) {
 
   if (!isNew && file.loading) return <AppPage variant="reading"><SkeletonRows count={10} variant="row" /></AppPage>;
   if (!isNew && file.error && !file.data) return <AppPage variant="reading"><InlineError text={file.error} onRetry={file.retry} /></AppPage>;
-  if (!isNew && file.data && !file.data.files?.length) return <AppPage variant="reading"><EmptyLine text="התיק לא נמצא." action={<Link className="text-primary hover:underline" href="/purchasing/imports?view=costs">לכל התיקים</Link>} /></AppPage>;
+  if (!isNew && file.data && !file.data.files?.length) return <AppPage variant="reading"><EmptyLine text="התיק לא נמצא." action={<Link className="text-primary hover:underline" href="/purchasing/paper?view=costs">לכל התיקים</Link>} /></AppPage>;
 
   // A stage with no lines is unknown ("—"), never "0 ₪" (kill list): the breakdown then uses the estimate.
   const stageTotal = (stage: LineForm["stage"]) => {
@@ -191,7 +191,7 @@ export function ImportFileEditor({ id }: { id: string }) {
       <PageHeader
         title={title}
         showTitleOnPhone
-        back={{ href: "/purchasing/imports?view=costs", label: "תיקי יבוא" }}
+        back={{ href: "/purchasing/paper?view=costs", label: "תיקי יבוא" }}
         context={form.supplier_name ? <span>{form.supplier_name}{form.paper_type ? ` · ${form.paper_type}` : ""}{form.order_date ? ` · ${date(form.order_date)}` : ""}</span> : undefined}
         primary={<Button size="sm" className="h-9" disabled={!canSave} onClick={() => void handleSave()}>{saving ? "שומר…" : "שמירה"}</Button>}
         actions={isNew ? [] : [<AskChip key="ask" label="מול רכש מקומי" prompt={`השוו את תיק היבוא ${form.reference} (${form.paper_type || "נייר"}) לרכש מקומי של אותה משפחה באותה שנה, לפי ₪ לטון.`} requires="get_landed_costs" />]}

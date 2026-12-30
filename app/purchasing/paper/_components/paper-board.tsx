@@ -84,7 +84,7 @@ const SCHEMA = {
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 const NOT_SYNCED_R2 = "לא מסונכרן (R2)";
 
-export function PaperBoard() {
+export function PaperBoard({navigation}:{navigation?:React.ReactNode}={}) {
   const { user } = usePortal();
   const filters = useUrlFilters(SCHEMA);
   const v = filters.values;
@@ -304,6 +304,7 @@ export function PaperBoard() {
         exportSlot={exportSpec ? <ExportButton filename={xlsxFilename("נייר", { search: family || null, from: range.from, to: range.to })} sheets={exportSpec.sheets} details={{ ...exportSpec.details, title: exportSpec.details?.title ?? "נייר", generatedBy: user?.full_name || user?.email || null, freshness: paper.data?.latestSync ? `${date(paper.data.latestSync)} ${time(paper.data.latestSync)}` : exportSpec.details?.freshness ?? null }} /> : <ExportButton filename="נייר" sheets={[]} disabled />}
         screen={{ screen: "paper", filters: { ...hebrewFilters, "טווח": rangeText }, counts: { rows: board.length + laminationRows.length, missingUnit, noTons, suspect: suspectLines, unconfirmed }, freshness: paper.data?.latestSync ?? undefined }}
       />
+      {navigation}
       <FigureStrip items={figures} loading={paper.loading} ariaLabel="סיכום נייר" note={roles.error ? "מקור הספקים לא נטען" : undefined} />
       <Toolbar>
         <PeriodPicker<PaperPeriod>
