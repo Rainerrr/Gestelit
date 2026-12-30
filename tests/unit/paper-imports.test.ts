@@ -54,8 +54,23 @@ it("keeps confirmed tonnes, unknown small counts and ambiguous invoice rows sepa
   expect(paperOrder(h, [line(), line()], rows).deltaILS).toBeNull();
   expect(paperOrder({ ...h, priceReview: true }, [line()], rows).estimate).toBeNull();
 });
-it("does not price a sheet with contradictory dimensions", () => {
+it("uses the SKU even when description dimensions conflict", () => {
   const r = line();
   r.l.label = "נייר 80 גרם 63*95";
-  expect(paperOrder(h, [r], []).lines[0]).toMatchObject({ conflict: true, tons: null, estimated: null });
+  expect(paperOrder(h, [r], []).lines[0]).toMatchObject({
+    conflict: true,
+    length: 57,
+    width: 89,
+    gsm: 80,
+    tons: 14.265276,
+  });
+});
+
+it("reads dimensions from the code without a description including a Y replacing the family", () => {
+  const item = line("y.300.100.070", 50000);
+  expect(paperOrder(h, [item], []).lines[0]).toMatchObject({ length: 100, width: 70, gsm: 300, tons: 10.5 });
+  expect(paperOrder(h, [line("y.310.300.066.095", 50000)], []).tons).toBe(9.405);
+  const invalid = line("invalid");
+  invalid.l.label = "נייר 80 גרם 57*89";
+  expect(paperOrder(h, [invalid], []).tons).toBeNull();
 });

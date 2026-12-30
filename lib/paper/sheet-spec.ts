@@ -67,3 +67,15 @@ export function tonsFromSheets(sheets: number | null | undefined, spec: Pick<She
   if (sheets == null || !Number.isFinite(sheets) || sheets === 0 || spec.gsm == null || spec.widthCm == null || spec.heightCm == null) return null;
   return (sheets * (spec.widthCm / 100) * (spec.heightCm / 100) * spec.gsm) / 1e6;
 }
+
+/** BINA paper purchase code: [family.]gsm.length.width. Y marks completion and
+ * sometimes replaces the family. No description can change the calculation. */
+export function paperPurchaseSpec(raw?: string | null) {
+  const code = raw?.trim() ?? "";
+  const parts = code.replace(/^y\.?/i, "").split(".");
+  if (parts.length === 4) parts.shift();
+  else if (!/^y/i.test(code) || parts.length !== 3) return null;
+  if (parts.some((value) => !/^\d{3}$/.test(value) || Number(value) === 0)) return null;
+  const [gsm, lengthCm, widthCm] = parts.map(Number);
+  return { gsm, lengthCm, widthCm, heightCm: lengthCm };
+}

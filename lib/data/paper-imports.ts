@@ -1,4 +1,4 @@
-import { paperSheetSpec, tonsFromSheets } from "@/lib/paper/sheet-spec";
+import { paperPurchaseSpec, paperSheetSpec, tonsFromSheets } from "@/lib/paper/sheet-spec";
 import { israelToday } from "@/lib/procurement/range";
 import { billable, documents, sourceBlock, sourceIndex, type Header, type Matched } from "./purchase-archive";
 
@@ -23,7 +23,7 @@ const tonnes = new Set([
 function paperLine(h: PaperHeader, r: Matched) {
   const { l } = r;
   const item = sku(l.item);
-  const spec = paperSheetSpec(item, l.label);
+  const spec = paperPurchaseSpec(l.item) ?? { gsm: null, widthCm: null, heightCm: null, lengthCm: null };
   const description = paperSheetSpec(null, l.label);
   const conflict = !!(
     spec.widthCm &&
@@ -41,7 +41,7 @@ function paperLine(h: PaperHeader, r: Matched) {
     !weight && l.qty && l.qty > 0 && Number.isInteger(l.qty) && (l.qty >= 100 || /גיליו?ן|גליון/.test(l.unit ?? ""))
       ? l.qty
       : null;
-  const tons = weight ? (l.qty ?? null) : conflict ? null : tonsFromSheets(sheets, spec);
+  const tons = weight ? (l.qty ?? null) : tonsFromSheets(sheets, spec);
   const possible =
     h.prices?.filter((p) => p.low == null || (spec.gsm != null && spec.gsm >= p.low && spec.gsm <= p.high!)) ?? [];
   const p = !h.priceReview && possible.length === 1 ? possible[0] : null;
@@ -55,7 +55,7 @@ function paperLine(h: PaperHeader, r: Matched) {
     conflict,
     gsm: spec.gsm,
     width: spec.widthCm,
-    height: spec.heightCm,
+    length: spec.lengthCm,
     tons: tons == null ? null : round(tons, 8),
     price: p?.price ?? null,
     currency: p?.currency ?? null,
@@ -74,7 +74,7 @@ export function paperOrder(h: PaperHeader, orderRows: Matched[], invoiceRows: Ma
     const amounts = invoices.map((i) => {
       if (i.unit === "טון (הערכה)" || /^(טון|טונות|ton|mt)$/i.test(i.unit ?? "")) return i.l.qty ?? null;
       if (i.unit === "גיליון (מחושב)" || /גיליון|גליון/.test(i.unit ?? ""))
-        return tonsFromSheets(i.l.qty, paperSheetSpec(sku(i.l.item), i.l.label));
+        return tonsFromSheets(i.l.qty, paperPurchaseSpec(i.l.item) ?? { gsm: null, widthCm: null, heightCm: null });
       return null;
     });
     const invoicedTons = sum(amounts, 6);

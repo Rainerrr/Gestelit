@@ -83,7 +83,7 @@ export const purchaseAdvisor: AiToolExtension = {
               lines: options.doc || a.orders.length <= 2 ? o.lines.slice(0, 40) : undefined,
               linesTruncated: o.lines.length > 40,
             })),
-          rule: "BINA paper only. Exact title ייבוא. Completion solely by Y prefix per SKU. Open orders include partial orders but only remaining, non-Y lines count toward outstandingTons and pricedOutstanding. Always mention unpricedOrders. Invoice is only for cost control, never evidence of completion or shipment. Price per ton from notes. Sheets × centimetres width × centimetres height × GSM / 10^10 = tons, except confirmed ton entries. deltaILS = linked invoice amount minus estimate priced at invoice exchange rates. No separate freight or clearance included. Historical records before 2026 need manual confirmation.",
+          rule: "BINA paper only. Exact title ייבוא. Completion solely by Y prefix per SKU. Open orders include partial orders but only remaining, non-Y lines count toward outstandingTons and pricedOutstanding. Always mention unpricedOrders. Invoice is only for cost control, never evidence of completion or shipment. Price per ton from notes. Read GSM, length and width from the final three SKU groups, ignoring family and Y. Never infer them from label. A conflict only flags the description. Sheets × length cm × width cm × GSM / 10^10 = tons, except confirmed ton entries. deltaILS = linked invoice amount minus estimate priced at invoice exchange rates. No separate freight or clearance included. Historical records before 2026 need manual confirmation.",
         }),
       };
     }

@@ -135,12 +135,12 @@ export function PaperImportTracker({ from, to }: { from: string; to: string }) {
                 <p>
                   {l.weight ? (
                     "כמות בטונות"
-                  ) : l.sheets && l.width && l.height && l.gsm ? (
+                  ) : l.sheets && l.length && l.width && l.gsm ? (
                     <>
                       <bdi dir="ltr">
-                        {n(l.sheets)} × {l.width} × {l.height} × {l.gsm} ÷ 10¹⁰
+                        {n(l.sheets)} × {l.length} × {l.width} × {l.gsm} ÷ 10¹⁰
                       </bdi>{" "}
-                      · גיליונות × מידות בס״מ × גרם למ״ר
+                      · גיליונות × אורך בס״מ × רוחב בס״מ × גרם למ״ר
                     </>
                   ) : l.sheets ? (
                     "מידות חסרות"
@@ -152,12 +152,13 @@ export function PaperImportTracker({ from, to }: { from: string; to: string }) {
                     <>
                       <bdi>{n(l.tons, 6)}</bdi> טון
                     </>
-                  ) : l.conflict ? (
-                    "סתירה בין מידות המק״ט לתיאור"
                   ) : (
                     "חסר משקל"
                   )}
                 </p>
+                {l.conflict && (
+                  <p className="text-amber-700 dark:text-amber-300">המידות בתיאור שונות. החישוב לפי המק״ט.</p>
+                )}
                 <p>
                   {l.price != null ? (
                     <>
